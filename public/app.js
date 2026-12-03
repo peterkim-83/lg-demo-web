@@ -1,4 +1,6 @@
-import { UltravoxSession } from 'https://esm.sh/ultravox-client@0.3.6';
+import { UltravoxSession, connectUc3Session } from './uc3-session.mjs';
+import { initLeadForm } from './liam-leads.mjs';
+import { initLiamLauncher } from './liam-launcher.mjs';
 import { initUc6Studio } from './uc6-browser-admin.mjs';
 
 window.UltravoxSession = UltravoxSession;
@@ -491,30 +493,10 @@ Customer: Correct.
 Agent: Perfect. I've noted that and passed it to the team. They'll be in touch by email based on your preference. Thanks so much for your time, James — have a great day.
 Customer: Thanks, Liam. Speak soon.`
     },
-    '8c5900e0-eda7-4b0f-9294-0c5688f8c28c': {
-      type: 'O/B Lead-intake',
-      name: '브라질 Bourbon B2B',
-      description: '디지털 사이니지 (포르투갈어)',
-      script: `[Context: Ana (AI) is making an outbound call to Carlos Eduardo Figueiredo at Rede Hotéis Bourbon in Brazil.]
-Customer: Olá?
-Agent: (Sistema abertura em tempo real — Aviso de IA incluído)
-Customer: Sim, pode falar.
-Agent: Pelo que vi na sua solicitação, parece que seria para o lobby e as áreas comuns do hotel — está correto?
-Customer: Isso mesmo.
-Agent: E aproximadamente quantas telas, unidades, quartos ou zonas vocês estão pensando?
-Customer: Acho que umas 10 telas.
-Agent: Entendido — dez telas. A solicitação mencionava em torno de seiscentos e oitenta mil reais — ainda é mais ou menos isso?
-Customer: Sim, esse é o orçamento.
-Agent: Vocês têm uma data-alvo ou prazo de instalação em mente?
-Customer: Até o final de agosto.
-Agent: Só para confirmar... vocês estão buscando soluções de Sinalização Digital para o lobby e áreas comuns... em torno de seiscentos e oitenta mil reais... com previsão para o final de agosto. Está correto?
-Customer: Sim, está correto.
-Agent: Como vocês gostariam que nossa equipe entrasse em contato — por telefone, e-mail ou uma visita presencial?
-Customer: Por telefone, por favor.
-Agent: Qual dia e horário funcionam melhor para a ligação?
-Customer: Na terça-feira à tarde, às duas horas.
-Agent: Ótimo — terça-feira à tarde, às duas horas. Já registrei tudo e passei para a equipe. Eles entrarão em contato conforme sua preferência. Muito obrigado pelo seu tempo, Carlos Eduardo — tenha um ótimo dia!
-Customer: Obrigado, bom dia.`
+    liam: {
+      type: 'LG Australia',
+      name: 'Liam 첫 발화 테스트',
+      description: '리드 문의 후속 통화 (영어)'
     },
     'eb16c363-d698-4166-814b-9100afcdbb16': {
       type: 'O/B Lead-intake',
@@ -553,6 +535,13 @@ Customer: Thank you. Goodbye.`
   const uc3Script = document.getElementById('uc3-scriptContent');
   const uc3AgentGrid = document.getElementById('uc3-agentGrid');
 
+  const leadForm = document.getElementById('uc3-leadForm');
+  const readLead = initLeadForm(leadForm);
+  const launcher = initLiamLauncher(document.getElementById('uc3-liamLogin'), message => {
+    if (currentUc3AgentId === 'liam') uc3StatusText.textContent = message;
+  });
+  leadForm.addEventListener('submit', event => { event.preventDefault(); uc3Start.click(); });
+
   let currentUc3AgentId = 'aa200fb3-13eb-4526-8cb2-e6337cb0e179'; // default Agent
   let currentCallId = null;
   let isUC3Ending = false;
@@ -578,7 +567,10 @@ Customer: Thank you. Goodbye.`
 
     uc3AgentGrid.querySelectorAll('.uc3-agent-card').forEach(card => {
       card.addEventListener('click', () => {
+        if (uc3Start.disabled || currentCallId || isUC3Ending) return;
         currentUc3AgentId = card.dataset.agentId;
+        clearUC3LogView();
+        uc3StatusText.textContent = '대기 중';
         renderUc3Agents();
         renderUc3Script();
       });
@@ -586,6 +578,13 @@ Customer: Thank you. Goodbye.`
   }
 
   function renderUc3Script() {
+    const isLiam = currentUc3AgentId === 'liam';
+    document.getElementById('uc3-scriptPanel').hidden = isLiam;
+    leadForm.hidden = !isLiam;
+    if (isLiam) {
+      launcher.prepare().catch(error => { if (currentUc3AgentId === 'liam') uc3StatusText.textContent = error.message; });
+      return;
+    }
     const scriptContent = UC3_AGENTS[currentUc3AgentId].script;
     const rawLines = scriptContent.split('\n');
     const htmlLines = rawLines.map(line => {
@@ -772,7 +771,7 @@ Customer: Thank you. Goodbye.`
       uc3StatusText.innerText = '대기 중';
       uc3LogContent.innerHTML = `
         <div style="color: var(--danger); padding: 16px; background: #fee2e2; border-radius: 8px; border: 1px solid #fecaca;">
-          <strong>⚠️ 데이터 로드 실패</strong><br><span style="font-size: 0.85rem;">${error.message}</span>
+          <strong>⚠️ 데이터 로드 실패</strong><br><span style="font-size: 0.85rem;">${escapeHtml(error.message)}</span>
         </div>`;
       uc3LogArea.style.display = 'flex';
     } finally {
@@ -784,10 +783,10 @@ Customer: Thank you. Goodbye.`
     }
   }
 
-  function bindUltravoxSessionEvents(session, sessionSeq) {
-    session.addEventListener('status', async () => {
+  function bindUltravoxSessionEvents(session, sessionSeq, joinUrl) {
+    return connectUc3Session(session, joinUrl, async status => {
       if (sessionSeq !== activeUc3SessionSeq) return;
-      const status = session.status;
+
 
       if (status === 'connecting') { uc3StatusText.innerText = '통화 연결 중...'; return; }
       if (['idle', 'listening', 'thinking', 'speaking'].includes(status)) {
@@ -808,6 +807,22 @@ Customer: Thank you. Goodbye.`
   }
 
   uc3Start.addEventListener('click', async () => {
+    if (uc3Start.disabled) return;
+    if (currentUc3AgentId === 'liam') {
+      const lead = readLead();
+      if (!lead) return;
+      uc3Start.disabled = true;
+      clearUC3LogView();
+      activeUc3SessionSeq = ++uc3SessionSeq;
+      uc3StatusText.textContent = '통화 창에서 마이크를 준비하고 있습니다.';
+      try {
+        const result = await launcher.call(lead, id => { currentCallId = id; });
+        if (currentCallId) await finalizeUC3Call();
+        uc3StatusText.textContent = result;
+      } catch (error) { uc3StatusText.textContent = error.message; }
+      finally { currentCallId = null; resetUC3ToIdle(); }
+      return;
+    }
     try {
       if (typeof window.UltravoxSession === 'undefined') throw new Error('Ultravox SDK가 브라우저에 로드되지 않았습니다.');
 
@@ -852,8 +867,7 @@ Customer: Thank you. Goodbye.`
 
       const session = new window.UltravoxSession();
       window.uvSession = session;
-      bindUltravoxSessionEvents(session, nextSessionSeq);
-      await session.joinCall(joinUrl);
+      await bindUltravoxSessionEvents(session, nextSessionSeq, joinUrl);
     } catch (error) {
       alert('통화 연결 실패: ' + error.message);
       await safeLeaveCurrentSession();
