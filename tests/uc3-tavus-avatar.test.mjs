@@ -183,11 +183,12 @@ test('createTranscriptStore freezes earlier Liam ordinals after switching to Sar
   }).length, 1);
 });
 
-test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleRate, and readLead schema', async () => {
-  const [sessionSrc, workletSrc, leadsSrc] = await Promise.all([
+test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleRate, readLead schema, and Daily multi-instance', async () => {
+  const [sessionSrc, workletSrc, leadsSrc, bridgeSrc] = await Promise.all([
     readFile(new URL('../public/uc3-session.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc3-pcm-worklet.js', import.meta.url), 'utf8'),
     readFile(new URL('../public/liam-leads.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc3-tavus-bridge.mjs', import.meta.url), 'utf8'),
   ]);
 
   assert.match(sessionSrc, /ultravox-client@0\.6\.0/);
@@ -198,6 +199,9 @@ test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleR
   assert.doesNotMatch(workletSrc, /const inputRate\s*=\s*48000\b/);
 
   assert.doesNotMatch(leadsSrc, /useAvatar/);
+
+  assert.match(bridgeSrc, /allowMultipleCallInstances:\s*true/);
+  assert.match(bridgeSrc, /Boolean\(currentSourceNode\)/);
 });
 
 test('createCallToneController handles ringback start/stop, single ready chime, and dispose cleanly', () => {

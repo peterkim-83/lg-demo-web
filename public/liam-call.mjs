@@ -350,6 +350,9 @@ window.addEventListener('message', async event => {
           tavusBridge.syncAgentSource(session.agentSourceNode);
         }).catch(err => {
           console.warn('[uc3-tavus] bridge initialization failed:', err);
+          if (session?.audioElement) session.audioElement.muted = false;
+          videoLiam.muted = true;
+          videoSarah.muted = true;
           fallbackOverrideMessage = '아바타를 불러오지 못해 음성 전용으로 진행합니다.';
           latestBridgeState = { activeCharacter: characterController.activeCharacter, slots: { liam: 'fallback', sarah: 'fallback' } };
           renderAvatarStage();

@@ -87,7 +87,13 @@ export async function createTavusBridge({
 
   function syncAudioOutput() {
     const activeSlot = slotStates[activeCharacter];
-    const useTavusAudio = !disposed && syncMode === 'locked' && activeSlot?.status === 'ready' && Boolean(activeSlot.audioTrack);
+    const useTavusAudio = (
+      !disposed &&
+      syncMode === 'locked' &&
+      Boolean(currentSourceNode) &&
+      activeSlot?.status === 'ready' &&
+      Boolean(activeSlot.audioTrack)
+    );
     if (audioEl) {
       audioEl.muted = useTavusAudio;
     }
@@ -218,65 +224,66 @@ export async function createTavusBridge({
   async function joinCharacterRoom(character, sessionInfo) {
     if (!sessionInfo?.conversationUrl || !sessionInfo?.conversationId) return;
     const slot = slotStates[character];
-    const call = Daily.createCallObject({
-      audioSource: false,
-      videoSource: false,
-      subscribeToTracksAutomatically: true,
-    });
-    slot.call = call;
+    try {
+      const call = Daily.createCallObject({
+        allowMultipleCallInstances: true,
+        audioSource: false,
+        videoSource: false,
+        subscribeToTracksAutomatically: true,
+      });
+      slot.call = call;
 
-    call.on('track-started', ev => {
-      if (disposed || ev.participant?.local || !ev.track) return;
-      if (ev.track.kind === 'video') {
-        slot.videoTrack = ev.track;
-        slot.status = 'ready';
-        refreshMediaStream(character);
-        emitState();
-      } else if (ev.track.kind === 'audio') {
-        slot.audioTrack = ev.track;
-        refreshMediaStream(character);
-        emitState();
-      }
-    });
+      call.on('track-started', ev => {
+        if (disposed || ev.participant?.local || !ev.track) return;
+        if (ev.track.kind === 'video') {
+          slot.videoTrack = ev.track;
+          slot.status = 'ready';
+          refreshMediaStream(character);
+          emitState();
+        } else if (ev.track.kind === 'audio') {
+          slot.audioTrack = ev.track;
+          refreshMediaStream(character);
+          emitState();
+        }
+      });
 
-    call.on('track-stopped', ev => {
-      if (disposed || ev.participant?.local || !ev.track) return;
-      if (ev.track.kind === 'video') {
+      call.on('track-stopped', ev => {
+        if (disposed || ev.participant?.local || !ev.track) return;
+        if (ev.track.kind === 'video') {
+          slot.videoTrack = null;
+          refreshMediaStream(character);
+          if (slot.status !== 'ended') slot.status = 'fallback';
+          emitState();
+        } else if (ev.track.kind === 'audio') {
+          slot.audioTrack = null;
+          refreshMediaStream(character);
+          emitState();
+        }
+      });
+
+      call.on('left-meeting', () => {
+        slot.joined = false;
         slot.videoTrack = null;
-        refreshMediaStream(character);
-        if (slot.status !== 'ended') slot.status = 'fallback';
-        emitState();
-      } else if (ev.track.kind === 'audio') {
         slot.audioTrack = null;
         refreshMediaStream(character);
+        if (!disposed && slot.status !== 'unavailable') {
+          slot.status = 'ended';
+        }
         emitState();
-      }
-    });
+      });
 
-    call.on('left-meeting', () => {
-      slot.joined = false;
-      slot.videoTrack = null;
-      slot.audioTrack = null;
-      refreshMediaStream(character);
-      if (!disposed && slot.status !== 'unavailable') {
-        slot.status = 'ended';
-      }
-      emitState();
-    });
+      call.on('error', err => {
+        console.warn(`[uc3-tavus] Daily error (${character}):`, err);
+        slot.joined = false;
+        slot.videoTrack = null;
+        slot.audioTrack = null;
+        refreshMediaStream(character);
+        if (!disposed) {
+          slot.status = 'fallback';
+        }
+        emitState();
+      });
 
-    call.on('error', err => {
-      console.warn(`[uc3-tavus] Daily error (${character}):`, err);
-      slot.joined = false;
-      slot.videoTrack = null;
-      slot.audioTrack = null;
-      refreshMediaStream(character);
-      if (!disposed) {
-        slot.status = 'fallback';
-      }
-      emitState();
-    });
-
-    try {
       await call.join({
         url: sessionInfo.conversationUrl,
         audioSource: false,
@@ -314,8 +321,10 @@ export async function createTavusBridge({
           currentSourceNode.connect(workletNode);
         } catch (err) {
           console.warn('[uc3-tavus] agentSourceNode connect failed:', err);
+          currentSourceNode = null;
         }
       }
+      syncAudioOutput();
     },
 
     attachSessionAudioElement(nextAudioEl) {
