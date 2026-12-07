@@ -35,6 +35,60 @@
               "value": "no-cache, no-store"
             }
           ]
+        },
+        {
+          "source": "/liam-call.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/liam-call.mjs",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/liam-launcher.mjs",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/uc3-*.mjs",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/uc3-*.js",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/style.css",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
         }
       ]
     },

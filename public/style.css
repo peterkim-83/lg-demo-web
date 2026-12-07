@@ -832,14 +832,15 @@ body {
 }
 .liam-form textarea { resize: vertical; line-height: 1.5; }
 .liam-call { display: grid; place-items: center; padding: 20px; min-height: 100dvh; overflow: auto; background: #f1f5f9; }
+.liam-call.is-avatar-mode { height: 100dvh; overflow: hidden; padding: 16px; }
 .liam-call main.liam-call-shell { width: min(100%, 440px); margin: auto; padding: 24px; background: white; border-radius: 16px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); }
 .liam-call h1 { font-size: 1.45rem; }
 .liam-call .call-brand { margin: 0 0 6px; font-size: 0.85rem; font-weight: 700; color: #64748b; text-transform: uppercase; letter-spacing: 0.03em; }
-.liam-call .call-panel { display: flex; flex-direction: column; min-width: 0; }
+.liam-call .call-panel { display: flex; flex-direction: column; min-width: 0; height: 100%; min-height: 0; overflow: hidden; }
 .liam-call .call-transcript {
-    min-height: 140px;
-    max-height: 240px;
-    overflow-y: auto;
+    height: 210px;
+    overflow-y: scroll;
+    scrollbar-gutter: stable;
     padding: 12px;
     margin: 0 0 16px;
     border: 1px solid #e2e8f0;
@@ -863,12 +864,13 @@ body {
 
 .liam-call.is-avatar-mode main.liam-call-shell {
     width: min(96vw, 920px);
+    height: min(calc(100dvh - 32px), 520px);
     display: grid;
     grid-template-columns: minmax(0, 1.22fr) minmax(0, 1fr);
     gap: 20px;
     align-items: stretch;
 }
-.avatar-stage { display: flex; flex-direction: column; min-width: 0; }
+.avatar-stage { display: flex; flex-direction: column; justify-content: center; min-width: 0; height: 100%; }
 .avatar-frame {
     position: relative;
     width: 100%;
@@ -912,6 +914,7 @@ body {
     border: 2px solid rgba(129, 140, 248, 0.85);
     animation: avatarPulse 1.8s ease-in-out infinite;
 }
+.avatar-fallback.is-ended .avatar-pulse { animation: none; opacity: 0.35; }
 @keyframes avatarPulse {
     0%, 100% { transform: scale(0.94); opacity: 0.75; }
     50% { transform: scale(1.06); opacity: 1; }
@@ -937,6 +940,11 @@ body {
     color: #f8fafc;
     background: rgba(15, 23, 42, 0.72);
     backdrop-filter: blur(6px);
+    transition: background-color 0.25s ease, box-shadow 0.25s ease;
+}
+.character-badge.is-switching {
+    background: rgba(16, 185, 129, 0.9);
+    box-shadow: 0 0 0 3px rgba(167, 243, 208, 0.45);
 }
 .character-switch-btn {
     border: 1px solid rgba(255, 255, 255, 0.28);
@@ -967,17 +975,20 @@ body {
     box-shadow: 0 4px 14px rgba(0, 0, 0, 0.25);
 }
 .liam-call.is-avatar-mode .call-transcript {
-    flex: 1;
-    min-height: 220px;
-    max-height: 360px;
+    flex: 1 1 0;
+    height: auto;
+    min-height: 0;
+    max-height: none;
 }
 @media (max-width: 859px) {
     .liam-call.is-avatar-mode main.liam-call-shell {
         width: min(100%, 520px);
+        height: calc(100dvh - 32px);
         grid-template-columns: 1fr;
+        grid-template-rows: auto minmax(0, 1fr);
     }
-    .avatar-frame { aspect-ratio: 16 / 9; max-height: 280px; }
-    .liam-call.is-avatar-mode .call-transcript { max-height: 220px; }
+    .avatar-stage { height: auto; }
+    .avatar-frame { aspect-ratio: 16 / 9; max-height: 260px; }
 }
 @media (max-width: 1100px) {
     #view-uc3.active:has(.liam-form:not([hidden])) { overflow-y: auto; }

@@ -100,8 +100,13 @@ def _build_ssl_context():
     return True
 
 
-def _pick_first_slot(liam_calls_mod) -> tuple[str, dict]:
+def _pick_slot(liam_calls_mod, character: str | None = None) -> tuple[str, dict]:
     cfg = liam_calls_mod._load_tavus_config()
+    if character:
+        slot = cfg["slots"].get(character)
+        if not slot:
+            raise RuntimeError(f"Character slot '{character}' is not configured.")
+        return character, slot
     for char in ("liam", "sarah"):
         slot = cfg["slots"].get(char)
         if slot:
@@ -109,8 +114,8 @@ def _pick_first_slot(liam_calls_mod) -> tuple[str, dict]:
     raise RuntimeError("No configured character slot found.")
 
 
-async def _cmd_list_replicas(liam_calls_mod) -> int:
-    char, slot = _pick_first_slot(liam_calls_mod)
+async def _cmd_list_replicas(liam_calls_mod, character: str | None = None) -> int:
+    char, slot = _pick_slot(liam_calls_mod, character)
     async with httpx.AsyncClient(timeout=15, verify=_build_ssl_context()) as client:
         resp = await client.get(
             f"{liam_calls_mod._tavus_base}/replicas",
@@ -140,8 +145,8 @@ async def _cmd_list_replicas(liam_calls_mod) -> int:
     return 0
 
 
-async def _cmd_create_echo_pal(liam_calls_mod) -> int:
-    char, slot = _pick_first_slot(liam_calls_mod)
+async def _cmd_create_echo_pal(liam_calls_mod, character: str | None = None) -> int:
+    char, slot = _pick_slot(liam_calls_mod, character)
     payload = {
         "pal_name": "UC3 Echo Test",
         "default_face_id": slot["replicaId"],
@@ -239,6 +244,11 @@ def main() -> int:
         "--config",
         help="Path to tavus-test.json (overrides UC3_TAVUS_CONFIG_PATH; default: ~/.secrets/tavus-test.json)",
     )
+    parser.add_argument(
+        "--character",
+        choices=("liam", "sarah"),
+        help="Target character slot for --list-replicas or --create-echo-pal",
+    )
     group = parser.add_mutually_exclusive_group()
     group.add_argument("--live-roundtrip", action="store_true", help="Run start -> end -> idempotent end-2 (default)")
     group.add_argument("--list-replicas", action="store_true", help="List available Tavus replicas for the configured key")
@@ -268,9 +278,9 @@ def main() -> int:
 
     try:
         if args.list_replicas:
-            return asyncio.run(_cmd_list_replicas(liam_calls_mod))
+            return asyncio.run(_cmd_list_replicas(liam_calls_mod, args.character))
         if args.create_echo_pal:
-            return asyncio.run(_cmd_create_echo_pal(liam_calls_mod))
+            return asyncio.run(_cmd_create_echo_pal(liam_calls_mod, args.character))
         return asyncio.run(_cmd_live_roundtrip(liam_calls_mod))
     except liam_calls_mod.HTTPException as exc:
         print(f"HTTPException {exc.status_code}: {exc.detail}")

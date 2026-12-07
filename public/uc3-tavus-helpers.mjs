@@ -114,7 +114,7 @@ export function createCharacterController({ initial = 'liam', onChange } = {}) {
 
   const SARAH_INTRO_PATTERNS = [
     /\b(?:i['’]?m|i am|this is|my name is)\s+sarah\b/i,
-    /\bsarah\b[^.!?]{0,45}\b(?:specialist|display|commercial|lg)\b/i,
+    /\bsarah\b[^.!?]{0,45}\b(?:specialist|display|commercial|lg|here)\b/i,
   ];
 
   function commit(next, reason) {
@@ -132,8 +132,8 @@ export function createCharacterController({ initial = 'liam', onChange } = {}) {
     handleDataMessage(msg) {
       if (autoLatched || manualLocked || active === 'sarah') return false;
       if (msg?.type !== 'tool_used') return false;
-      const toolName = String(msg?.toolName || '').trim().toLowerCase();
-      if (toolName !== 'hand_off') return false;
+      const toolName = String(msg?.toolName || '').replace(/[-_\s]/g, '').toLowerCase();
+      if (toolName !== 'handoff') return false;
       autoLatched = true;
       return commit('sarah', 'tool_used');
     },
@@ -174,7 +174,7 @@ export function createTranscriptStore({ customerName = '' } = {}) {
         if (!item) return;
         const key = Number.isFinite(item.ordinal) ? item.ordinal : index;
         const existing = entries.get(key);
-        if (!existing) {
+        if (!existing || existing.speaker !== item.speaker) {
           const character = item.speaker === 'agent'
             ? (activeCharacter === 'sarah' ? 'sarah' : 'liam')
             : 'user';

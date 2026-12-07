@@ -51,6 +51,7 @@ let latestBridgeState = { activeCharacter: 'liam', syncMode: 'locked', slots: { 
 let syncMode = 'locked';
 let avatarModeEnabled = initialAvatarMode;
 let fallbackOverrideMessage = '';
+let switchPulseTimer = null;
 let lastStatus = 'idle';
 let ended = false;
 let received = false;
@@ -117,30 +118,60 @@ function renderAvatarStage() {
 function renderTranscripts() {
   if (!transcriptStore) return;
   const items = transcriptStore.list();
-  transcriptEl.replaceChildren();
   if (items.length === 0) {
-    const empty = document.createElement('p');
-    empty.className = 'transcript-empty';
-    empty.textContent = '통화가 시작되면 실시간 대화가 여기에 표시됩니다.';
-    transcriptEl.appendChild(empty);
+    if (!transcriptEl.querySelector('.transcript-empty')) {
+      const empty = document.createElement('p');
+      empty.className = 'transcript-empty';
+      empty.textContent = '통화가 시작되면 실시간 대화가 여기에 표시됩니다.';
+      transcriptEl.replaceChildren(empty);
+    }
     return;
   }
-  for (const item of items) {
-    const row = document.createElement('div');
-    row.className = `transcript-turn is-${item.character}${item.isFinal ? '' : ' is-partial'}`;
 
-    const badge = document.createElement('span');
-    badge.className = 'transcript-speaker';
-    badge.textContent = item.speakerLabel;
+  const emptyEl = transcriptEl.querySelector('.transcript-empty');
+  if (emptyEl) emptyEl.remove();
 
-    const text = document.createElement('p');
-    text.className = 'transcript-text';
-    text.textContent = item.text;
+  const distanceFromBottom = transcriptEl.scrollHeight - transcriptEl.scrollTop - transcriptEl.clientHeight;
+  const shouldStickToBottom = distanceFromBottom < 48;
 
-    row.append(badge, text);
-    transcriptEl.appendChild(row);
+  const existingNodes = new Map();
+  for (const child of transcriptEl.children) {
+    if (child.dataset?.ordinal !== undefined) {
+      existingNodes.set(child.dataset.ordinal, child);
+    }
   }
-  transcriptEl.scrollTop = transcriptEl.scrollHeight;
+
+  for (const item of items) {
+    const key = String(item.ordinal);
+    const nextClass = `transcript-turn is-${item.character}${item.isFinal ? '' : ' is-partial'}`;
+    let row = existingNodes.get(key);
+    if (!row) {
+      row = document.createElement('div');
+      row.dataset.ordinal = key;
+      row.className = nextClass;
+
+      const badge = document.createElement('span');
+      badge.className = 'transcript-speaker';
+      badge.textContent = item.speakerLabel;
+
+      const text = document.createElement('p');
+      text.className = 'transcript-text';
+      text.textContent = item.text;
+
+      row.append(badge, text);
+      transcriptEl.appendChild(row);
+    } else {
+      if (row.className !== nextClass) row.className = nextClass;
+      const badge = row.firstElementChild;
+      const text = row.lastElementChild;
+      if (badge && badge.textContent !== item.speakerLabel) badge.textContent = item.speakerLabel;
+      if (text && text.textContent !== item.text) text.textContent = item.text;
+    }
+  }
+
+  if (shouldStickToBottom) {
+    transcriptEl.scrollTop = transcriptEl.scrollHeight;
+  }
 }
 
 function syncMuteButton() {
@@ -172,6 +203,11 @@ async function finish(message = '통화가 종료되었습니다.') {
   } catch {}
   statusEl.textContent = message;
   statusPill.textContent = '종료됨';
+  if (avatarModeEnabled) {
+    avatarFallback.classList.add('is-ended');
+    avatarFallback.hidden = false;
+    avatarFallbackText.textContent = message;
+  }
   send('liam-ended', message);
   endBtn.textContent = '창 닫기';
   endBtn.disabled = false;
@@ -226,6 +262,9 @@ window.addEventListener('message', async event => {
       console.debug('[uc3-liam] character switched:', nextCharacter, reason);
       tavusBridge?.setActiveCharacter(nextCharacter);
       renderAvatarStage();
+      clearTimeout(switchPulseTimer);
+      characterBadge.classList.add('is-switching');
+      switchPulseTimer = setTimeout(() => characterBadge.classList.remove('is-switching'), 1200);
       const meta = CHARACTER_META[nextCharacter];
       if (lastStatus === 'speaking') {
         statusEl.textContent = meta.speaking;

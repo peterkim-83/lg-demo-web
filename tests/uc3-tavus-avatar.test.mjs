@@ -119,11 +119,16 @@ test('createCharacterController ignores invoking_tool, latches on tool_used/tran
   assert.equal(c1.handleDataMessage({ type: 'invoking_tool', toolName: 'hand_off' }), false);
   assert.equal(c1.activeCharacter, 'liam');
 
-  // tool_used hand_off switches once
+  // tool_used hand_off / handOff / handoff switches once
   assert.equal(c1.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }), true);
   assert.equal(c1.activeCharacter, 'sarah');
   assert.equal(c1.handleAgentTranscript("Hi James, I'm Sarah."), false);
   assert.deepEqual(events, [['sarah', 'tool_used']]);
+
+  const cNorm = createCharacterController();
+  assert.equal(cNorm.handleDataMessage({ type: 'invoking_tool', toolName: 'handOff' }), false);
+  assert.equal(cNorm.handleDataMessage({ type: 'tool_used', toolName: 'handOff' }), true);
+  assert.equal(cNorm.activeCharacter, 'sarah');
 
   // Manual lock prevents auto-heuristics from reverting or re-triggering
   const events2 = [];
@@ -160,6 +165,14 @@ test('createTranscriptStore freezes earlier Liam ordinals after switching to Sar
   assert.equal(items[1].speakerLabel, 'James');
   assert.equal(items[2].speakerLabel, 'Sarah');
   assert.equal(items[2].character, 'sarah');
+
+  // If speaker changes at an existing slot, never preserve stale agent label on a user turn
+  store.update([
+    { ordinal: 1, speaker: 'user', text: 'Corrected speaker slot', isFinal: true },
+  ], 'sarah');
+  const updated = store.list().find(i => i.ordinal === 1);
+  assert.equal(updated.speakerLabel, 'James');
+  assert.equal(updated.character, 'user');
 
   assert.equal(extractTavusSessionList({
     sessions: {
