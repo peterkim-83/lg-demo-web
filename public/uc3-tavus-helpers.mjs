@@ -1,7 +1,12 @@
 export const TARGET_SAMPLE_RATE = 24000;
-export const CHUNK_SAMPLES = 1600;
+export const CHUNK_SAMPLES = 960;
 export const SILENCE_RMS_THRESHOLD = 0.0025;
-export const SILENCE_HANGOVER_CHUNKS = 3;
+
+export function shouldForwardEchoChunk({ ultravoxStatus, rms, sentChunkCount, threshold = SILENCE_RMS_THRESHOLD }) {
+  if (ultravoxStatus !== 'speaking' && sentChunkCount === 0) return false;
+  if (sentChunkCount === 0) return rms >= threshold;
+  return ultravoxStatus === 'speaking';
+}
 
 export function clampPopupDimensions(desiredWidth, desiredHeight, availWidth, availHeight) {
   const safeAvailW = Number.isFinite(availWidth) && availWidth > 0 ? availWidth : desiredWidth;

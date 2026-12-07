@@ -2,6 +2,7 @@ import test from 'node:test';
 import assert from 'node:assert/strict';
 import { readFile } from 'node:fs/promises';
 import {
+  CHUNK_SAMPLES,
   TARGET_SAMPLE_RATE,
   buildTavusEchoMessage,
   buildTavusInterruptMessage,
@@ -13,7 +14,22 @@ import {
   encodeInt16ToBase64,
   extractTavusSessionList,
   resampleToPcm16Mono,
+  shouldForwardEchoChunk,
 } from '../public/uc3-tavus-helpers.mjs';
+
+test('shouldForwardEchoChunk gates only leading silence and preserves mid-utterance pauses', () => {
+  assert.equal(CHUNK_SAMPLES, 960);
+  // Idle with no utterance -> skip
+  assert.equal(shouldForwardEchoChunk({ ultravoxStatus: 'listening', rms: 0.2, sentChunkCount: 0 }), false);
+  // Speaking start with leading silence -> skip
+  assert.equal(shouldForwardEchoChunk({ ultravoxStatus: 'speaking', rms: 0.0001, sentChunkCount: 0 }), false);
+  // Speaking start with audible speech -> forward
+  assert.equal(shouldForwardEchoChunk({ ultravoxStatus: 'speaking', rms: 0.05, sentChunkCount: 0 }), true);
+  // Mid-utterance pause (rms=0) MUST still be forwarded so Tavus FIFO timeline never compresses!
+  assert.equal(shouldForwardEchoChunk({ ultravoxStatus: 'speaking', rms: 0, sentChunkCount: 3 }), true);
+  // Once status leaves speaking -> stop
+  assert.equal(shouldForwardEchoChunk({ ultravoxStatus: 'listening', rms: 0.05, sentChunkCount: 3 }), false);
+});
 
 test('clampPopupDimensions handles 100%, 125%, and 150% DPI laptop screens', () => {
   // 1920x1080 @ 100%

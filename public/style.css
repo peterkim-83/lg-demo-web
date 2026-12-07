@@ -949,6 +949,7 @@ body {
     cursor: pointer;
 }
 .character-switch-btn:hover { background: rgba(79, 70, 229, 0.85); }
+.character-switch-btn.is-locked { background: rgba(16, 185, 129, 0.82); border-color: rgba(167, 243, 208, 0.7); }
 .avatar-unlock-btn {
     position: absolute;
     bottom: 14px;

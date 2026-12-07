@@ -27,6 +27,7 @@ const avatarFallbackText = document.querySelector('#avatar-fallback-text');
 const unlockBtn = document.querySelector('#audio-unlock-btn');
 const characterBadge = document.querySelector('#character-badge');
 const characterSwitchBtn = document.querySelector('#character-switch-btn');
+const syncModeBtn = document.querySelector('#sync-mode-btn');
 const statusPill = document.querySelector('#call-status-pill');
 const callTitle = document.querySelector('#call-title');
 const statusEl = document.querySelector('#call-status');
@@ -46,7 +47,8 @@ let audioContext;
 let tavusBridge = null;
 let characterController = null;
 let transcriptStore = null;
-let latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'connecting', sarah: 'connecting' } };
+let latestBridgeState = { activeCharacter: 'liam', syncMode: 'locked', slots: { liam: 'connecting', sarah: 'connecting' }, hasAudio: { liam: false, sarah: false } };
+let syncMode = 'locked';
 let avatarModeEnabled = initialAvatarMode;
 let fallbackOverrideMessage = '';
 let lastStatus = 'idle';
@@ -66,8 +68,19 @@ unlockBtn.onclick = async () => {
   for (const vid of [videoLiam, videoSarah]) {
     if (vid?.srcObject) vid.play().catch(() => {});
   }
+  tavusBridge?.setSyncMode(syncMode);
   updateUnlockBanner();
 };
+
+function renderSyncModeButton() {
+  if (!syncModeBtn) return;
+  const locked = syncMode === 'locked';
+  syncModeBtn.classList.toggle('is-locked', locked);
+  syncModeBtn.textContent = locked ? '완벽 싱크' : '저지연';
+  syncModeBtn.title = locked
+    ? '현재: 완벽 싱크 (Tavus 0ms 립싱크 · 클릭 시 저지연 전환)'
+    : '현재: 저지연 (Ultravox 즉시 응답 · 클릭 시 완벽 싱크 전환)';
+}
 
 function renderAvatarStage() {
   if (!avatarModeEnabled) return;
@@ -143,6 +156,7 @@ async function finish(message = '통화가 종료되었습니다.') {
   endBtn.disabled = true;
   muteBtn.disabled = true;
   characterSwitchBtn.disabled = true;
+  if (syncModeBtn) syncModeBtn.disabled = true;
   unlockBtn.hidden = true;
   try {
     if (tavusBridge) {
@@ -173,6 +187,15 @@ characterSwitchBtn.onclick = () => {
   if (!characterController || ended) return;
   characterController.manualSwitch();
 };
+if (syncModeBtn) {
+  syncModeBtn.onclick = () => {
+    if (ended) return;
+    syncMode = syncMode === 'locked' ? 'low-latency' : 'locked';
+    renderSyncModeButton();
+    tavusBridge?.setSyncMode(syncMode);
+  };
+  renderSyncModeButton();
+}
 window.addEventListener('keydown', event => {
   if (ended || !avatarModeEnabled) return;
   if (event.altKey && event.key.toLowerCase() === 's') {
@@ -259,6 +282,8 @@ window.addEventListener('message', async event => {
           audioContext,
           sessions: payload.tavus.sessions,
           videos: { liam: videoLiam, sarah: videoSarah },
+          sessionAudioElement: session.audioElement,
+          syncMode,
           onStateChange(nextState) {
             latestBridgeState = nextState;
             renderAvatarStage();
@@ -269,6 +294,8 @@ window.addEventListener('message', async event => {
             return;
           }
           tavusBridge = bridge;
+          tavusBridge.attachSessionAudioElement(session.audioElement);
+          tavusBridge.setSyncMode(syncMode);
           tavusBridge.setActiveCharacter(characterController.activeCharacter);
           tavusBridge.setUltravoxStatus(session.status);
           tavusBridge.syncAgentSource(session.agentSourceNode);
