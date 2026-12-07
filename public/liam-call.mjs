@@ -5,14 +5,14 @@ import { createCallToneController } from './uc3-call-tones.mjs';
 
 const CHARACTER_META = {
   liam: {
-    badge: 'Liam · AI Lead Assistant',
+    badge: 'Liam · Lead Assistant',
     title: 'Liam과 브라우저 통화',
-    speaking: 'Liam이 말하는 중',
+    speaking: 'Liam 말하는 중',
   },
   sarah: {
-    badge: 'Sarah · AI Commercial Display Specialist',
+    badge: 'Sarah · Display Specialist',
     title: 'Sarah와 브라우저 통화',
-    speaking: 'Sarah가 말하는 중',
+    speaking: 'Sarah 말하는 중',
   },
 };
 
@@ -54,6 +54,9 @@ let syncMode = 'locked';
 let avatarModeEnabled = initialAvatarMode;
 let fallbackOverrideMessage = '';
 let switchPulseTimer = null;
+let lastRenderedDisplayCharacter = 'liam';
+let lastSpeakingEndedAt = 0;
+let latestAgentOrdinal = null;
 let hasConnected = false;
 let lastStatus = 'idle';
 let ended = false;
@@ -91,10 +94,19 @@ function renderSyncModeButton() {
 
 function renderAvatarStage() {
   if (!avatarModeEnabled) return;
-  const active = characterController?.activeCharacter || 'liam';
+  const active = tavusBridge
+    ? (latestBridgeState.activeCharacter || 'liam')
+    : (characterController?.activeCharacter || 'liam');
   const meta = CHARACTER_META[active];
   characterBadge.textContent = meta.badge;
   callTitle.textContent = meta.title;
+
+  if (active !== lastRenderedDisplayCharacter) {
+    lastRenderedDisplayCharacter = active;
+    clearTimeout(switchPulseTimer);
+    characterBadge.classList.add('is-switching');
+    switchPulseTimer = setTimeout(() => characterBadge.classList.remove('is-switching'), 1200);
+  }
 
   videoLiam.classList.toggle('is-active', active === 'liam');
   videoSarah.classList.toggle('is-active', active === 'sarah');
@@ -268,13 +280,29 @@ window.addEventListener('message', async event => {
   transcriptStore = createTranscriptStore({ customerName: payload.customerName || '' });
   characterController = createCharacterController({
     initial: 'liam',
+    onHandoffArmed() {
+      console.debug('[uc3-liam] handoff armed; waiting for Liam utterance end');
+      if (avatarModeEnabled) statusPill.textContent = 'Sarah 연결 준비';
+    },
     onChange(nextCharacter, reason) {
       console.debug('[uc3-liam] character switched:', nextCharacter, reason);
-      tavusBridge?.setActiveCharacter(nextCharacter);
-      renderAvatarStage();
-      clearTimeout(switchPulseTimer);
-      characterBadge.classList.add('is-switching');
-      switchPulseTimer = setTimeout(() => characterBadge.classList.remove('is-switching'), 1200);
+      const isGraceful = reason === 'tool_used_after_speech' || reason === 'tool_used';
+      let drainMs = 0;
+      if (isGraceful && tavusBridge) {
+        if (syncMode === 'locked') {
+          drainMs = lastSpeakingEndedAt > 0
+            ? Math.max(0, 450 - (Date.now() - lastSpeakingEndedAt))
+            : 450;
+        } else {
+          drainMs = 120;
+        }
+      }
+      tavusBridge?.setActiveCharacter(nextCharacter, { graceful: isGraceful, drainMs });
+      if (drainMs > 0) {
+        statusPill.textContent = 'Sarah로 전환 중...';
+      } else {
+        renderAvatarStage();
+      }
       const meta = CHARACTER_META[nextCharacter];
       if (lastStatus === 'speaking') {
         statusEl.textContent = meta.speaking;
@@ -301,7 +329,10 @@ window.addEventListener('message', async event => {
       if (msg?.type && msg.type !== 'transcript') {
         console.debug('[uc3-liam] data_message:', msg);
       }
-      characterController.handleDataMessage(msg);
+      characterController.handleDataMessage(msg, {
+        ultravoxStatus: lastStatus,
+        latestAgentOrdinal,
+      });
       if (
         (msg?.type === 'playback_clear_buffer' || msg?.type === 'user_started_speaking') &&
         lastStatus === 'speaking'
@@ -312,18 +343,31 @@ window.addEventListener('message', async event => {
 
     session.addEventListener('transcripts', () => {
       const list = session.transcripts;
+      const lastAgent = [...list].reverse().find(item => item?.speaker === 'agent');
+      if (lastAgent && Number.isFinite(lastAgent.ordinal)) {
+        latestAgentOrdinal = lastAgent.ordinal;
+      }
       const beforeOrdinals = new Set(transcriptStore.list().map(item => item.ordinal));
       transcriptStore.update(list, characterController.activeCharacter);
 
-      const lastAgent = [...list].reverse().find(item => item?.speaker === 'agent');
       if (lastAgent?.text) {
-        const switched = characterController.handleAgentTranscript(lastAgent.text);
+        const switched = characterController.handleAgentTranscript(lastAgent.text, {
+          ordinal: lastAgent.ordinal,
+        });
         if (switched && Number.isFinite(lastAgent.ordinal) && !beforeOrdinals.has(lastAgent.ordinal)) {
           transcriptStore.retagAgentOrdinal(lastAgent.ordinal, 'sarah');
         }
       }
       renderTranscripts();
     });
+
+    const baseLabels = {
+      connecting: '연결 중',
+      idle: '통화 중',
+      listening: '듣는 중',
+      thinking: '답변 준비 중',
+      disconnecting: '종료 중',
+    };
 
     if (avatarModeEnabled) {
       if (payload.tavus?.sessions) {
@@ -336,6 +380,10 @@ window.addEventListener('message', async event => {
           onStateChange(nextState) {
             latestBridgeState = nextState;
             renderAvatarStage();
+            if (!ended && nextState.activeCharacter === characterController?.activeCharacter && statusPill.textContent === 'Sarah로 전환 중...') {
+              const meta = CHARACTER_META[nextState.activeCharacter];
+              statusPill.textContent = lastStatus === 'speaking' ? meta.speaking : (baseLabels[lastStatus] || '통화 중');
+            }
           },
         }).then(bridge => {
           if (ended) {
@@ -364,20 +412,17 @@ window.addEventListener('message', async event => {
       }
     }
 
-    const baseLabels = {
-      connecting: '연결 중',
-      idle: '통화 중',
-      listening: '듣는 중',
-      thinking: '답변 준비 중',
-      disconnecting: '종료 중',
-    };
-
     await connectUc3Session(session, payload.joinUrl, state => {
       if (ended) return;
       if (state === 'disconnected') return void finish();
+      const prevStatus = lastStatus;
       lastStatus = state;
+      if (prevStatus === 'speaking' && state !== 'speaking') {
+        lastSpeakingEndedAt = Date.now();
+      }
       tavusBridge?.syncAgentSource(session.agentSourceNode);
       tavusBridge?.setUltravoxStatus(state);
+      characterController.handleStatusChange(prevStatus, state);
 
       if (state === 'idle' || state === 'listening' || state === 'thinking' || state === 'speaking') {
         toneController?.stopRingback();
@@ -394,6 +439,11 @@ window.addEventListener('message', async event => {
           text = '연결됨 · 지금 말씀하세요';
           pillText = '말씀하세요';
         }
+      }
+      if (characterController.isHandoffArmed) {
+        pillText = 'Sarah 연결 준비';
+      } else if (tavusBridge && latestBridgeState.activeCharacter !== characterController.activeCharacter) {
+        pillText = 'Sarah로 전환 중...';
       }
       statusEl.textContent = text;
       statusPill.textContent = pillText;

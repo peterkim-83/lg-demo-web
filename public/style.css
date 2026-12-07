@@ -888,7 +888,7 @@ body {
     object-fit: cover;
     object-position: center 20%;
     opacity: 0;
-    transition: opacity 0.25s ease;
+    transition: opacity 0.3s ease;
     pointer-events: none;
 }
 .avatar-video.is-active { opacity: 1; }
@@ -926,12 +926,20 @@ body {
     right: 12px;
     display: flex;
     justify-content: space-between;
-    align-items: flex-start;
+    align-items: center;
     gap: 8px;
     z-index: 3;
     pointer-events: none;
 }
-.avatar-speaker-group { display: flex; align-items: center; gap: 6px; pointer-events: auto; }
+.avatar-hud-bottom {
+    position: absolute;
+    right: 12px;
+    bottom: 12px;
+    display: flex;
+    align-items: center;
+    gap: 6px;
+    z-index: 3;
+}
 .character-badge, .status-pill {
     padding: 5px 10px;
     border-radius: 999px;
@@ -940,8 +948,16 @@ body {
     color: #f8fafc;
     background: rgba(15, 23, 42, 0.72);
     backdrop-filter: blur(6px);
+    white-space: nowrap;
     transition: background-color 0.25s ease, box-shadow 0.25s ease;
 }
+.character-badge {
+    overflow: hidden;
+    text-overflow: ellipsis;
+    min-width: 0;
+    max-width: 65%;
+}
+.status-pill { flex-shrink: 0; }
 .character-badge.is-switching {
     background: rgba(16, 185, 129, 0.9);
     box-shadow: 0 0 0 3px rgba(167, 243, 208, 0.45);
@@ -954,13 +970,15 @@ body {
     padding: 4px 10px;
     font-size: 0.75rem;
     font-weight: 600;
+    white-space: nowrap;
+    flex-shrink: 0;
     cursor: pointer;
 }
 .character-switch-btn:hover { background: rgba(79, 70, 229, 0.85); }
 .character-switch-btn.is-locked { background: rgba(16, 185, 129, 0.82); border-color: rgba(167, 243, 208, 0.7); }
 .avatar-unlock-btn {
     position: absolute;
-    bottom: 14px;
+    bottom: 52px;
     left: 50%;
     transform: translateX(-50%);
     z-index: 4;

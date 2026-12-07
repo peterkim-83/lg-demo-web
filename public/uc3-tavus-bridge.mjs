@@ -77,7 +77,9 @@ export async function createTavusBridge({
   };
 
   let disposed = false;
-  let activeCharacter = 'liam';
+  let pcmCharacter = 'liam';
+  let displayCharacter = 'liam';
+  let displaySwitchTimer = null;
   let ultravoxStatus = 'idle';
   let syncMode = initialSyncMode === 'low-latency' ? 'low-latency' : 'locked';
   let audioEl = sessionAudioElement || null;
@@ -86,7 +88,7 @@ export async function createTavusBridge({
   let sentChunkCount = 0;
 
   function syncAudioOutput() {
-    const activeSlot = slotStates[activeCharacter];
+    const activeSlot = slotStates[displayCharacter];
     const useTavusAudio = (
       !disposed &&
       syncMode === 'locked' &&
@@ -100,10 +102,10 @@ export async function createTavusBridge({
     for (const character of ['liam', 'sarah']) {
       const videoEl = videos?.[character];
       if (!videoEl) continue;
-      videoEl.muted = !(useTavusAudio && character === activeCharacter);
+      videoEl.muted = !(useTavusAudio && character === displayCharacter);
     }
-    if (useTavusAudio && videos?.[activeCharacter]?.srcObject) {
-      videos[activeCharacter].play().catch(() => {});
+    if (useTavusAudio && videos?.[displayCharacter]?.srcObject) {
+      videos[displayCharacter].play().catch(() => {});
     }
   }
 
@@ -123,7 +125,8 @@ export async function createTavusBridge({
 
   function getSnapshot() {
     return {
-      activeCharacter,
+      activeCharacter: displayCharacter,
+      pcmCharacter,
       syncMode,
       slots: {
         liam: slotStates.liam.status,
@@ -149,7 +152,7 @@ export async function createTavusBridge({
   }
 
   function sendEchoChunk(int16Array) {
-    const slot = slotStates[activeCharacter];
+    const slot = slotStates[pcmCharacter];
     if (!slot?.joined || !slot.call || !slot.conversationId) return;
     if (!activeInferenceId) activeInferenceId = newInferenceId();
     sentChunkCount += 1;
@@ -168,7 +171,7 @@ export async function createTavusBridge({
   }
 
   function finishUtterance() {
-    const slot = slotStates[activeCharacter];
+    const slot = slotStates[pcmCharacter];
     if (!activeInferenceId || sentChunkCount <= 0) {
       activeInferenceId = null;
       sentChunkCount = 0;
@@ -192,7 +195,7 @@ export async function createTavusBridge({
     sentChunkCount = 0;
   }
 
-  function interrupt(targetCharacter = activeCharacter) {
+  function interrupt(targetCharacter = pcmCharacter) {
     const slot = slotStates[targetCharacter];
     const shouldSend = Boolean(slot?.joined && slot.call && slot.conversationId && (sentChunkCount > 0 || ultravoxStatus === 'speaking'));
     if (shouldSend) {
@@ -202,7 +205,7 @@ export async function createTavusBridge({
         console.warn('[uc3-tavus] interrupt failed:', err);
       }
     }
-    if (targetCharacter === activeCharacter) {
+    if (targetCharacter === pcmCharacter) {
       try {
         workletNode.port.postMessage({ type: 'reset' });
       } catch {}
@@ -213,7 +216,7 @@ export async function createTavusBridge({
 
   workletNode.port.onmessage = event => {
     if (disposed || event.data?.type !== 'chunk') return;
-    const slot = slotStates[activeCharacter];
+    const slot = slotStates[pcmCharacter];
     if (!slot?.joined || slot.status !== 'ready') return;
 
     const rms = Number(event.data.rms) || 0;
@@ -350,12 +353,41 @@ export async function createTavusBridge({
       ultravoxStatus = nextStatus;
     },
 
-    setActiveCharacter(nextCharacter) {
+    setActiveCharacter(nextCharacter, { graceful = false, drainMs = 0 } = {}) {
       if (disposed) return;
       const target = nextCharacter === 'sarah' ? 'sarah' : 'liam';
-      if (target === activeCharacter) return;
-      interrupt(activeCharacter);
-      activeCharacter = target;
+      if (displaySwitchTimer !== null) {
+        clearTimeout(displaySwitchTimer);
+        displaySwitchTimer = null;
+      }
+      if (target === pcmCharacter && target === displayCharacter) return;
+
+      if (graceful) {
+        if (target !== pcmCharacter) {
+          finishUtterance();
+          try { workletNode.port.postMessage({ type: 'reset' }); } catch {}
+          pcmCharacter = target;
+        }
+        if (drainMs > 0 && displayCharacter !== target) {
+          displaySwitchTimer = setTimeout(() => {
+            displaySwitchTimer = null;
+            if (disposed) return;
+            displayCharacter = target;
+            emitState();
+          }, drainMs);
+          emitState();
+          return;
+        }
+        displayCharacter = target;
+        emitState();
+        return;
+      }
+
+      if (target !== pcmCharacter) {
+        interrupt(pcmCharacter);
+        pcmCharacter = target;
+      }
+      displayCharacter = target;
       emitState();
     },
 
@@ -366,7 +398,11 @@ export async function createTavusBridge({
     async dispose() {
       if (disposed) return;
       disposed = true;
-      interrupt(activeCharacter);
+      if (displaySwitchTimer !== null) {
+        clearTimeout(displaySwitchTimer);
+        displaySwitchTimer = null;
+      }
+      interrupt(pcmCharacter);
       if (audioEl) {
         audioEl.muted = false;
         audioEl = null;

@@ -131,14 +131,48 @@ test('createCharacterController ignores invoking_tool, latches on tool_used/tran
   assert.equal(cNorm.handleDataMessage({ type: 'tool_used', toolName: 'handOff' }), true);
   assert.equal(cNorm.activeCharacter, 'sarah');
 
-  // Manual lock prevents auto-heuristics from reverting or re-triggering
+  // tool_used while speaking arms handoff without switching mid-sentence, then switches on speech end
+  const armedEvents = [];
+  let armedNotified = 0;
+  const cArmed = createCharacterController({
+    onHandoffArmed: () => { armedNotified += 1; },
+    onChange: (char, reason) => armedEvents.push([char, reason]),
+  });
+  assert.equal(cArmed.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }, { ultravoxStatus: 'speaking', latestAgentOrdinal: 3 }), false);
+  assert.equal(cArmed.isHandoffArmed, true);
+  assert.equal(cArmed.activeCharacter, 'liam');
+  assert.equal(armedNotified, 1);
+  // While still speaking, remains Liam
+  assert.equal(cArmed.handleStatusChange('speaking', 'speaking'), false);
+  assert.equal(cArmed.activeCharacter, 'liam');
+  // Once Liam finishes speaking -> switches to Sarah
+  assert.equal(cArmed.handleStatusChange('speaking', 'thinking'), true);
+  assert.equal(cArmed.isHandoffArmed, false);
+  assert.equal(cArmed.activeCharacter, 'sarah');
+  assert.deepEqual(armedEvents, [['sarah', 'tool_used_after_speech']]);
+
+  // Armed handoff also switches if next agent ordinal arrives without status dip
+  const nextTurnEvents = [];
+  const cNextTurn = createCharacterController({
+    onChange: (char, reason) => nextTurnEvents.push([char, reason]),
+  });
+  assert.equal(cNextTurn.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }, { ultravoxStatus: 'speaking', latestAgentOrdinal: 3 }), false);
+  assert.equal(cNextTurn.handleAgentTranscript('Let me check those specs.', { ordinal: 5 }), true);
+  assert.equal(cNextTurn.activeCharacter, 'sarah');
+  assert.deepEqual(nextTurnEvents, [['sarah', 'tool_used_next_turn']]);
+
+  // Manual lock cancels armed handoff and prevents auto-heuristics from reverting or re-triggering
   const events2 = [];
   const c2 = createCharacterController({
     onChange: (char, reason) => events2.push([char, reason]),
   });
+  c2.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }, { ultravoxStatus: 'speaking', latestAgentOrdinal: 1 });
+  assert.equal(c2.isHandoffArmed, true);
   c2.manualSwitch('sarah');
+  assert.equal(c2.isHandoffArmed, false);
   c2.manualSwitch('liam');
   assert.equal(c2.isManualLocked, true);
+  assert.equal(c2.handleStatusChange('speaking', 'listening'), false);
   assert.equal(c2.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }), false);
   assert.equal(c2.handleAgentTranscript("Hi James, I'm Sarah, LG's AI Commercial Display Specialist."), false);
   assert.equal(c2.activeCharacter, 'liam');
@@ -202,6 +236,8 @@ test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleR
 
   assert.match(bridgeSrc, /allowMultipleCallInstances:\s*true/);
   assert.match(bridgeSrc, /Boolean\(currentSourceNode\)/);
+  assert.match(bridgeSrc, /pcmCharacter/);
+  assert.match(bridgeSrc, /displayCharacter/);
 });
 
 test('createCallToneController handles ringback start/stop, single ready chime, and dispose cleanly', () => {

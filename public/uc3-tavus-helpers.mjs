@@ -107,10 +107,12 @@ export function buildTavusInterruptMessage(conversationId) {
   };
 }
 
-export function createCharacterController({ initial = 'liam', onChange } = {}) {
+export function createCharacterController({ initial = 'liam', onChange, onHandoffArmed } = {}) {
   let active = initial === 'sarah' ? 'sarah' : 'liam';
   let autoLatched = false;
   let manualLocked = false;
+  let handoffArmed = false;
+  let armedOrdinal = null;
 
   const SARAH_INTRO_PATTERNS = [
     /\b(?:i['’]?m|i am|this is|my name is)\s+sarah\b/i,
@@ -128,21 +130,51 @@ export function createCharacterController({ initial = 'liam', onChange } = {}) {
     get activeCharacter() { return active; },
     get isAutoLatched() { return autoLatched; },
     get isManualLocked() { return manualLocked; },
+    get isHandoffArmed() { return handoffArmed; },
 
-    handleDataMessage(msg) {
+    handleDataMessage(msg, { ultravoxStatus = 'idle', latestAgentOrdinal = null } = {}) {
       if (autoLatched || manualLocked || active === 'sarah') return false;
       if (msg?.type !== 'tool_used') return false;
       const toolName = String(msg?.toolName || '').replace(/[-_\s]/g, '').toLowerCase();
       if (toolName !== 'handoff') return false;
+      if (ultravoxStatus === 'speaking') {
+        if (!handoffArmed) {
+          handoffArmed = true;
+          armedOrdinal = Number.isFinite(latestAgentOrdinal) ? latestAgentOrdinal : null;
+          onHandoffArmed?.();
+        }
+        return false;
+      }
+      handoffArmed = false;
+      armedOrdinal = null;
       autoLatched = true;
       return commit('sarah', 'tool_used');
     },
 
-    handleAgentTranscript(text) {
+    handleStatusChange(prevStatus, nextStatus) {
+      if (!handoffArmed || autoLatched || manualLocked || active === 'sarah') return false;
+      if (prevStatus === 'speaking' && nextStatus !== 'speaking') {
+        handoffArmed = false;
+        armedOrdinal = null;
+        autoLatched = true;
+        return commit('sarah', 'tool_used_after_speech');
+      }
+      return false;
+    },
+
+    handleAgentTranscript(text, { ordinal = null } = {}) {
       if (autoLatched || manualLocked || active === 'sarah') return false;
+      if (handoffArmed && Number.isFinite(ordinal) && Number.isFinite(armedOrdinal) && ordinal > armedOrdinal) {
+        handoffArmed = false;
+        armedOrdinal = null;
+        autoLatched = true;
+        return commit('sarah', 'tool_used_next_turn');
+      }
       const normalized = String(text || '').trim();
       if (!normalized) return false;
       if (!SARAH_INTRO_PATTERNS.some(pattern => pattern.test(normalized))) return false;
+      handoffArmed = false;
+      armedOrdinal = null;
       autoLatched = true;
       return commit('sarah', 'transcript');
     },
@@ -151,6 +183,8 @@ export function createCharacterController({ initial = 'liam', onChange } = {}) {
       const target = nextCharacter === 'liam' || nextCharacter === 'sarah'
         ? nextCharacter
         : (active === 'liam' ? 'sarah' : 'liam');
+      handoffArmed = false;
+      armedOrdinal = null;
       manualLocked = true;
       if (target !== active) commit(target, 'manual');
       return active;
