@@ -16,6 +16,7 @@ import {
   resampleToPcm16Mono,
   shouldForwardEchoChunk,
 } from '../public/uc3-tavus-helpers.mjs';
+import { createCallToneController } from '../public/uc3-call-tones.mjs';
 
 test('shouldForwardEchoChunk gates only leading silence and preserves mid-utterance pauses', () => {
   assert.equal(CHUNK_SAMPLES, 960);
@@ -197,4 +198,53 @@ test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleR
   assert.doesNotMatch(workletSrc, /const inputRate\s*=\s*48000\b/);
 
   assert.doesNotMatch(leadsSrc, /useAvatar/);
+});
+
+test('createCallToneController handles ringback start/stop, single ready chime, and dispose cleanly', () => {
+  const startedOscs = [];
+  const stoppedOscs = [];
+  const mockAudioContext = {
+    currentTime: 10,
+    destination: {},
+    createGain() {
+      return {
+        gain: {
+          value: 0,
+          cancelScheduledValues() {},
+          setValueAtTime() {},
+          linearRampToValueAtTime() {},
+        },
+        connect() {},
+      };
+    },
+    createOscillator() {
+      const osc = {
+        type: 'sine',
+        frequency: { setValueAtTime() {} },
+        connect() {},
+        start(t) { startedOscs.push(t); },
+        stop(t) { stoppedOscs.push(t); },
+      };
+      return osc;
+    },
+  };
+
+  const tones = createCallToneController(mockAudioContext);
+  assert.equal(tones.startRingback(), true);
+  assert.equal(tones.startRingback(), false); // idempotent while active
+  assert.equal(tones.isRingbackActive, true);
+  assert.equal(startedOscs.length, 2); // 400Hz + 425Hz
+
+  assert.equal(tones.stopRingback(), true);
+  assert.equal(tones.isRingbackActive, false);
+  assert.equal(tones.stopRingback(), false);
+
+  assert.equal(tones.playConnectedChime(), true);
+  assert.equal(tones.playConnectedChime(), false); // plays at most once per call
+  assert.equal(tones.hasPlayedChime, true);
+  assert.equal(startedOscs.length, 4); // +2 chime notes
+
+  tones.dispose();
+  assert.equal(tones.startRingback(), false);
+  assert.ok(stoppedOscs.length >= 4);
 });

@@ -1,6 +1,7 @@
 import { LIAM_ADDITIONAL_MESSAGES, UltravoxSession, connectUc3Session } from './uc3-session.mjs';
 import { createCharacterController, createTranscriptStore } from './uc3-tavus-helpers.mjs';
 import { createTavusBridge } from './uc3-tavus-bridge.mjs';
+import { createCallToneController } from './uc3-call-tones.mjs';
 
 const CHARACTER_META = {
   liam: {
@@ -44,6 +45,7 @@ if (initialAvatarMode) {
 
 let session;
 let audioContext;
+let toneController = null;
 let tavusBridge = null;
 let characterController = null;
 let transcriptStore = null;
@@ -52,6 +54,7 @@ let syncMode = 'locked';
 let avatarModeEnabled = initialAvatarMode;
 let fallbackOverrideMessage = '';
 let switchPulseTimer = null;
+let hasConnected = false;
 let lastStatus = 'idle';
 let ended = false;
 let received = false;
@@ -68,6 +71,9 @@ unlockBtn.onclick = async () => {
   try { await audioContext?.resume(); } catch {}
   for (const vid of [videoLiam, videoSarah]) {
     if (vid?.srcObject) vid.play().catch(() => {});
+  }
+  if (!hasConnected && !ended) {
+    toneController?.startRingback();
   }
   tavusBridge?.setSyncMode(syncMode);
   updateUnlockBanner();
@@ -189,6 +195,10 @@ async function finish(message = '통화가 종료되었습니다.') {
   characterSwitchBtn.disabled = true;
   if (syncModeBtn) syncModeBtn.disabled = true;
   unlockBtn.hidden = true;
+  try {
+    toneController?.dispose();
+    toneController = null;
+  } catch {}
   try {
     if (tavusBridge) {
       await tavusBridge.dispose();
@@ -367,13 +377,23 @@ window.addEventListener('message', async event => {
       tavusBridge?.setUltravoxStatus(state);
 
       if (state === 'idle' || state === 'listening' || state === 'thinking' || state === 'speaking') {
+        toneController?.stopRingback();
         muteBtn.disabled = false;
         syncMuteButton();
       }
       const activeMeta = CHARACTER_META[characterController.activeCharacter];
-      const text = state === 'speaking' ? activeMeta.speaking : (baseLabels[state] || '연결 중');
+      let text = state === 'speaking' ? activeMeta.speaking : (baseLabels[state] || '연결 중');
+      let pillText = text;
+      if (!hasConnected && (state === 'idle' || state === 'listening' || state === 'thinking' || state === 'speaking')) {
+        hasConnected = true;
+        if (state === 'listening' || state === 'idle') {
+          toneController?.playConnectedChime();
+          text = '연결됨 · 지금 말씀하세요';
+          pillText = '말씀하세요';
+        }
+      }
       statusEl.textContent = text;
-      statusPill.textContent = text;
+      statusPill.textContent = pillText;
       send('liam-status', text);
     });
   } catch {
@@ -391,6 +411,8 @@ async function ready() {
     audioContext = new AudioContext();
     audioContext.addEventListener('statechange', updateUnlockBanner);
     audioContext.resume().catch(() => {});
+    toneController = createCallToneController(audioContext);
+    toneController.startRingback();
     updateUnlockBanner();
     statusEl.textContent = 'Liam에게 연결하고 있습니다.';
     statusPill.textContent = '연결 중';
