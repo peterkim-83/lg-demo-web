@@ -151,15 +151,30 @@ test('createCharacterController ignores invoking_tool, latches on tool_used/tran
   assert.equal(cArmed.activeCharacter, 'sarah');
   assert.deepEqual(armedEvents, [['sarah', 'tool_used_after_speech']]);
 
-  // Armed handoff also switches if next agent ordinal arrives without status dip
+  // Armed handoff also switches if next agent ordinal arrives without status dip,
+  // but NEVER triggers on Liam's own ordinal or 3rd-person mention of Sarah!
   const nextTurnEvents = [];
   const cNextTurn = createCharacterController({
     onChange: (char, reason) => nextTurnEvents.push([char, reason]),
   });
+  assert.equal(cNextTurn.handleAgentTranscript('Let me bring in Sarah, our commercial display specialist, to help with those specs.', { ordinal: 3 }), false);
+  assert.equal(cNextTurn.activeCharacter, 'liam');
   assert.equal(cNextTurn.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }, { ultravoxStatus: 'speaking', latestAgentOrdinal: 3 }), false);
+  // Even if Liam says "I'm bringing in Sarah" on ordinal 3 while armed, ordinal <= armedOrdinal stays Liam
+  assert.equal(cNextTurn.handleAgentTranscript("Sure, I'm connecting you with Sarah now.", { ordinal: 3 }), false);
+  assert.equal(cNextTurn.activeCharacter, 'liam');
+  // New agent ordinal > armedOrdinal switches to Sarah
   assert.equal(cNextTurn.handleAgentTranscript('Let me check those specs.', { ordinal: 5 }), true);
   assert.equal(cNextTurn.activeCharacter, 'sarah');
   assert.deepEqual(nextTurnEvents, [['sarah', 'tool_used_next_turn']]);
+
+  // 1st-person Sarah intro patterns still trigger fallback when no tool_used arrived
+  const cFallback1 = createCharacterController();
+  assert.equal(cFallback1.handleAgentTranscript("Hi James, I'm Sarah, LG's AI Commercial Display Specialist."), true);
+  const cFallback2 = createCharacterController();
+  assert.equal(cFallback2.handleAgentTranscript("G'day James, this is Sarah."), true);
+  const cFallback3 = createCharacterController();
+  assert.equal(cFallback3.handleAgentTranscript('Sarah here, happy to help with the 75XS4P-M.'), true);
 
   // Manual lock cancels armed handoff and prevents auto-heuristics from reverting or re-triggering
   const events2 = [];

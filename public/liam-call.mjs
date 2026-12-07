@@ -29,6 +29,7 @@ const unlockBtn = document.querySelector('#audio-unlock-btn');
 const characterBadge = document.querySelector('#character-badge');
 const characterSwitchBtn = document.querySelector('#character-switch-btn');
 const syncModeBtn = document.querySelector('#sync-mode-btn');
+const copyLogBtn = document.querySelector('#copy-log-btn');
 const statusPill = document.querySelector('#call-status-pill');
 const callTitle = document.querySelector('#call-title');
 const statusEl = document.querySelector('#call-status');
@@ -61,6 +62,23 @@ let hasConnected = false;
 let lastStatus = 'idle';
 let ended = false;
 let received = false;
+
+const callJoinAt = performance.now();
+const timelineLog = [];
+const seenAgentOrdinals = new Set();
+const loggedFinalAgentOrdinals = new Set();
+window.__UC3_HANDOFF_LOG__ = timelineLog;
+
+function logTimeline(event, detail = {}) {
+  const entry = {
+    tMs: Math.round(performance.now() - callJoinAt),
+    iso: new Date().toISOString(),
+    event,
+    ...detail,
+  };
+  timelineLog.push(entry);
+  console.info('[uc3-timeline]', `+${entry.tMs}ms`, event, detail);
+}
 
 function updateUnlockBanner() {
   if (!audioContext || ended) {
@@ -225,6 +243,7 @@ async function finish(message = '통화가 종료되었습니다.') {
   } catch {}
   statusEl.textContent = message;
   statusPill.textContent = '종료됨';
+  logTimeline('call_finished', { message });
   if (avatarModeEnabled) {
     avatarFallback.classList.add('is-ended');
     avatarFallback.hidden = false;
@@ -251,8 +270,23 @@ if (syncModeBtn) {
     syncMode = syncMode === 'locked' ? 'low-latency' : 'locked';
     renderSyncModeButton();
     tavusBridge?.setSyncMode(syncMode);
+    logTimeline('sync_mode_toggled', { syncMode });
   };
   renderSyncModeButton();
+}
+if (copyLogBtn) {
+  copyLogBtn.onclick = async () => {
+    const text = timelineLog.map(entry => JSON.stringify(entry)).join('\n');
+    try {
+      await navigator.clipboard.writeText(text);
+      copyLogBtn.textContent = '복사됨';
+      setTimeout(() => { copyLogBtn.textContent = '로그 복사'; }, 1500);
+    } catch {
+      console.info('[uc3-timeline-dump]\n' + text);
+      copyLogBtn.textContent = '콘솔 출력';
+      setTimeout(() => { copyLogBtn.textContent = '로그 복사'; }, 1500);
+    }
+  };
 }
 window.addEventListener('keydown', event => {
   if (ended || !avatarModeEnabled) return;
@@ -276,12 +310,14 @@ window.addEventListener('message', async event => {
   avatarModeEnabled = Boolean(payload.useAvatar);
   document.body.classList.toggle('is-avatar-mode', avatarModeEnabled);
   avatarStage.hidden = !avatarModeEnabled;
+  logTimeline('call_join', { useAvatar: avatarModeEnabled, syncMode });
 
   transcriptStore = createTranscriptStore({ customerName: payload.customerName || '' });
   characterController = createCharacterController({
     initial: 'liam',
     onHandoffArmed() {
       console.debug('[uc3-liam] handoff armed; waiting for Liam utterance end');
+      logTimeline('handoff_armed', { ultravoxStatus: lastStatus, latestAgentOrdinal });
       if (avatarModeEnabled) statusPill.textContent = 'Sarah 연결 준비';
     },
     onChange(nextCharacter, reason) {
@@ -297,6 +333,7 @@ window.addEventListener('message', async event => {
           drainMs = 120;
         }
       }
+      logTimeline('character_switched', { nextCharacter, reason, graceful: isGraceful, drainMs });
       tavusBridge?.setActiveCharacter(nextCharacter, { graceful: isGraceful, drainMs });
       if (drainMs > 0) {
         statusPill.textContent = 'Sarah로 전환 중...';
@@ -328,6 +365,7 @@ window.addEventListener('message', async event => {
       const msg = ev.message;
       if (msg?.type && msg.type !== 'transcript') {
         console.debug('[uc3-liam] data_message:', msg);
+        logTimeline('data_message', { type: msg.type, toolName: msg.toolName || null });
       }
       characterController.handleDataMessage(msg, {
         ultravoxStatus: lastStatus,
@@ -351,11 +389,28 @@ window.addEventListener('message', async event => {
       transcriptStore.update(list, characterController.activeCharacter);
 
       if (lastAgent?.text) {
+        if (Number.isFinite(lastAgent.ordinal) && !seenAgentOrdinals.has(lastAgent.ordinal)) {
+          seenAgentOrdinals.add(lastAgent.ordinal);
+          logTimeline('agent_transcript_new', {
+            ordinal: lastAgent.ordinal,
+            activeCharacter: characterController.activeCharacter,
+            preview: lastAgent.text.slice(0, 60),
+          });
+        }
         const switched = characterController.handleAgentTranscript(lastAgent.text, {
           ordinal: lastAgent.ordinal,
         });
         if (switched && Number.isFinite(lastAgent.ordinal) && !beforeOrdinals.has(lastAgent.ordinal)) {
           transcriptStore.retagAgentOrdinal(lastAgent.ordinal, 'sarah');
+        }
+        if (lastAgent.isFinal && Number.isFinite(lastAgent.ordinal) && !loggedFinalAgentOrdinals.has(lastAgent.ordinal)) {
+          loggedFinalAgentOrdinals.add(lastAgent.ordinal);
+          const stored = transcriptStore.list().find(item => item.ordinal === lastAgent.ordinal);
+          logTimeline('agent_transcript_final', {
+            ordinal: lastAgent.ordinal,
+            speakerLabel: stored?.speakerLabel || characterController.activeCharacter,
+            preview: lastAgent.text.slice(-60),
+          });
         }
       }
       renderTranscripts();
@@ -377,6 +432,9 @@ window.addEventListener('message', async event => {
           videos: { liam: videoLiam, sarah: videoSarah },
           sessionAudioElement: session.audioElement,
           syncMode,
+          onTimelineEvent(event, detail) {
+            logTimeline(event, detail);
+          },
           onStateChange(nextState) {
             latestBridgeState = nextState;
             renderAvatarStage();
@@ -420,6 +478,12 @@ window.addEventListener('message', async event => {
       if (prevStatus === 'speaking' && state !== 'speaking') {
         lastSpeakingEndedAt = Date.now();
       }
+      logTimeline('status_change', {
+        from: prevStatus,
+        to: state,
+        activeCharacter: characterController.activeCharacter,
+        displayCharacter: tavusBridge ? latestBridgeState.activeCharacter : characterController.activeCharacter,
+      });
       tavusBridge?.syncAgentSource(session.agentSourceNode);
       tavusBridge?.setUltravoxStatus(state);
       characterController.handleStatusChange(prevStatus, state);

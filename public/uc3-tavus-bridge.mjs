@@ -41,6 +41,7 @@ export async function createTavusBridge({
   sessionAudioElement = null,
   syncMode: initialSyncMode = 'locked',
   onStateChange,
+  onTimelineEvent,
 }) {
   const Daily = await loadDailySdk();
   await audioContext.audioWorklet.addModule('./uc3-pcm-worklet.js');
@@ -156,6 +157,9 @@ export async function createTavusBridge({
     if (!slot?.joined || !slot.call || !slot.conversationId) return;
     if (!activeInferenceId) activeInferenceId = newInferenceId();
     sentChunkCount += 1;
+    if (sentChunkCount === 1) {
+      onTimelineEvent?.('tavus_utterance_first_chunk', { character: pcmCharacter, inferenceId: activeInferenceId });
+    }
     const msg = buildTavusEchoMessage({
       conversationId: slot.conversationId,
       audioBase64: encodeInt16ToBase64(int16Array),
@@ -187,6 +191,7 @@ export async function createTavusBridge({
       });
       try {
         slot.call.sendAppMessage(msg, '*');
+        onTimelineEvent?.('tavus_utterance_done', { character: pcmCharacter, inferenceId: activeInferenceId, chunks: sentChunkCount });
       } catch (err) {
         console.warn('[uc3-tavus] sendAppMessage done failed:', err);
       }
@@ -201,6 +206,7 @@ export async function createTavusBridge({
     if (shouldSend) {
       try {
         slot.call.sendAppMessage(buildTavusInterruptMessage(slot.conversationId), '*');
+        onTimelineEvent?.('tavus_interrupt', { character: targetCharacter, chunks: sentChunkCount });
       } catch (err) {
         console.warn('[uc3-tavus] interrupt failed:', err);
       }
@@ -242,10 +248,12 @@ export async function createTavusBridge({
           slot.videoTrack = ev.track;
           slot.status = 'ready';
           refreshMediaStream(character);
+          onTimelineEvent?.('tavus_slot_ready', { character, kind: 'video' });
           emitState();
         } else if (ev.track.kind === 'audio') {
           slot.audioTrack = ev.track;
           refreshMediaStream(character);
+          onTimelineEvent?.('tavus_slot_ready', { character, kind: 'audio' });
           emitState();
         }
       });
@@ -364,30 +372,44 @@ export async function createTavusBridge({
 
       if (graceful) {
         if (target !== pcmCharacter) {
+          const prevPcm = pcmCharacter;
           finishUtterance();
           try { workletNode.port.postMessage({ type: 'reset' }); } catch {}
           pcmCharacter = target;
+          onTimelineEvent?.('pcm_target_changed', { from: prevPcm, to: target, graceful: true, drainMs });
         }
         if (drainMs > 0 && displayCharacter !== target) {
           displaySwitchTimer = setTimeout(() => {
             displaySwitchTimer = null;
             if (disposed) return;
+            const prevDisplay = displayCharacter;
             displayCharacter = target;
+            onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
             emitState();
           }, drainMs);
           emitState();
           return;
         }
-        displayCharacter = target;
+        if (displayCharacter !== target) {
+          const prevDisplay = displayCharacter;
+          displayCharacter = target;
+          onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
+        }
         emitState();
         return;
       }
 
       if (target !== pcmCharacter) {
+        const prevPcm = pcmCharacter;
         interrupt(pcmCharacter);
         pcmCharacter = target;
+        onTimelineEvent?.('pcm_target_changed', { from: prevPcm, to: target, graceful: false, drainMs: 0 });
       }
-      displayCharacter = target;
+      if (displayCharacter !== target) {
+        const prevDisplay = displayCharacter;
+        displayCharacter = target;
+        onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
+      }
       emitState();
     },
 

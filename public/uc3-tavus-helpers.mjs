@@ -115,8 +115,9 @@ export function createCharacterController({ initial = 'liam', onChange, onHandof
   let armedOrdinal = null;
 
   const SARAH_INTRO_PATTERNS = [
-    /\b(?:i['’]?m|i am|this is|my name is)\s+sarah\b/i,
-    /\bsarah\b[^.!?]{0,45}\b(?:specialist|display|commercial|lg|here)\b/i,
+    /\b(?:i['’]?m|i am|my name is)\s+sarah\b/i,
+    /\bsarah\s+here\b/i,
+    /^\s*(?:hi|hello|hey|g['’]?day)[^.!?]{0,30}\b(?:this is|it['’]?s)\s+sarah\b/i,
   ];
 
   function commit(next, reason) {
@@ -164,11 +165,16 @@ export function createCharacterController({ initial = 'liam', onChange, onHandof
 
     handleAgentTranscript(text, { ordinal = null } = {}) {
       if (autoLatched || manualLocked || active === 'sarah') return false;
-      if (handoffArmed && Number.isFinite(ordinal) && Number.isFinite(armedOrdinal) && ordinal > armedOrdinal) {
-        handoffArmed = false;
-        armedOrdinal = null;
-        autoLatched = true;
-        return commit('sarah', 'tool_used_next_turn');
+      if (handoffArmed) {
+        if (Number.isFinite(ordinal) && Number.isFinite(armedOrdinal)) {
+          if (ordinal > armedOrdinal) {
+            handoffArmed = false;
+            armedOrdinal = null;
+            autoLatched = true;
+            return commit('sarah', 'tool_used_next_turn');
+          }
+          return false;
+        }
       }
       const normalized = String(text || '').trim();
       if (!normalized) return false;
