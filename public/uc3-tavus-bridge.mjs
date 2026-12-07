@@ -1,0 +1,312 @@
+import {
+  CHUNK_SAMPLES,
+  SILENCE_HANGOVER_CHUNKS,
+  SILENCE_RMS_THRESHOLD,
+  TARGET_SAMPLE_RATE,
+  buildTavusEchoMessage,
+  buildTavusInterruptMessage,
+  createSilencePcm16Base64,
+  encodeInt16ToBase64,
+} from './uc3-tavus-helpers.mjs';
+
+const DAILY_SCRIPT_URL = 'https://unpkg.com/@daily-co/daily-js@0.95.0/dist/daily.js';
+let dailyLoaderPromise = null;
+
+function loadDailySdk() {
+  const existing = window.Daily || window.DailyIframe;
+  if (existing) return Promise.resolve(existing);
+  if (!dailyLoaderPromise) {
+    dailyLoaderPromise = new Promise((resolve, reject) => {
+      const script = document.createElement('script');
+      script.src = DAILY_SCRIPT_URL;
+      script.async = true;
+      script.onload = () => {
+        const sdk = window.Daily || window.DailyIframe;
+        if (sdk) resolve(sdk);
+        else reject(new Error('Daily SDK did not expose global object'));
+      };
+      script.onerror = () => {
+        dailyLoaderPromise = null;
+        reject(new Error('Failed to load Daily SDK'));
+      };
+      document.head.appendChild(script);
+    });
+  }
+  return dailyLoaderPromise;
+}
+
+export async function createTavusBridge({ audioContext, sessions, videos, onStateChange }) {
+  const Daily = await loadDailySdk();
+  await audioContext.audioWorklet.addModule('./uc3-pcm-worklet.js');
+
+  const workletNode = new AudioWorkletNode(audioContext, 'uc3-pcm-processor', {
+    processorOptions: {
+      targetSampleRate: TARGET_SAMPLE_RATE,
+      chunkSamples: CHUNK_SAMPLES,
+    },
+  });
+  const silentGain = audioContext.createGain();
+  silentGain.gain.value = 0;
+  workletNode.connect(silentGain);
+  silentGain.connect(audioContext.destination);
+
+  const silenceDoneBase64 = createSilencePcm16Base64(TARGET_SAMPLE_RATE, 40);
+  const slotStates = {
+    liam: { status: sessions?.liam ? 'connecting' : 'unavailable', call: null, conversationId: sessions?.liam?.conversationId || null, joined: false },
+    sarah: { status: sessions?.sarah ? 'connecting' : 'unavailable', call: null, conversationId: sessions?.sarah?.conversationId || null, joined: false },
+  };
+
+  let disposed = false;
+  let activeCharacter = 'liam';
+  let ultravoxStatus = 'idle';
+  let currentSourceNode = null;
+  let activeInferenceId = null;
+  let sentChunkCount = 0;
+  let hangoverChunks = 0;
+
+  function emitState() {
+    onStateChange?.({
+      activeCharacter,
+      slots: {
+        liam: slotStates.liam.status,
+        sarah: slotStates.sarah.status,
+      },
+    });
+  }
+
+  function newInferenceId() {
+    if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
+      return crypto.randomUUID();
+    }
+    return `utt-${Date.now()}-${Math.random().toString(16).slice(2, 8)}`;
+  }
+
+  function sendEchoChunk(int16Array) {
+    const slot = slotStates[activeCharacter];
+    if (!slot?.joined || !slot.call || !slot.conversationId) return;
+    if (!activeInferenceId) activeInferenceId = newInferenceId();
+    sentChunkCount += 1;
+    const msg = buildTavusEchoMessage({
+      conversationId: slot.conversationId,
+      audioBase64: encodeInt16ToBase64(int16Array),
+      inferenceId: activeInferenceId,
+      done: false,
+      sampleRate: TARGET_SAMPLE_RATE,
+    });
+    try {
+      slot.call.sendAppMessage(msg, '*');
+    } catch (err) {
+      console.warn('[uc3-tavus] sendAppMessage failed:', err);
+    }
+  }
+
+  function finishUtterance() {
+    const slot = slotStates[activeCharacter];
+    if (!activeInferenceId || sentChunkCount <= 0) {
+      activeInferenceId = null;
+      sentChunkCount = 0;
+      hangoverChunks = 0;
+      return;
+    }
+    if (slot?.joined && slot.call && slot.conversationId) {
+      const msg = buildTavusEchoMessage({
+        conversationId: slot.conversationId,
+        audioBase64: silenceDoneBase64,
+        inferenceId: activeInferenceId,
+        done: true,
+        sampleRate: TARGET_SAMPLE_RATE,
+      });
+      try {
+        slot.call.sendAppMessage(msg, '*');
+      } catch (err) {
+        console.warn('[uc3-tavus] sendAppMessage done failed:', err);
+      }
+    }
+    activeInferenceId = null;
+    sentChunkCount = 0;
+    hangoverChunks = 0;
+  }
+
+  function interrupt(targetCharacter = activeCharacter) {
+    const slot = slotStates[targetCharacter];
+    const shouldSend = Boolean(slot?.joined && slot.call && slot.conversationId && (sentChunkCount > 0 || ultravoxStatus === 'speaking'));
+    if (shouldSend) {
+      try {
+        slot.call.sendAppMessage(buildTavusInterruptMessage(slot.conversationId), '*');
+      } catch (err) {
+        console.warn('[uc3-tavus] interrupt failed:', err);
+      }
+    }
+    if (targetCharacter === activeCharacter) {
+      try {
+        workletNode.port.postMessage({ type: 'reset' });
+      } catch {}
+      activeInferenceId = null;
+      sentChunkCount = 0;
+      hangoverChunks = 0;
+    }
+  }
+
+  workletNode.port.onmessage = event => {
+    if (disposed || event.data?.type !== 'chunk') return;
+    if (ultravoxStatus !== 'speaking' && sentChunkCount === 0) return;
+    const slot = slotStates[activeCharacter];
+    if (!slot?.joined || slot.status !== 'ready') return;
+
+    const rms = Number(event.data.rms) || 0;
+    if (rms >= SILENCE_RMS_THRESHOLD) {
+      hangoverChunks = SILENCE_HANGOVER_CHUNKS;
+    } else if (hangoverChunks > 0) {
+      hangoverChunks -= 1;
+    } else {
+      return;
+    }
+    sendEchoChunk(new Int16Array(event.data.pcm));
+  };
+
+  async function joinCharacterRoom(character, sessionInfo) {
+    if (!sessionInfo?.conversationUrl || !sessionInfo?.conversationId) return;
+    const slot = slotStates[character];
+    const videoEl = videos?.[character];
+    const call = Daily.createCallObject({
+      audioSource: false,
+      videoSource: false,
+      subscribeToTracksAutomatically: true,
+    });
+    slot.call = call;
+
+    call.on('track-started', ev => {
+      if (disposed || ev.participant?.local || ev.track?.kind !== 'video') return;
+      if (videoEl) {
+        videoEl.muted = true;
+        videoEl.playsInline = true;
+        videoEl.srcObject = new MediaStream([ev.track]);
+        videoEl.play().catch(() => {});
+      }
+      slot.status = 'ready';
+      emitState();
+    });
+
+    call.on('track-stopped', ev => {
+      if (disposed || ev.participant?.local || ev.track?.kind !== 'video') return;
+      if (videoEl) videoEl.srcObject = null;
+      if (slot.status !== 'ended') {
+        slot.status = 'fallback';
+        emitState();
+      }
+    });
+
+    call.on('left-meeting', () => {
+      slot.joined = false;
+      if (videoEl) videoEl.srcObject = null;
+      if (!disposed && slot.status !== 'unavailable') {
+        slot.status = 'ended';
+        emitState();
+      }
+    });
+
+    call.on('error', err => {
+      console.warn(`[uc3-tavus] Daily error (${character}):`, err);
+      slot.joined = false;
+      if (!disposed) {
+        slot.status = 'fallback';
+        emitState();
+      }
+    });
+
+    try {
+      await call.join({
+        url: sessionInfo.conversationUrl,
+        audioSource: false,
+        videoSource: false,
+      });
+      if (disposed) {
+        await call.leave().catch(() => {});
+        return;
+      }
+      slot.joined = true;
+      if (slot.status === 'connecting') emitState();
+    } catch (err) {
+      console.warn(`[uc3-tavus] Daily join failed (${character}):`, err);
+      slot.joined = false;
+      slot.status = 'fallback';
+      emitState();
+    }
+  }
+
+  emitState();
+  await Promise.all([
+    sessions?.liam ? joinCharacterRoom('liam', sessions.liam) : Promise.resolve(),
+    sessions?.sarah ? joinCharacterRoom('sarah', sessions.sarah) : Promise.resolve(),
+  ]);
+
+  return {
+    syncAgentSource(agentSourceNode) {
+      if (disposed || agentSourceNode === currentSourceNode) return;
+      if (currentSourceNode) {
+        try { currentSourceNode.disconnect(workletNode); } catch {}
+      }
+      currentSourceNode = agentSourceNode || null;
+      if (currentSourceNode) {
+        try {
+          currentSourceNode.connect(workletNode);
+        } catch (err) {
+          console.warn('[uc3-tavus] agentSourceNode connect failed:', err);
+        }
+      }
+    },
+
+    setUltravoxStatus(nextStatus) {
+      if (disposed) return;
+      const prevStatus = ultravoxStatus;
+      if (prevStatus === 'speaking' && (nextStatus === 'listening' || nextStatus === 'idle' || nextStatus === 'thinking')) {
+        finishUtterance();
+      }
+      ultravoxStatus = nextStatus;
+    },
+
+    setActiveCharacter(nextCharacter) {
+      if (disposed) return;
+      const target = nextCharacter === 'sarah' ? 'sarah' : 'liam';
+      if (target === activeCharacter) return;
+      interrupt(activeCharacter);
+      activeCharacter = target;
+      emitState();
+    },
+
+    interrupt,
+
+    getState() {
+      return {
+        activeCharacter,
+        slots: {
+          liam: slotStates.liam.status,
+          sarah: slotStates.sarah.status,
+        },
+      };
+    },
+
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      interrupt(activeCharacter);
+      if (currentSourceNode) {
+        try { currentSourceNode.disconnect(workletNode); } catch {}
+        currentSourceNode = null;
+      }
+      try { workletNode.disconnect(); } catch {}
+      try { silentGain.disconnect(); } catch {}
+      for (const character of ['liam', 'sarah']) {
+        const videoEl = videos?.[character];
+        if (videoEl) videoEl.srcObject = null;
+        const call = slotStates[character].call;
+        slotStates[character].call = null;
+        slotStates[character].joined = false;
+        if (call) {
+          try { await call.leave(); } catch {}
+          try { await call.destroy(); } catch {}
+        }
+      }
+    },
+  };
+}

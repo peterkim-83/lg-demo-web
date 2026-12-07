@@ -1,6 +1,8 @@
-import { UltravoxSession } from 'https://esm.sh/ultravox-client@0.3.6';
+import { UltravoxSession } from 'https://esm.sh/ultravox-client@0.6.0';
 
 export { UltravoxSession };
+
+export const LIAM_ADDITIONAL_MESSAGES = Object.freeze(['tool_used', 'call_event', 'debug']);
 
 export function connectUc3Session(session, joinUrl, onStatus) {
   session.addEventListener('status', () => onStatus(session.status));

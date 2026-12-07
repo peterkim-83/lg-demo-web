@@ -811,12 +811,15 @@ Customer: Thank you. Goodbye.`
     if (currentUc3AgentId === 'liam') {
       const lead = readLead();
       if (!lead) return;
+      const useAvatar = Boolean(leadForm.elements.useAvatar?.checked);
       uc3Start.disabled = true;
       clearUC3LogView();
       activeUc3SessionSeq = ++uc3SessionSeq;
-      uc3StatusText.textContent = '통화 창에서 마이크를 준비하고 있습니다.';
+      uc3StatusText.textContent = useAvatar
+        ? '통화 창에서 마이크 및 아바타를 준비하고 있습니다.'
+        : '통화 창에서 마이크를 준비하고 있습니다.';
       try {
-        const result = await launcher.call(lead, id => { currentCallId = id; });
+        const result = await launcher.call(lead, id => { currentCallId = id; }, { useAvatar });
         if (currentCallId) await finalizeUC3Call();
         uc3StatusText.textContent = result;
       } catch (error) { uc3StatusText.textContent = error.message; }

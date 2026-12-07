@@ -1,46 +1,318 @@
-import { UltravoxSession, connectUc3Session } from './uc3-session.mjs';
+import { LIAM_ADDITIONAL_MESSAGES, UltravoxSession, connectUc3Session } from './uc3-session.mjs';
+import { createCharacterController, createTranscriptStore } from './uc3-tavus-helpers.mjs';
+import { createTavusBridge } from './uc3-tavus-bridge.mjs';
+
+const CHARACTER_META = {
+  liam: {
+    badge: 'Liam · AI Lead Assistant',
+    title: 'Liam과 브라우저 통화',
+    speaking: 'Liam이 말하는 중',
+  },
+  sarah: {
+    badge: 'Sarah · AI Commercial Display Specialist',
+    title: 'Sarah와 브라우저 통화',
+    speaking: 'Sarah가 말하는 중',
+  },
+};
 
 const parentWindow = window.opener;
-const status = document.querySelector('#call-status');
-const end = document.querySelector('#call-end');
+const params = new URLSearchParams(location.search);
+const initialAvatarMode = params.get('avatar') === '1';
+
+const avatarStage = document.querySelector('#avatar-stage');
+const videoLiam = document.querySelector('#avatar-video-liam');
+const videoSarah = document.querySelector('#avatar-video-sarah');
+const avatarFallback = document.querySelector('#avatar-fallback');
+const avatarFallbackText = document.querySelector('#avatar-fallback-text');
+const unlockBtn = document.querySelector('#audio-unlock-btn');
+const characterBadge = document.querySelector('#character-badge');
+const characterSwitchBtn = document.querySelector('#character-switch-btn');
+const statusPill = document.querySelector('#call-status-pill');
+const callTitle = document.querySelector('#call-title');
+const statusEl = document.querySelector('#call-status');
+const transcriptEl = document.querySelector('#call-transcript');
+const muteBtn = document.querySelector('#call-mute');
+const endBtn = document.querySelector('#call-end');
+
 const send = (type, detail) => parentWindow?.postMessage({ type, detail }, location.origin);
+
+if (initialAvatarMode) {
+  document.body.classList.add('is-avatar-mode');
+  avatarStage.hidden = false;
+}
+
 let session;
+let audioContext;
+let tavusBridge = null;
+let characterController = null;
+let transcriptStore = null;
+let latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'connecting', sarah: 'connecting' } };
+let avatarModeEnabled = initialAvatarMode;
+let fallbackOverrideMessage = '';
+let lastStatus = 'idle';
 let ended = false;
 let received = false;
+
+function updateUnlockBanner() {
+  if (!audioContext || ended) {
+    unlockBtn.hidden = true;
+    return;
+  }
+  unlockBtn.hidden = audioContext.state !== 'suspended';
+}
+
+unlockBtn.onclick = async () => {
+  try { await audioContext?.resume(); } catch {}
+  for (const vid of [videoLiam, videoSarah]) {
+    if (vid?.srcObject) vid.play().catch(() => {});
+  }
+  updateUnlockBanner();
+};
+
+function renderAvatarStage() {
+  if (!avatarModeEnabled) return;
+  const active = characterController?.activeCharacter || 'liam';
+  const meta = CHARACTER_META[active];
+  characterBadge.textContent = meta.badge;
+  callTitle.textContent = meta.title;
+
+  videoLiam.classList.toggle('is-active', active === 'liam');
+  videoSarah.classList.toggle('is-active', active === 'sarah');
+
+  const slotStatus = latestBridgeState.slots[active];
+  if (fallbackOverrideMessage && (!tavusBridge || slotStatus !== 'ready')) {
+    avatarFallback.hidden = false;
+    avatarFallbackText.textContent = fallbackOverrideMessage;
+    return;
+  }
+
+  if (slotStatus === 'ready') {
+    avatarFallback.hidden = true;
+    return;
+  }
+
+  avatarFallback.hidden = false;
+  if (slotStatus === 'connecting') {
+    avatarFallbackText.textContent = `${active === 'sarah' ? 'Sarah' : 'Liam'} 아바타를 연결하고 있습니다...`;
+  } else if (slotStatus === 'ended') {
+    avatarFallbackText.textContent = '아바타 연결이 종료되었습니다 · 음성 통화 유지 중';
+  } else {
+    avatarFallbackText.textContent = '음성 전용 모드로 통화 중';
+  }
+}
+
+function renderTranscripts() {
+  if (!transcriptStore) return;
+  const items = transcriptStore.list();
+  transcriptEl.replaceChildren();
+  if (items.length === 0) {
+    const empty = document.createElement('p');
+    empty.className = 'transcript-empty';
+    empty.textContent = '통화가 시작되면 실시간 대화가 여기에 표시됩니다.';
+    transcriptEl.appendChild(empty);
+    return;
+  }
+  for (const item of items) {
+    const row = document.createElement('div');
+    row.className = `transcript-turn is-${item.character}${item.isFinal ? '' : ' is-partial'}`;
+
+    const badge = document.createElement('span');
+    badge.className = 'transcript-speaker';
+    badge.textContent = item.speakerLabel;
+
+    const text = document.createElement('p');
+    text.className = 'transcript-text';
+    text.textContent = item.text;
+
+    row.append(badge, text);
+    transcriptEl.appendChild(row);
+  }
+  transcriptEl.scrollTop = transcriptEl.scrollHeight;
+}
+
+function syncMuteButton() {
+  if (!session) return;
+  const muted = Boolean(session.isMicMuted);
+  muteBtn.classList.toggle('is-muted', muted);
+  muteBtn.textContent = muted ? '🔇 음소거 해제' : '🎙️ 음소거';
+}
 
 async function finish(message = '통화가 종료되었습니다.') {
   if (ended) return;
   ended = true;
-  end.disabled = true;
-  try { await session?.leaveCall(); }
-  finally {
-    status.textContent = message;
-    send('liam-ended', message);
-    end.textContent = '창 닫기';
-    end.disabled = false;
-  }
+  endBtn.disabled = true;
+  muteBtn.disabled = true;
+  characterSwitchBtn.disabled = true;
+  unlockBtn.hidden = true;
+  try {
+    if (tavusBridge) {
+      await tavusBridge.dispose();
+      tavusBridge = null;
+    }
+  } catch {}
+  try { await session?.leaveCall(); } catch {}
+  try {
+    if (audioContext && audioContext.state !== 'closed') {
+      await audioContext.close();
+    }
+  } catch {}
+  statusEl.textContent = message;
+  statusPill.textContent = '종료됨';
+  send('liam-ended', message);
+  endBtn.textContent = '창 닫기';
+  endBtn.disabled = false;
 }
-end.onclick = () => ended ? window.close() : finish();
+
+endBtn.onclick = () => (ended ? window.close() : finish());
+muteBtn.onclick = () => {
+  if (!session || ended) return;
+  session.toggleMicMute();
+  syncMuteButton();
+};
+characterSwitchBtn.onclick = () => {
+  if (!characterController || ended) return;
+  characterController.manualSwitch();
+};
+window.addEventListener('keydown', event => {
+  if (ended || !avatarModeEnabled) return;
+  if (event.altKey && event.key.toLowerCase() === 's') {
+    event.preventDefault();
+    characterController?.manualSwitch();
+  }
+});
 window.addEventListener('pagehide', () => { void finish(); });
+
 window.addEventListener('message', async event => {
   if (event.origin !== location.origin || event.source !== parentWindow || ended) return;
   if (event.data?.type === 'liam-stop') return finish(event.data.detail);
   if (event.data?.type !== 'liam-join' || received) return;
   received = true;
+
+  const payload = typeof event.data.detail === 'string'
+    ? { joinUrl: event.data.detail, customerName: '', useAvatar: false, tavus: null, tavusError: null }
+    : (event.data.detail || {});
+
+  avatarModeEnabled = Boolean(payload.useAvatar);
+  document.body.classList.toggle('is-avatar-mode', avatarModeEnabled);
+  avatarStage.hidden = !avatarModeEnabled;
+
+  transcriptStore = createTranscriptStore({ customerName: payload.customerName || '' });
+  characterController = createCharacterController({
+    initial: 'liam',
+    onChange(nextCharacter, reason) {
+      console.debug('[uc3-liam] character switched:', nextCharacter, reason);
+      tavusBridge?.setActiveCharacter(nextCharacter);
+      renderAvatarStage();
+      const meta = CHARACTER_META[nextCharacter];
+      if (lastStatus === 'speaking') {
+        statusEl.textContent = meta.speaking;
+        statusPill.textContent = meta.speaking;
+        send('liam-status', meta.speaking);
+      }
+    },
+  });
+  renderTranscripts();
+  renderAvatarStage();
+
   try {
-    session = new UltravoxSession();
-    session.addEventListener('transcripts', () => {
-      const last = session.transcripts.at(-1);
-      if (last) document.querySelector('#call-turn').textContent = last.text;
+    if (!audioContext) audioContext = new AudioContext();
+    audioContext.resume().catch(() => {});
+    updateUnlockBanner();
+
+    session = new UltravoxSession({
+      audioContext,
+      additionalMessages: new Set(LIAM_ADDITIONAL_MESSAGES),
     });
-    const labels = { connecting: '연결 중', idle: '통화 중', listening: '듣는 중', thinking: '답변 준비 중', speaking: 'Liam이 말하는 중', disconnecting: '종료 중' };
-    await connectUc3Session(session, event.data.detail, state => {
+
+    session.addEventListener('data_message', ev => {
+      const msg = ev.message;
+      if (msg?.type && msg.type !== 'transcript') {
+        console.debug('[uc3-liam] data_message:', msg);
+      }
+      characterController.handleDataMessage(msg);
+      if (
+        (msg?.type === 'playback_clear_buffer' || msg?.type === 'user_started_speaking') &&
+        lastStatus === 'speaking'
+      ) {
+        tavusBridge?.interrupt();
+      }
+    });
+
+    session.addEventListener('transcripts', () => {
+      const list = session.transcripts;
+      const beforeOrdinals = new Set(transcriptStore.list().map(item => item.ordinal));
+      transcriptStore.update(list, characterController.activeCharacter);
+
+      const lastAgent = [...list].reverse().find(item => item?.speaker === 'agent');
+      if (lastAgent?.text) {
+        const switched = characterController.handleAgentTranscript(lastAgent.text);
+        if (switched && Number.isFinite(lastAgent.ordinal) && !beforeOrdinals.has(lastAgent.ordinal)) {
+          transcriptStore.retagAgentOrdinal(lastAgent.ordinal, 'sarah');
+        }
+      }
+      renderTranscripts();
+    });
+
+    if (avatarModeEnabled) {
+      if (payload.tavus?.sessions) {
+        createTavusBridge({
+          audioContext,
+          sessions: payload.tavus.sessions,
+          videos: { liam: videoLiam, sarah: videoSarah },
+          onStateChange(nextState) {
+            latestBridgeState = nextState;
+            renderAvatarStage();
+          },
+        }).then(bridge => {
+          if (ended) {
+            void bridge.dispose();
+            return;
+          }
+          tavusBridge = bridge;
+          tavusBridge.setActiveCharacter(characterController.activeCharacter);
+          tavusBridge.setUltravoxStatus(session.status);
+          tavusBridge.syncAgentSource(session.agentSourceNode);
+        }).catch(err => {
+          console.warn('[uc3-tavus] bridge initialization failed:', err);
+          fallbackOverrideMessage = '아바타를 불러오지 못해 음성 전용으로 진행합니다.';
+          latestBridgeState = { activeCharacter: characterController.activeCharacter, slots: { liam: 'fallback', sarah: 'fallback' } };
+          renderAvatarStage();
+        });
+      } else {
+        fallbackOverrideMessage = payload.tavusError || '음성 전용 모드로 통화 중';
+        latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'fallback', sarah: 'fallback' } };
+        renderAvatarStage();
+      }
+    }
+
+    const baseLabels = {
+      connecting: '연결 중',
+      idle: '통화 중',
+      listening: '듣는 중',
+      thinking: '답변 준비 중',
+      disconnecting: '종료 중',
+    };
+
+    await connectUc3Session(session, payload.joinUrl, state => {
       if (ended) return;
       if (state === 'disconnected') return void finish();
-      status.textContent = labels[state] || '연결 중';
-      send('liam-status', status.textContent);
+      lastStatus = state;
+      tavusBridge?.syncAgentSource(session.agentSourceNode);
+      tavusBridge?.setUltravoxStatus(state);
+
+      if (state === 'idle' || state === 'listening' || state === 'thinking' || state === 'speaking') {
+        muteBtn.disabled = false;
+        syncMuteButton();
+      }
+      const activeMeta = CHARACTER_META[characterController.activeCharacter];
+      const text = state === 'speaking' ? activeMeta.speaking : (baseLabels[state] || '연결 중');
+      statusEl.textContent = text;
+      statusPill.textContent = text;
+      send('liam-status', text);
     });
-  } catch { await finish('음성 연결에 실패했습니다. 마이크 권한을 확인한 뒤 다시 시작하세요.'); }
+  } catch {
+    await finish('음성 연결에 실패했습니다. 마이크 권한을 확인한 뒤 다시 시작하세요.');
+  }
 });
 
 async function ready() {
@@ -50,8 +322,16 @@ async function ready() {
     const stream = await navigator.mediaDevices.getUserMedia({ audio: true });
     stream.getTracks().forEach(track => track.stop());
     if (ended) return;
-    status.textContent = 'Liam에게 연결하고 있습니다.';
+    audioContext = new AudioContext();
+    audioContext.addEventListener('statechange', updateUnlockBanner);
+    audioContext.resume().catch(() => {});
+    updateUnlockBanner();
+    statusEl.textContent = 'Liam에게 연결하고 있습니다.';
+    statusPill.textContent = '연결 중';
     send('liam-ready');
-  } catch { await finish('마이크를 사용할 수 없습니다. 권한과 입력 장치를 확인하세요.'); }
+  } catch {
+    await finish('마이크를 사용할 수 없습니다. 권한과 입력 장치를 확인하세요.');
+  }
 }
+
 void ready();

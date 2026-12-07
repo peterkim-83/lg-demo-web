@@ -7,12 +7,38 @@
   <link rel="stylesheet" href="style.css">
 </head>
 <body class="liam-call">
-  <main>
-    <p>LG Electronics Australia</p>
-    <h1>Liam과 브라우저 통화</h1>
-    <p role="status" id="call-status">마이크를 준비하고 있습니다.</p>
-    <p id="call-turn" lang="en" aria-live="off"></p>
-    <button type="button" class="btn btn-danger" id="call-end">통화 종료</button>
+  <main class="liam-call-shell">
+    <section class="avatar-stage" id="avatar-stage" hidden>
+      <div class="avatar-frame">
+        <video id="avatar-video-liam" class="avatar-video is-active" muted autoplay playsinline></video>
+        <video id="avatar-video-sarah" class="avatar-video" muted autoplay playsinline></video>
+        <div id="avatar-fallback" class="avatar-fallback">
+          <div class="avatar-pulse"></div>
+          <p id="avatar-fallback-text">아바타를 연결하고 있습니다...</p>
+        </div>
+        <button type="button" id="audio-unlock-btn" class="avatar-unlock-btn" hidden>🔊 오디오·아바타 활성화</button>
+        <div class="avatar-hud-top">
+          <div class="avatar-speaker-group">
+            <span id="character-badge" class="character-badge">Liam · AI Lead Assistant</span>
+            <button type="button" id="character-switch-btn" class="character-switch-btn" title="수동 전환 (Alt+S)">전환</button>
+          </div>
+          <span id="call-status-pill" class="status-pill">준비 중</span>
+        </div>
+      </div>
+    </section>
+
+    <section class="call-panel">
+      <div class="call-header">
+        <p class="call-brand">LG Electronics Australia</p>
+        <h1 id="call-title">Liam과 브라우저 통화</h1>
+        <p role="status" id="call-status">마이크를 준비하고 있습니다.</p>
+      </div>
+      <div id="call-transcript" class="call-transcript" lang="en" aria-live="polite"></div>
+      <div class="call-actions">
+        <button type="button" class="btn btn-secondary" id="call-mute" disabled>🎙️ 음소거</button>
+        <button type="button" class="btn btn-danger" id="call-end">통화 종료</button>
+      </div>
+    </section>
   </main>
   <script type="module" src="liam-call.mjs"></script>
 </body>

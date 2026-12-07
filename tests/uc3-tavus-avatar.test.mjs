@@ -1,0 +1,171 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  TARGET_SAMPLE_RATE,
+  buildTavusEchoMessage,
+  buildTavusInterruptMessage,
+  clampPopupDimensions,
+  computeInt16Rms,
+  createCharacterController,
+  createSilencePcm16Base64,
+  createTranscriptStore,
+  encodeInt16ToBase64,
+  extractTavusSessionList,
+  resampleToPcm16Mono,
+} from '../public/uc3-tavus-helpers.mjs';
+
+test('clampPopupDimensions handles 100%, 125%, and 150% DPI laptop screens', () => {
+  // 1920x1080 @ 100%
+  assert.deepEqual(clampPopupDimensions(960, 640, 1920, 1032), { width: 960, height: 640 });
+  // 1920x1080 @ 150% (~1280x680 avail)
+  assert.deepEqual(clampPopupDimensions(960, 640, 1280, 680), { width: 960, height: 598 });
+  // 1366x768 @ 125% (~1093x582 avail)
+  assert.deepEqual(clampPopupDimensions(960, 640, 1093, 582), { width: 960, height: 512 });
+  // Narrow window clamps both dimensions safely
+  assert.deepEqual(clampPopupDimensions(960, 640, 900, 600), { width: 828, height: 528 });
+});
+
+test('resampleToPcm16Mono converts 48kHz, 44.1kHz, and 24kHz streams with clamping and chunk continuity', () => {
+  // 48kHz -> 24kHz across consecutive 128-frame Web Audio quanta
+  const state48 = { pos: 0, prevSample: 0, hasPrev: false };
+  let total48 = 0;
+  for (let q = 0; q < 10; q++) {
+    const chunk = new Float32Array(128);
+    chunk.fill(q === 0 ? 1.5 : -1.5); // exercises clamping to [-1, 1]
+    const out = resampleToPcm16Mono(chunk, 48000, TARGET_SAMPLE_RATE, state48);
+    total48 += out.length;
+    if (q === 0) assert.equal(out[0], 32767);
+    if (q >= 1) assert.equal(out[out.length - 1], -32768);
+  }
+  assert.equal(total48, 640);
+
+  // 44.1kHz -> 24kHz (~240 samples for 441 input frames)
+  const state44 = { pos: 0, prevSample: 0, hasPrev: false };
+  const input44 = new Float32Array(441).fill(0.25);
+  const out44 = resampleToPcm16Mono(input44, 44100, TARGET_SAMPLE_RATE, state44);
+  assert.ok(out44.length >= 239 && out44.length <= 241);
+
+  // 24kHz -> 24kHz passthrough
+  const state24 = { pos: 0, prevSample: 0, hasPrev: false };
+  const input24 = new Float32Array(240).fill(0.5);
+  const out24 = resampleToPcm16Mono(input24, 24000, TARGET_SAMPLE_RATE, state24);
+  assert.equal(out24.length, 240);
+  assert.ok(computeInt16Rms(out24) > 0.49);
+});
+
+test('encodeInt16ToBase64 and createSilencePcm16Base64 produce exact 40ms 24kHz zero bytes', () => {
+  const b64 = createSilencePcm16Base64(24000, 40);
+  const buf = Buffer.from(b64, 'base64');
+  assert.equal(buf.length, 1920);
+  assert.equal(buf.every(b => b === 0), true);
+
+  const sample = Int16Array.from([0x0102, -1]);
+  const encoded = encodeInt16ToBase64(sample);
+  assert.deepEqual([...Buffer.from(encoded, 'base64')], [0x02, 0x01, 0xff, 0xff]);
+});
+
+test('buildTavusEchoMessage and buildTavusInterruptMessage match Phase 0 verified schema', () => {
+  const echo = buildTavusEchoMessage({
+    conversationId: 'conv-123',
+    audioBase64: 'AAAA',
+    inferenceId: 'inf-1',
+    done: true,
+    sampleRate: 24000,
+  });
+  assert.deepEqual(echo, {
+    message_type: 'conversation',
+    event_type: 'conversation.echo',
+    conversation_id: 'conv-123',
+    properties: {
+      modality: 'audio',
+      inference_id: 'inf-1',
+      audio: 'AAAA',
+      done: true,
+      sample_rate: 24000,
+    },
+  });
+
+  assert.deepEqual(buildTavusInterruptMessage('conv-123'), {
+    message_type: 'conversation',
+    event_type: 'conversation.interrupt',
+    conversation_id: 'conv-123',
+  });
+});
+
+test('createCharacterController ignores invoking_tool, latches on tool_used/transcript, and locks after manualSwitch', () => {
+  const events = [];
+  const c1 = createCharacterController({
+    onChange: (char, reason) => events.push([char, reason]),
+  });
+
+  // invoking_tool must NOT switch
+  assert.equal(c1.handleDataMessage({ type: 'invoking_tool', toolName: 'hand_off' }), false);
+  assert.equal(c1.activeCharacter, 'liam');
+
+  // tool_used hand_off switches once
+  assert.equal(c1.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }), true);
+  assert.equal(c1.activeCharacter, 'sarah');
+  assert.equal(c1.handleAgentTranscript("Hi James, I'm Sarah."), false);
+  assert.deepEqual(events, [['sarah', 'tool_used']]);
+
+  // Manual lock prevents auto-heuristics from reverting or re-triggering
+  const events2 = [];
+  const c2 = createCharacterController({
+    onChange: (char, reason) => events2.push([char, reason]),
+  });
+  c2.manualSwitch('sarah');
+  c2.manualSwitch('liam');
+  assert.equal(c2.isManualLocked, true);
+  assert.equal(c2.handleDataMessage({ type: 'tool_used', toolName: 'hand_off' }), false);
+  assert.equal(c2.handleAgentTranscript("Hi James, I'm Sarah, LG's AI Commercial Display Specialist."), false);
+  assert.equal(c2.activeCharacter, 'liam');
+  assert.deepEqual(events2, [['sarah', 'manual'], ['liam', 'manual']]);
+});
+
+test('createTranscriptStore freezes earlier Liam ordinals after switching to Sarah', () => {
+  const store = createTranscriptStore({ customerName: 'James' });
+  store.update([
+    { ordinal: 1, speaker: 'agent', text: 'Hi James, Liam here.', isFinal: true },
+    { ordinal: 2, speaker: 'user', text: 'Tell me about specs.', isFinal: true },
+  ], 'liam');
+
+  // Switch active character to sarah and receive later transcript updates including old ordinal
+  store.update([
+    { ordinal: 1, speaker: 'agent', text: 'Hi James, Liam here.', isFinal: true },
+    { ordinal: 2, speaker: 'user', text: 'Tell me about specs.', isFinal: true },
+    { ordinal: 3, speaker: 'agent', text: "Hi James, I'm Sarah.", isFinal: false },
+  ], 'sarah');
+
+  const items = store.list();
+  assert.equal(items.length, 3);
+  assert.equal(items[0].speakerLabel, 'Liam');
+  assert.equal(items[0].character, 'liam');
+  assert.equal(items[1].speakerLabel, 'James');
+  assert.equal(items[2].speakerLabel, 'Sarah');
+  assert.equal(items[2].character, 'sarah');
+
+  assert.equal(extractTavusSessionList({
+    sessions: {
+      liam: { conversationId: 'c-1', conversationUrl: 'https://tavus.daily.co/1' },
+      sarah: null,
+    },
+  }).length, 1);
+});
+
+test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleRate, and readLead schema', async () => {
+  const [sessionSrc, workletSrc, leadsSrc] = await Promise.all([
+    readFile(new URL('../public/uc3-session.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc3-pcm-worklet.js', import.meta.url), 'utf8'),
+    readFile(new URL('../public/liam-leads.mjs', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(sessionSrc, /ultravox-client@0\.6\.0/);
+  assert.match(sessionSrc, /export \{ UltravoxSession \}/);
+  assert.match(sessionSrc, /export function connectUc3Session/);
+
+  assert.match(workletSrc, /typeof sampleRate === 'number'/);
+  assert.doesNotMatch(workletSrc, /const inputRate\s*=\s*48000\b/);
+
+  assert.doesNotMatch(leadsSrc, /useAvatar/);
+});
