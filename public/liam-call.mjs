@@ -1,5 +1,10 @@
 import { LIAM_ADDITIONAL_MESSAGES, UltravoxSession, connectUc3Session } from './uc3-session.mjs';
-import { createCharacterController, createTranscriptStore } from './uc3-tavus-helpers.mjs';
+import {
+  createCharacterController,
+  createTranscriptStore,
+  isHandoffInvokingMessage,
+  shouldPrewarmSarahForAgentTranscript,
+} from './uc3-tavus-helpers.mjs';
 import { createTavusBridge } from './uc3-tavus-bridge.mjs';
 import { createSimliBridge } from './uc3-simli-bridge.mjs';
 import { hasAnySimliSession, normalizeAvatarProvider } from './uc3-simli-helpers.mjs';
@@ -68,10 +73,13 @@ let hasConnected = false;
 let lastStatus = 'idle';
 let ended = false;
 let received = false;
+const SARAH_PREWARM_TTL_MS = 25000;
+
 let sarahSessionRequested = false;
 let sarahSessionFailedMessage = '';
 let pendingSarahSession = null;
 let liamStoppedAfterHandoff = false;
+let sarahPrewarmTimer = null;
 
 const callJoinAt = performance.now();
 const timelineLog = [];
@@ -233,6 +241,7 @@ function syncMuteButton() {
 async function finish(message = '통화가 종료되었습니다.') {
   if (ended) return;
   ended = true;
+  clearSarahPrewarmTimer();
   endBtn.disabled = true;
   muteBtn.disabled = true;
   characterSwitchBtn.disabled = true;
@@ -310,10 +319,56 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => { void finish(); });
 
-function requestSarahAvatar() {
-  if (!avatarModeEnabled || activeAvatarProvider === 'none' || ended || sarahSessionRequested) return;
+function clearSarahPrewarmTimer() {
+  if (sarahPrewarmTimer !== null) {
+    clearTimeout(sarahPrewarmTimer);
+    sarahPrewarmTimer = null;
+  }
+}
+
+function cancelUnusedSarahPrewarm() {
+  sarahPrewarmTimer = null;
+  if (ended || !avatarModeEnabled || activeAvatarProvider === 'none') return;
+  if (characterController?.activeCharacter === 'sarah' || characterController?.isHandoffArmed) return;
+  sarahSessionRequested = false;
+  pendingSarahSession = null;
+  sarahSessionFailedMessage = '';
+  logTimeline('avatar_sarah_prewarm_expired', { provider: activeAvatarProvider });
+  if (avatarBridge) {
+    void Promise.resolve(avatarBridge.stopCharacter('sarah')).then(stoppedId => {
+      if (activeAvatarProvider === 'tavus' && stoppedId) {
+        send('liam-avatar-end', {
+          provider: 'tavus',
+          character: 'sarah',
+          conversationId: stoppedId,
+        });
+      } else {
+        send('liam-avatar-reset-slot', {
+          provider: activeAvatarProvider,
+          character: 'sarah',
+        });
+      }
+    });
+  } else {
+    send('liam-avatar-reset-slot', {
+      provider: activeAvatarProvider,
+      character: 'sarah',
+    });
+  }
+}
+
+function requestSarahAvatar(reason = 'handoff') {
+  if (!avatarModeEnabled || activeAvatarProvider === 'none' || ended) return;
+  if (!String(reason).startsWith('prewarm_')) {
+    clearSarahPrewarmTimer();
+  }
+  if (sarahSessionRequested) return;
   sarahSessionRequested = true;
-  logTimeline('avatar_sarah_requested', { provider: activeAvatarProvider });
+  if (String(reason).startsWith('prewarm_')) {
+    clearSarahPrewarmTimer();
+    sarahPrewarmTimer = setTimeout(cancelUnusedSarahPrewarm, SARAH_PREWARM_TTL_MS);
+  }
+  logTimeline('avatar_sarah_requested', { provider: activeAvatarProvider, reason });
   send('liam-avatar-start', { provider: activeAvatarProvider, character: 'sarah' });
   renderAvatarStage();
 }
@@ -360,13 +415,13 @@ window.addEventListener('message', async event => {
     onHandoffArmed() {
       console.debug('[uc3-liam] handoff armed; waiting for Liam utterance end');
       logTimeline('handoff_armed', { ultravoxStatus: lastStatus, latestAgentOrdinal });
-      requestSarahAvatar();
+      requestSarahAvatar('handoff_armed');
       if (avatarModeEnabled) statusPill.textContent = 'Sarah 연결 준비';
     },
     onChange(nextCharacter, reason) {
       console.debug('[uc3-liam] character switched:', nextCharacter, reason);
       if (nextCharacter === 'sarah') {
-        requestSarahAvatar();
+        requestSarahAvatar(reason || 'character_switched');
       }
       const isGraceful = reason === 'tool_used_after_speech' || reason === 'tool_used';
       let drainMs = 0;
@@ -418,6 +473,13 @@ window.addEventListener('message', async event => {
         latestAgentOrdinal,
       });
       if (
+        characterController.activeCharacter === 'liam' &&
+        !sarahSessionRequested &&
+        isHandoffInvokingMessage(msg)
+      ) {
+        requestSarahAvatar('prewarm_invoking_tool');
+      }
+      if (
         (msg?.type === 'playback_clear_buffer' || msg?.type === 'user_started_speaking') &&
         lastStatus === 'speaking'
       ) {
@@ -448,6 +510,12 @@ window.addEventListener('message', async event => {
         });
         if (switched && Number.isFinite(lastAgent.ordinal) && !beforeOrdinals.has(lastAgent.ordinal)) {
           transcriptStore.retagAgentOrdinal(lastAgent.ordinal, 'sarah');
+        } else if (
+          characterController.activeCharacter === 'liam' &&
+          !sarahSessionRequested &&
+          shouldPrewarmSarahForAgentTranscript(lastAgent.text)
+        ) {
+          requestSarahAvatar('prewarm_transcript');
         }
         if (lastAgent.isFinal && Number.isFinite(lastAgent.ordinal) && !loggedFinalAgentOrdinals.has(lastAgent.ordinal)) {
           loggedFinalAgentOrdinals.add(lastAgent.ordinal);

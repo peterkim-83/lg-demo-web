@@ -197,8 +197,19 @@ export function initLiamLauncher(login, setStatus) {
           }
           if (type === 'liam-status') { setStatus(detail); return; }
           if (type === 'liam-avatar-end') {
+            if (detail?.character === 'sarah') {
+              const resetProvider = normalizeAvatarProvider(detail?.provider || provider, false);
+              startedCharacters.delete(`${resetProvider}:sarah`);
+            }
             if (detail?.provider === 'tavus' && detail?.character && detail?.conversationId) {
               void endTavusSessions([{ character: detail.character, conversationId: detail.conversationId }]);
+            }
+            return;
+          }
+          if (type === 'liam-avatar-reset-slot') {
+            const resetProvider = normalizeAvatarProvider(detail?.provider || provider, false);
+            if (detail?.character === 'sarah' && resetProvider !== 'none') {
+              startedCharacters.delete(`${resetProvider}:sarah`);
             }
             return;
           }

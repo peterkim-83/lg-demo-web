@@ -107,6 +107,24 @@ export function buildTavusInterruptMessage(conversationId) {
   };
 }
 
+const SARAH_PREWARM_PATTERNS = [
+  /\b(?:bring(?:\s+in)?|connect(?:\s+you)?\s+with|hand(?:\s+you)?\s+over\s+to|pass(?:\s+you)?\s+(?:over\s+)?to|transfer(?:\s+you)?\s+to|put(?:\s+you)?\s+through\s+to)\s+sarah\b/i,
+  /\bsarah\b[^.!?]{0,80}\b(?:specialist|walk you through|technical specs|take over)\b/i,
+  /\b(?:bring(?:\s+in)?|connect(?:\s+you)?\s+with|hand(?:\s+you)?\s+over\s+to|transfer(?:\s+you)?\s+to)\s+(?:our|a|an)\s+(?:commercial\s+)?display\s+specialist\b/i,
+];
+
+export function isHandoffInvokingMessage(msg) {
+  if (msg?.type !== 'invoking_tool') return false;
+  const toolName = String(msg?.toolName || '').replace(/[-_\s]/g, '').toLowerCase();
+  return toolName === 'handoff';
+}
+
+export function shouldPrewarmSarahForAgentTranscript(text) {
+  const normalized = String(text || '').trim();
+  if (!normalized) return false;
+  return SARAH_PREWARM_PATTERNS.some(pattern => pattern.test(normalized));
+}
+
 export function createCharacterController({ initial = 'liam', onChange, onHandoffArmed } = {}) {
   let active = initial === 'sarah' ? 'sarah' : 'liam';
   let autoLatched = false;

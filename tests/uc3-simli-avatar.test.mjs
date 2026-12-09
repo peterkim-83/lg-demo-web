@@ -10,6 +10,10 @@ import {
   normalizeAvatarProvider,
 } from '../public/uc3-simli-helpers.mjs';
 import { createSimliBridge } from '../public/uc3-simli-bridge.mjs';
+import {
+  isHandoffInvokingMessage,
+  shouldPrewarmSarahForAgentTranscript,
+} from '../public/uc3-tavus-helpers.mjs';
 
 test('normalizeAvatarProvider handles explicit providers and legacy useAvatar boolean', () => {
   assert.equal(normalizeAvatarProvider('simli', false), 'simli');
@@ -266,12 +270,14 @@ test('createSimliBridge supports Liam-only start, on-demand Sarah handoff, stopp
 });
 
 test('static contracts: Simli/Tavus checkboxes, no browser API key input, call audio elements, no lead leakage, and lazy bridge APIs', async () => {
-  const [indexHtml, callHtml, leadsSrc, simliBridgeSrc, tavusBridgeSrc] = await Promise.all([
+  const [indexHtml, callHtml, leadsSrc, simliBridgeSrc, tavusBridgeSrc, sessionSrc, callSrc] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/liam-call.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/liam-leads.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc3-simli-bridge.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc3-tavus-bridge.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc3-session.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/liam-call.mjs', import.meta.url), 'utf8'),
   ]);
 
   assert.match(indexHtml, /name="useTavusAvatar"/);
@@ -291,4 +297,39 @@ test('static contracts: Simli/Tavus checkboxes, no browser API key input, call a
 
   assert.match(tavusBridgeSrc, /startCharacter\(/);
   assert.match(tavusBridgeSrc, /stopCharacter\(/);
+
+  assert.match(sessionSrc, /'invoking_tool'/);
+  assert.match(callSrc, /prewarm_invoking_tool/);
+  assert.match(callSrc, /prewarm_transcript/);
+  assert.match(callSrc, /SARAH_PREWARM_TTL_MS/);
+});
+
+test('predictive Sarah prewarm matchers detect handoff cues without false positives', () => {
+  assert.equal(
+    shouldPrewarmSarahForAgentTranscript(
+      'Let me bring in Sarah, our commercial display specialist, who can walk you through the exact technical specs right now.'
+    ),
+    true
+  );
+  assert.equal(
+    shouldPrewarmSarahForAgentTranscript("I'll connect you with Sarah now."),
+    true
+  );
+  assert.equal(
+    shouldPrewarmSarahForAgentTranscript('Let me bring in our commercial display specialist.'),
+    true
+  );
+  assert.equal(
+    shouldPrewarmSarahForAgentTranscript("Hi James, I'm Liam, LG's AI assistant."),
+    false
+  );
+  assert.equal(
+    shouldPrewarmSarahForAgentTranscript('The 55XS4P has 4,000 nits brightness for shop windows.'),
+    false
+  );
+
+  assert.equal(isHandoffInvokingMessage({ type: 'invoking_tool', toolName: 'hand_off' }), true);
+  assert.equal(isHandoffInvokingMessage({ type: 'invoking_tool', toolName: 'handOff' }), true);
+  assert.equal(isHandoffInvokingMessage({ type: 'tool_used', toolName: 'hand_off' }), false);
+  assert.equal(isHandoffInvokingMessage({ type: 'invoking_tool', toolName: 'queryCorpus' }), false);
 });
