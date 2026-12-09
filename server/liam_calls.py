@@ -25,9 +25,11 @@ router = APIRouter()
 _lock = threading.Lock()
 _secret = Path("/run/secrets/uc3/liam.json")
 _default_tavus_secret = "/run/secrets/uc3/tavus.json"
+_default_simli_secret = "/run/secrets/uc3/simli.json"
 _project = "peter-demo-3a387"
 _webhook = "https://peter-n8n.duckdns.org/webhook/lg-au-lead-webrtc"
 _tavus_base = "https://tavusapi.com/v2"
+_simli_base = "https://api.simli.ai"
 _headers = {"Cache-Control": "no-store"}
 _characters = ("liam", "sarah")
 _ended_error_markers = ("end", "active", "found", "exist", "closed", "invalid")
@@ -50,6 +52,21 @@ class TavusEndSessionItem(BaseModel):
 class TavusEndRequest(BaseModel):
     model_config = ConfigDict(extra="forbid")
     sessions: list[TavusEndSessionItem] = Field(default_factory=list, max_length=8)
+
+
+class AvatarStartRequest(BaseModel):
+    model_config = ConfigDict(extra="forbid")
+    characters: list[Literal["liam", "sarah"]] | None = Field(default=None, max_length=2)
+
+
+def _resolve_target_characters(body: AvatarStartRequest | None) -> tuple[str, ...]:
+    if body is None or not body.characters:
+        return _characters
+    resolved: list[str] = []
+    for character in body.characters:
+        if character not in resolved:
+            resolved.append(character)
+    return tuple(resolved)
 
 
 def firebase_app():
@@ -129,6 +146,84 @@ def _load_tavus_config() -> dict:
     }
 
 
+def _parse_simli_character_slot(
+    raw: object,
+    fallback_api_key: str = "",
+    default_handle_silence: bool = True,
+) -> dict | None:
+    if raw is None:
+        return None
+    if not isinstance(raw, dict):
+        raise ValueError("invalid simli slot")
+    if not raw:
+        return None
+    api_key = str(raw.get("apiKey") or fallback_api_key or "").strip()
+    face_id = str(raw.get("faceId") or "").strip()
+    if not api_key or not face_id:
+        return None
+    raw_handle_silence = raw.get("handleSilence")
+    handle_silence = (
+        default_handle_silence
+        if raw_handle_silence is None
+        else bool(raw_handle_silence)
+    )
+    return {"apiKey": api_key, "faceId": face_id, "handleSilence": handle_silence}
+
+
+def _load_simli_config() -> dict:
+    config_path = Path(os.environ.get("UC3_SIMLI_CONFIG_PATH") or _default_simli_secret)
+    try:
+        raw = json.loads(config_path.read_text(encoding="utf-8"))
+        if not isinstance(raw, dict):
+            raise ValueError("config must be a JSON object")
+        max_session_length = _parse_int_option(raw.get("maxSessionLength"), 300, 1, 3600)
+        if raw.get("maxSessionLength") is not None and max_session_length < 30:
+            max_session_length = 30
+        max_idle_time = _parse_int_option(raw.get("maxIdleTime"), 300, 10, 3600)
+        raw_handle_silence = raw.get("handleSilence")
+        default_handle_silence = True if raw_handle_silence is None else bool(raw_handle_silence)
+        shared_api_key = str(raw.get("apiKey") or "").strip()
+        slots = {
+            character: _parse_simli_character_slot(
+                raw.get(character),
+                fallback_api_key=shared_api_key,
+                default_handle_silence=default_handle_silence,
+            )
+            for character in _characters
+        }
+        if not any(slots.values()):
+            raise ValueError("no simli characters configured")
+    except (OSError, ValueError, TypeError):
+        raise HTTPException(503, "Simli avatar unavailable", headers=_headers) from None
+    return {
+        "maxSessionLength": max_session_length,
+        "maxIdleTime": max_idle_time,
+        "slots": slots,
+    }
+
+
+async def _start_simli_character_session(
+    client: httpx.AsyncClient, slot: dict, cfg: dict
+) -> dict:
+    payload = {
+        "faceId": slot["faceId"],
+        "handleSilence": slot["handleSilence"],
+        "maxSessionLength": cfg["maxSessionLength"],
+        "maxIdleTime": cfg["maxIdleTime"],
+    }
+    response = await client.post(
+        f"{_simli_base}/compose/token",
+        headers={"x-simli-api-key": slot["apiKey"], "Content-Type": "application/json"},
+        json=payload,
+    )
+    response.raise_for_status()
+    data = response.json()
+    session_token = str(data.get("session_token") or "").strip()
+    if not session_token:
+        raise ValueError("invalid simli token response")
+    return {"sessionToken": session_token, "faceId": slot["faceId"]}
+
+
 async def _start_character_session(
     client: httpx.AsyncClient, character: str, slot: dict, cfg: dict
 ) -> dict:
@@ -201,11 +296,21 @@ async def create_call(lead: Lead, key: str = Depends(call_key)):
 
 
 @router.post("/uc3/tavus/sessions/start")
-async def start_tavus_sessions(_user: dict = Depends(verify_uc3_liam_user)):
+async def start_tavus_sessions(
+    _user: dict = Depends(verify_uc3_liam_user),
+    body: AvatarStartRequest | None = None,
+):
     cfg = _load_tavus_config()
+    target_characters = _resolve_target_characters(body)
     sessions: dict[str, dict | None] = {character: None for character in _characters}
     errors: dict[str, str] = {}
-    configured = [(character, cfg["slots"][character]) for character in _characters if cfg["slots"][character]]
+    configured = [
+        (character, cfg["slots"][character])
+        for character in target_characters
+        if cfg["slots"][character]
+    ]
+    if body is not None and body.characters and not configured:
+        raise HTTPException(503, "Tavus avatar slot unavailable", headers=_headers)
 
     async with httpx.AsyncClient(timeout=15) as client:
         results = await asyncio.gather(
@@ -263,3 +368,53 @@ async def end_tavus_sessions(body: TavusEndRequest, _user: dict = Depends(verify
         )
 
     return JSONResponse({"results": list(results)}, status_code=200, headers=_headers)
+
+
+@router.post("/uc3/simli/sessions/start")
+async def start_simli_sessions(
+    _user: dict = Depends(verify_uc3_liam_user),
+    body: AvatarStartRequest | None = None,
+):
+    cfg = _load_simli_config()
+    target_characters = _resolve_target_characters(body)
+    sessions: dict[str, dict | None] = {character: None for character in _characters}
+    errors: dict[str, str] = {}
+    configured = [
+        (character, cfg["slots"][character])
+        for character in target_characters
+        if cfg["slots"][character]
+    ]
+    if body is not None and body.characters and not configured:
+        raise HTTPException(503, "Simli avatar slot unavailable", headers=_headers)
+
+    async with httpx.AsyncClient(timeout=15) as client:
+        results = await asyncio.gather(
+            *(_start_simli_character_session(client, slot, cfg) for _character, slot in configured),
+            return_exceptions=True,
+        )
+
+    succeeded = 0
+    for (character, _slot), result in zip(configured, results):
+        if isinstance(result, httpx.HTTPStatusError):
+            logger.warning(
+                "Simli start failed (%s): HTTP %s %s",
+                character,
+                result.response.status_code,
+                result.response.text[:200],
+            )
+            errors[character] = "failed"
+        elif isinstance(result, Exception):
+            logger.warning("Simli start failed (%s): %s", character, type(result).__name__)
+            errors[character] = "failed"
+        else:
+            sessions[character] = result
+            succeeded += 1
+
+    if succeeded == 0:
+        raise HTTPException(502, "Simli session creation failed", headers=_headers)
+
+    return JSONResponse(
+        {"sessions": sessions, "maxSessionLength": cfg["maxSessionLength"], "errors": errors},
+        status_code=200,
+        headers=_headers,
+    )

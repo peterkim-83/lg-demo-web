@@ -885,11 +885,16 @@ body {
     color: #1e293b;
     background: white;
 }
+.liam-avatar-toggles {
+    display: grid;
+    gap: 8px;
+    margin: 14px 0 4px;
+}
 .liam-form label.liam-avatar-toggle {
     display: flex;
     align-items: center;
     gap: 10px;
-    margin: 14px 0 4px;
+    margin: 0;
     padding: 10px 12px;
     border: 1px solid #cbd5e1;
     border-radius: 10px;

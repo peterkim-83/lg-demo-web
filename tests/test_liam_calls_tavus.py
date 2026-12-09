@@ -142,6 +142,57 @@ def test_start_tavus_single_key_sarah_null_defaults(monkeypatch, tmp_path):
     }
 
 
+def test_start_tavus_selective_characters(monkeypatch, tmp_path):
+    cfg_path = tmp_path / "tavus.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "liam": {"apiKey": "key-a", "replicaId": "rep-a"},
+                "sarah": {"apiKey": "key-b", "replicaId": "rep-b"},
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC3_TAVUS_CONFIG_PATH", str(cfg_path))
+
+    seen = []
+
+    def handler(request: httpx.Request) -> httpx.Response:
+        key = request.headers.get("x-api-key")
+        seen.append(key)
+        suffix = "liam" if key == "key-a" else "sarah"
+        return httpx.Response(
+            200,
+            json={
+                "conversation_id": f"conv-{suffix}",
+                "conversation_url": f"https://tavus.daily.co/{suffix}",
+            },
+        )
+
+    _patch_async_client(monkeypatch, handler)
+    res_liam = asyncio.run(
+        liam_calls.start_tavus_sessions(
+            {"allowedEmails": []},
+            liam_calls.AvatarStartRequest(characters=["liam"]),
+        )
+    )
+    assert res_liam.status_code == 200
+    assert seen == ["key-a"]
+    assert res_liam.body["sessions"]["liam"]["conversationId"] == "conv-liam"
+    assert res_liam.body["sessions"]["sarah"] is None
+
+    res_sarah = asyncio.run(
+        liam_calls.start_tavus_sessions(
+            {"allowedEmails": []},
+            liam_calls.AvatarStartRequest(characters=["sarah"]),
+        )
+    )
+    assert res_sarah.status_code == 200
+    assert seen == ["key-a", "key-b"]
+    assert res_sarah.body["sessions"]["liam"] is None
+    assert res_sarah.body["sessions"]["sarah"]["conversationId"] == "conv-sarah"
+
+
 def test_start_tavus_dual_key_custom_duration(monkeypatch, tmp_path):
     cfg_path = tmp_path / "tavus.json"
     cfg_path.write_text(

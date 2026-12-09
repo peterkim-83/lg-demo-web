@@ -1,10 +1,13 @@
 import { getFirebaseBrowserAuthClient, signInWithGoogle } from './firebase-auth-client.mjs';
 import { clampPopupDimensions, extractTavusSessionList } from './uc3-tavus-helpers.mjs';
+import { normalizeAvatarProvider } from './uc3-simli-helpers.mjs';
 
 const endpoint = 'https://api.peter-n8n.duckdns.org/uc3/liam/calls';
 const tavusStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/start';
 const tavusEndEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/end';
+const simliStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/simli/sessions/start';
 const TAVUS_START_TIMEOUT_MS = 8000;
+const SIMLI_START_TIMEOUT_MS = 10000;
 
 export function initLiamLauncher(login, setStatus) {
   let authReady;
@@ -28,10 +31,12 @@ export function initLiamLauncher(login, setStatus) {
     try { await prepare(); await signInWithGoogle(client); }
     catch { setStatus('로그인을 완료하지 못했습니다. 다시 시도하세요.'); }
   };
-  async function call(lead, onCreated, { useAvatar = false } = {}) {
+  async function call(lead, onCreated, { useAvatar = false, avatarProvider = null } = {}) {
     if (active) { active.focus(); return; }
-    const popupUrl = useAvatar ? 'liam-call.html?avatar=1' : 'liam-call.html';
-    const dims = useAvatar
+    const provider = normalizeAvatarProvider(avatarProvider, useAvatar);
+    const avatarEnabled = provider !== 'none';
+    const popupUrl = avatarEnabled ? `liam-call.html?avatar=1&provider=${provider}` : 'liam-call.html';
+    const dims = avatarEnabled
       ? clampPopupDimensions(960, 640, globalThis.screen?.availWidth, globalThis.screen?.availHeight)
       : { width: 510, height: 500 };
     const child = window.open(popupUrl, '_blank', `popup,width=${dims.width},height=${dims.height}`);
@@ -43,6 +48,90 @@ export function initLiamLauncher(login, setStatus) {
     let latestToken = null;
     const trackedTavusSessions = [];
     const endedKeys = new Set();
+    const startedCharacters = new Set();
+
+    async function requestAvatarSessions(targetProvider, characters, token) {
+      if (targetProvider === 'tavus') {
+        const timeoutMs = TAVUS_START_TIMEOUT_MS;
+        let timedOut = false;
+        const startPromise = fetch(tavusStartEndpoint, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ characters }),
+        }).then(async response => {
+          if (!response.ok) throw new Error('아바타 연결 실패 (' + response.status + ')');
+          return response.json();
+        }).then(payload => {
+          const issued = extractTavusSessionList(payload);
+          if (callClosed || timedOut) {
+            void endTavusSessions(issued);
+          } else if (issued.length > 0) {
+            trackedTavusSessions.push(...issued);
+          }
+          return payload;
+        });
+
+        return new Promise(resolveRace => {
+          const tTimer = setTimeout(() => {
+            timedOut = true;
+            resolveRace({ payload: null, error: '아바타 연결 시간이 초과되어 음성 전용으로 진행합니다.' });
+          }, timeoutMs);
+          startPromise.then(
+            payload => {
+              clearTimeout(tTimer);
+              if (timedOut) return;
+              resolveRace({ payload, error: null });
+            },
+            err => {
+              clearTimeout(tTimer);
+              if (timedOut) return;
+              resolveRace({ payload: null, error: err?.message || '아바타 연결에 실패했습니다.' });
+            }
+          );
+        });
+      }
+
+      if (targetProvider === 'simli') {
+        const timeoutMs = SIMLI_START_TIMEOUT_MS;
+        let timedOut = false;
+        const startPromise = fetch(simliStartEndpoint, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ characters }),
+        }).then(async response => {
+          if (!response.ok) {
+            if (response.status === 404 || response.status === 503) {
+              throw new Error('Simli 서버 설정이 없어 음성 전용으로 진행합니다.');
+            }
+            throw new Error('Simli 아바타 연결 실패 (' + response.status + ')');
+          }
+          return response.json();
+        });
+
+        return new Promise(resolveRace => {
+          const sTimer = setTimeout(() => {
+            timedOut = true;
+            resolveRace({ payload: null, error: 'Simli 연결 시간이 초과되어 음성 전용으로 진행합니다.' });
+          }, timeoutMs);
+          startPromise.then(
+            payload => {
+              clearTimeout(sTimer);
+              if (timedOut) return;
+              resolveRace({ payload, error: null });
+            },
+            err => {
+              clearTimeout(sTimer);
+              if (timedOut) return;
+              resolveRace({ payload: null, error: err?.message || 'Simli 아바타 연결에 실패했습니다.' });
+            }
+          );
+        });
+      }
+
+      return { payload: null, error: null };
+    }
 
     function endTavusSessions(sessionsList, { keepalive = false } = {}) {
       if (!latestToken || !Array.isArray(sessionsList) || sessionsList.length === 0) {
@@ -107,6 +196,55 @@ export function initLiamLauncher(login, setStatus) {
             return;
           }
           if (type === 'liam-status') { setStatus(detail); return; }
+          if (type === 'liam-avatar-end') {
+            if (detail?.provider === 'tavus' && detail?.character && detail?.conversationId) {
+              void endTavusSessions([{ character: detail.character, conversationId: detail.conversationId }]);
+            }
+            return;
+          }
+          if (type === 'liam-avatar-start') {
+            const targetProvider = normalizeAvatarProvider(detail?.provider || provider, false);
+            const targetChar = detail?.character === 'sarah' ? 'sarah' : null;
+            if (!targetChar || targetProvider === 'none' || callClosed) return;
+            const dedupKey = `${targetProvider}:${targetChar}`;
+            if (startedCharacters.has(dedupKey)) return;
+            startedCharacters.add(dedupKey);
+            try {
+              await prepare();
+              if (!user || callClosed) return;
+              const freshToken = await user.getIdToken();
+              latestToken = freshToken;
+              const { payload: nextPayload, error: nextError } = await requestAvatarSessions(
+                targetProvider,
+                [targetChar],
+                freshToken
+              );
+              if (callClosed || child.closed) return;
+              const session = nextPayload?.sessions?.[targetChar] || null;
+              child.postMessage({
+                type: 'liam-avatar-session',
+                detail: {
+                  provider: targetProvider,
+                  character: targetChar,
+                  session,
+                  error: session ? null : (nextError || '아바타 연결에 실패했습니다.'),
+                },
+              }, location.origin);
+            } catch (err) {
+              if (!callClosed && !child.closed) {
+                child.postMessage({
+                  type: 'liam-avatar-session',
+                  detail: {
+                    provider: targetProvider,
+                    character: targetChar,
+                    session: null,
+                    error: err?.message || '아바타 연결에 실패했습니다.',
+                  },
+                }, location.origin);
+              }
+            }
+            return;
+          }
           if (type !== 'liam-ready' || requested) return;
           requested = true;
           try {
@@ -130,52 +268,20 @@ export function initLiamLauncher(login, setStatus) {
               return payload;
             });
 
-            let tavusTimedOut = false;
-            let tavusPromise = null;
-            let tavusRace = Promise.resolve({ tavusPayload: null, tavusError: null });
-
-            if (useAvatar) {
-              // Intentionally NOT bound to controller.signal so late responses can still be cleaned up via /end.
-              tavusPromise = fetch(tavusStartEndpoint, {
-                method: 'POST', cache: 'no-store',
-                headers: { Authorization: 'Bearer ' + token },
-              }).then(async response => {
-                if (!response.ok) throw new Error('아바타 연결 실패 (' + response.status + ')');
-                return response.json();
-              }).then(payload => {
-                const issued = extractTavusSessionList(payload);
-                if (callClosed || tavusTimedOut) {
-                  void endTavusSessions(issued);
-                }
-                return payload;
-              });
-
-              tavusRace = new Promise(resolveRace => {
-                const tTimer = setTimeout(() => {
-                  tavusTimedOut = true;
-                  resolveRace({ tavusPayload: null, tavusError: '아바타 연결 시간이 초과되어 음성 전용으로 진행합니다.' });
-                }, TAVUS_START_TIMEOUT_MS);
-                tavusPromise.then(
-                  payload => {
-                    clearTimeout(tTimer);
-                    if (tavusTimedOut) return;
-                    resolveRace({ tavusPayload: payload, tavusError: null });
-                  },
-                  err => {
-                    clearTimeout(tTimer);
-                    if (tavusTimedOut) return;
-                    resolveRace({ tavusPayload: null, tavusError: err?.message || '아바타 연결에 실패했습니다.' });
-                  }
-                );
-              });
+            if (provider !== 'none') {
+              startedCharacters.add(`${provider}:liam`);
             }
+            const avatarRace = provider === 'none'
+              ? Promise.resolve({ payload: null, error: null })
+              : requestAvatarSessions(provider, ['liam'], token);
 
             const { callId, joinUrl } = await ultravoxPromise;
-            const { tavusPayload, tavusError } = await tavusRace;
+            const { payload: avatarPayload, error: avatarError } = await avatarRace;
 
-            if (tavusPayload) {
-              trackedTavusSessions.push(...extractTavusSessionList(tavusPayload));
-            }
+            const tavusPayload = provider === 'tavus' ? avatarPayload : null;
+            const tavusError = provider === 'tavus' ? avatarError : null;
+            const simliPayload = provider === 'simli' ? avatarPayload : null;
+            const simliError = provider === 'simli' ? avatarError : null;
 
             if (controller.signal.aborted || child.closed || callClosed) {
               callClosed = true;
@@ -190,9 +296,12 @@ export function initLiamLauncher(login, setStatus) {
               detail: {
                 joinUrl,
                 customerName: lead.customerName || '',
-                useAvatar,
+                useAvatar: avatarEnabled,
+                avatarProvider: provider,
                 tavus: tavusPayload,
                 tavusError,
+                simli: simliPayload,
+                simliError,
               },
             }, location.origin);
           } catch (e) { if (!controller.signal.aborted) fail(e.message); }

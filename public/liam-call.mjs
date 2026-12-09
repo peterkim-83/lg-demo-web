@@ -1,6 +1,8 @@
 import { LIAM_ADDITIONAL_MESSAGES, UltravoxSession, connectUc3Session } from './uc3-session.mjs';
 import { createCharacterController, createTranscriptStore } from './uc3-tavus-helpers.mjs';
 import { createTavusBridge } from './uc3-tavus-bridge.mjs';
+import { createSimliBridge } from './uc3-simli-bridge.mjs';
+import { hasAnySimliSession, normalizeAvatarProvider } from './uc3-simli-helpers.mjs';
 import { createCallToneController } from './uc3-call-tones.mjs';
 
 const CHARACTER_META = {
@@ -19,10 +21,13 @@ const CHARACTER_META = {
 const parentWindow = window.opener;
 const params = new URLSearchParams(location.search);
 const initialAvatarMode = params.get('avatar') === '1';
+const initialAvatarProvider = normalizeAvatarProvider(params.get('provider'), initialAvatarMode);
 
 const avatarStage = document.querySelector('#avatar-stage');
 const videoLiam = document.querySelector('#avatar-video-liam');
 const videoSarah = document.querySelector('#avatar-video-sarah');
+const audioLiam = document.querySelector('#avatar-audio-liam');
+const audioSarah = document.querySelector('#avatar-audio-sarah');
 const avatarFallback = document.querySelector('#avatar-fallback');
 const avatarFallbackText = document.querySelector('#avatar-fallback-text');
 const unlockBtn = document.querySelector('#audio-unlock-btn');
@@ -47,12 +52,13 @@ if (initialAvatarMode) {
 let session;
 let audioContext;
 let toneController = null;
-let tavusBridge = null;
+let avatarBridge = null;
 let characterController = null;
 let transcriptStore = null;
 let latestBridgeState = { activeCharacter: 'liam', syncMode: 'locked', slots: { liam: 'connecting', sarah: 'connecting' }, hasAudio: { liam: false, sarah: false } };
 let syncMode = 'locked';
 let avatarModeEnabled = initialAvatarMode;
+let activeAvatarProvider = initialAvatarProvider;
 let fallbackOverrideMessage = '';
 let switchPulseTimer = null;
 let lastRenderedDisplayCharacter = 'liam';
@@ -62,6 +68,10 @@ let hasConnected = false;
 let lastStatus = 'idle';
 let ended = false;
 let received = false;
+let sarahSessionRequested = false;
+let sarahSessionFailedMessage = '';
+let pendingSarahSession = null;
+let liamStoppedAfterHandoff = false;
 
 const callJoinAt = performance.now();
 const timelineLog = [];
@@ -90,29 +100,30 @@ function updateUnlockBanner() {
 
 unlockBtn.onclick = async () => {
   try { await audioContext?.resume(); } catch {}
-  for (const vid of [videoLiam, videoSarah]) {
-    if (vid?.srcObject) vid.play().catch(() => {});
+  for (const media of [videoLiam, videoSarah, audioLiam, audioSarah]) {
+    if (media?.srcObject) media.play().catch(() => {});
   }
   if (!hasConnected && !ended) {
     toneController?.startRingback();
   }
-  tavusBridge?.setSyncMode(syncMode);
+  avatarBridge?.setSyncMode(syncMode);
   updateUnlockBanner();
 };
 
 function renderSyncModeButton() {
   if (!syncModeBtn) return;
   const locked = syncMode === 'locked';
+  const providerLabel = activeAvatarProvider === 'simli' ? 'Simli' : 'Tavus';
   syncModeBtn.classList.toggle('is-locked', locked);
   syncModeBtn.textContent = locked ? '완벽 싱크' : '저지연';
   syncModeBtn.title = locked
-    ? '현재: 완벽 싱크 (Tavus 0ms 립싱크 · 클릭 시 저지연 전환)'
+    ? `현재: 완벽 싱크 (${providerLabel} 0ms 립싱크 · 클릭 시 저지연 전환)`
     : '현재: 저지연 (Ultravox 즉시 응답 · 클릭 시 완벽 싱크 전환)';
 }
 
 function renderAvatarStage() {
   if (!avatarModeEnabled) return;
-  const active = tavusBridge
+  const active = avatarBridge
     ? (latestBridgeState.activeCharacter || 'liam')
     : (characterController?.activeCharacter || 'liam');
   const meta = CHARACTER_META[active];
@@ -130,7 +141,7 @@ function renderAvatarStage() {
   videoSarah.classList.toggle('is-active', active === 'sarah');
 
   const slotStatus = latestBridgeState.slots[active];
-  if (fallbackOverrideMessage && (!tavusBridge || slotStatus !== 'ready')) {
+  if (fallbackOverrideMessage && (!avatarBridge || slotStatus !== 'ready')) {
     avatarFallback.hidden = false;
     avatarFallbackText.textContent = fallbackOverrideMessage;
     return;
@@ -142,8 +153,10 @@ function renderAvatarStage() {
   }
 
   avatarFallback.hidden = false;
-  if (slotStatus === 'connecting') {
+  if (slotStatus === 'connecting' || (active === 'sarah' && slotStatus === 'unavailable' && sarahSessionRequested && !sarahSessionFailedMessage)) {
     avatarFallbackText.textContent = `${active === 'sarah' ? 'Sarah' : 'Liam'} 아바타를 연결하고 있습니다...`;
+  } else if (active === 'sarah' && sarahSessionFailedMessage) {
+    avatarFallbackText.textContent = sarahSessionFailedMessage;
   } else if (slotStatus === 'ended') {
     avatarFallbackText.textContent = '아바타 연결이 종료되었습니다 · 음성 통화 유지 중';
   } else {
@@ -230,9 +243,9 @@ async function finish(message = '통화가 종료되었습니다.') {
     toneController = null;
   } catch {}
   try {
-    if (tavusBridge) {
-      await tavusBridge.dispose();
-      tavusBridge = null;
+    if (avatarBridge) {
+      await avatarBridge.dispose();
+      avatarBridge = null;
     }
   } catch {}
   try { await session?.leaveCall(); } catch {}
@@ -269,7 +282,7 @@ if (syncModeBtn) {
     if (ended) return;
     syncMode = syncMode === 'locked' ? 'low-latency' : 'locked';
     renderSyncModeButton();
-    tavusBridge?.setSyncMode(syncMode);
+    avatarBridge?.setSyncMode(syncMode);
     logTimeline('sync_mode_toggled', { syncMode });
   };
   renderSyncModeButton();
@@ -289,7 +302,7 @@ if (copyLogBtn) {
   };
 }
 window.addEventListener('keydown', event => {
-  if (ended || !avatarModeEnabled) return;
+  if (ended || !avatarModeEnabled || !characterSwitchBtn || characterSwitchBtn.hidden) return;
   if (event.altKey && event.key.toLowerCase() === 's') {
     event.preventDefault();
     characterController?.manualSwitch();
@@ -297,20 +310,49 @@ window.addEventListener('keydown', event => {
 });
 window.addEventListener('pagehide', () => { void finish(); });
 
+function requestSarahAvatar() {
+  if (!avatarModeEnabled || activeAvatarProvider === 'none' || ended || sarahSessionRequested) return;
+  sarahSessionRequested = true;
+  logTimeline('avatar_sarah_requested', { provider: activeAvatarProvider });
+  send('liam-avatar-start', { provider: activeAvatarProvider, character: 'sarah' });
+  renderAvatarStage();
+}
+
 window.addEventListener('message', async event => {
   if (event.origin !== location.origin || event.source !== parentWindow || ended) return;
   if (event.data?.type === 'liam-stop') return finish(event.data.detail);
+  if (event.data?.type === 'liam-avatar-session') {
+    const detail = event.data.detail || {};
+    if (detail.character !== 'sarah' || detail.provider !== activeAvatarProvider) return;
+    if (detail.session) {
+      sarahSessionFailedMessage = '';
+      if (avatarBridge) {
+        avatarBridge.startCharacter('sarah', detail.session);
+      } else {
+        pendingSarahSession = detail.session;
+      }
+      logTimeline('avatar_sarah_session_received', { provider: activeAvatarProvider });
+    } else {
+      sarahSessionFailedMessage = detail.error || '음성 전용 모드로 통화 중';
+      avatarBridge?.markCharacterFailed('sarah', sarahSessionFailedMessage);
+      logTimeline('avatar_sarah_session_failed', { provider: activeAvatarProvider, error: sarahSessionFailedMessage });
+      renderAvatarStage();
+    }
+    return;
+  }
   if (event.data?.type !== 'liam-join' || received) return;
   received = true;
 
   const payload = typeof event.data.detail === 'string'
-    ? { joinUrl: event.data.detail, customerName: '', useAvatar: false, tavus: null, tavusError: null }
+    ? { joinUrl: event.data.detail, customerName: '', useAvatar: false, avatarProvider: 'none', tavus: null, tavusError: null, simli: null, simliError: null }
     : (event.data.detail || {});
 
-  avatarModeEnabled = Boolean(payload.useAvatar);
+  activeAvatarProvider = normalizeAvatarProvider(payload.avatarProvider, Boolean(payload.useAvatar));
+  avatarModeEnabled = activeAvatarProvider !== 'none';
   document.body.classList.toggle('is-avatar-mode', avatarModeEnabled);
   avatarStage.hidden = !avatarModeEnabled;
-  logTimeline('call_join', { useAvatar: avatarModeEnabled, syncMode });
+  renderSyncModeButton();
+  logTimeline('call_join', { useAvatar: avatarModeEnabled, avatarProvider: activeAvatarProvider, syncMode });
 
   transcriptStore = createTranscriptStore({ customerName: payload.customerName || '' });
   characterController = createCharacterController({
@@ -318,13 +360,17 @@ window.addEventListener('message', async event => {
     onHandoffArmed() {
       console.debug('[uc3-liam] handoff armed; waiting for Liam utterance end');
       logTimeline('handoff_armed', { ultravoxStatus: lastStatus, latestAgentOrdinal });
+      requestSarahAvatar();
       if (avatarModeEnabled) statusPill.textContent = 'Sarah 연결 준비';
     },
     onChange(nextCharacter, reason) {
       console.debug('[uc3-liam] character switched:', nextCharacter, reason);
+      if (nextCharacter === 'sarah') {
+        requestSarahAvatar();
+      }
       const isGraceful = reason === 'tool_used_after_speech' || reason === 'tool_used';
       let drainMs = 0;
-      if (isGraceful && tavusBridge) {
+      if (isGraceful && avatarBridge) {
         if (syncMode === 'locked') {
           drainMs = lastSpeakingEndedAt > 0
             ? Math.max(0, 450 - (Date.now() - lastSpeakingEndedAt))
@@ -334,7 +380,7 @@ window.addEventListener('message', async event => {
         }
       }
       logTimeline('character_switched', { nextCharacter, reason, graceful: isGraceful, drainMs });
-      tavusBridge?.setActiveCharacter(nextCharacter, { graceful: isGraceful, drainMs });
+      avatarBridge?.setActiveCharacter(nextCharacter, { graceful: isGraceful, drainMs });
       if (drainMs > 0) {
         statusPill.textContent = 'Sarah로 전환 중...';
       } else {
@@ -375,7 +421,7 @@ window.addEventListener('message', async event => {
         (msg?.type === 'playback_clear_buffer' || msg?.type === 'user_started_speaking') &&
         lastStatus === 'speaking'
       ) {
-        tavusBridge?.interrupt();
+        avatarBridge?.interrupt();
       }
     });
 
@@ -425,44 +471,111 @@ window.addEventListener('message', async event => {
     };
 
     if (avatarModeEnabled) {
-      if (payload.tavus?.sessions) {
+      const bridgeCallbacks = {
+        onTimelineEvent(event, detail) {
+          logTimeline(event, detail);
+        },
+        onDisplaySwitched(prevChar, nextChar) {
+          if (prevChar === 'liam' && nextChar === 'sarah' && !liamStoppedAfterHandoff && avatarBridge) {
+            liamStoppedAfterHandoff = true;
+            void Promise.resolve(avatarBridge.stopCharacter('liam')).then(stoppedId => {
+              if (activeAvatarProvider === 'tavus' && stoppedId) {
+                send('liam-avatar-end', {
+                  provider: 'tavus',
+                  character: 'liam',
+                  conversationId: stoppedId,
+                });
+              }
+              logTimeline('avatar_liam_stopped_after_handoff', {
+                provider: activeAvatarProvider,
+                stoppedId: stoppedId || null,
+              });
+            });
+          }
+        },
+        onStateChange(nextState) {
+          latestBridgeState = nextState;
+          renderAvatarStage();
+          if (!ended && nextState.activeCharacter === characterController?.activeCharacter && statusPill.textContent === 'Sarah로 전환 중...') {
+            const meta = CHARACTER_META[nextState.activeCharacter];
+            statusPill.textContent = lastStatus === 'speaking' ? meta.speaking : (baseLabels[lastStatus] || '통화 중');
+          }
+        },
+      };
+
+      const attachReadyBridge = bridge => {
+        if (ended) {
+          void bridge.dispose();
+          return;
+        }
+        avatarBridge = bridge;
+        avatarBridge.attachSessionAudioElement(session.audioElement);
+        avatarBridge.setSyncMode(syncMode);
+        avatarBridge.setActiveCharacter(characterController.activeCharacter);
+        avatarBridge.setUltravoxStatus(session.status);
+        avatarBridge.syncAgentSource(session.agentSourceNode);
+        if (pendingSarahSession) {
+          const queued = pendingSarahSession;
+          pendingSarahSession = null;
+          avatarBridge.startCharacter('sarah', queued);
+        } else if (sarahSessionFailedMessage) {
+          avatarBridge.markCharacterFailed('sarah', sarahSessionFailedMessage);
+        }
+        if (characterController.activeCharacter === 'sarah' && !liamStoppedAfterHandoff) {
+          liamStoppedAfterHandoff = true;
+          void Promise.resolve(avatarBridge.stopCharacter('liam')).then(stoppedId => {
+            if (activeAvatarProvider === 'tavus' && stoppedId) {
+              send('liam-avatar-end', {
+                provider: 'tavus',
+                character: 'liam',
+                conversationId: stoppedId,
+              });
+            }
+            logTimeline('avatar_liam_stopped_after_handoff', {
+              provider: activeAvatarProvider,
+              stoppedId: stoppedId || null,
+            });
+          });
+        }
+      };
+
+      const handleBridgeInitError = (providerName, err) => {
+        console.warn(`[uc3-${providerName}] bridge initialization failed:`, err);
+        if (session?.audioElement) session.audioElement.muted = false;
+        videoLiam.muted = true;
+        videoSarah.muted = true;
+        if (audioLiam) audioLiam.muted = true;
+        if (audioSarah) audioSarah.muted = true;
+        fallbackOverrideMessage = '아바타를 불러오지 못해 음성 전용으로 진행합니다.';
+        latestBridgeState = { activeCharacter: characterController.activeCharacter, slots: { liam: 'fallback', sarah: 'fallback' } };
+        renderAvatarStage();
+      };
+
+      if (activeAvatarProvider === 'simli') {
+        if (hasAnySimliSession(payload.simli)) {
+          createSimliBridge({
+            audioContext,
+            sessions: payload.simli.sessions,
+            videos: { liam: videoLiam, sarah: videoSarah },
+            audios: { liam: audioLiam, sarah: audioSarah },
+            sessionAudioElement: session.audioElement,
+            syncMode,
+            ...bridgeCallbacks,
+          }).then(attachReadyBridge).catch(err => handleBridgeInitError('simli', err));
+        } else {
+          fallbackOverrideMessage = payload.simliError || '음성 전용 모드로 통화 중';
+          latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'fallback', sarah: 'fallback' } };
+          renderAvatarStage();
+        }
+      } else if (payload.tavus?.sessions) {
         createTavusBridge({
           audioContext,
           sessions: payload.tavus.sessions,
           videos: { liam: videoLiam, sarah: videoSarah },
           sessionAudioElement: session.audioElement,
           syncMode,
-          onTimelineEvent(event, detail) {
-            logTimeline(event, detail);
-          },
-          onStateChange(nextState) {
-            latestBridgeState = nextState;
-            renderAvatarStage();
-            if (!ended && nextState.activeCharacter === characterController?.activeCharacter && statusPill.textContent === 'Sarah로 전환 중...') {
-              const meta = CHARACTER_META[nextState.activeCharacter];
-              statusPill.textContent = lastStatus === 'speaking' ? meta.speaking : (baseLabels[lastStatus] || '통화 중');
-            }
-          },
-        }).then(bridge => {
-          if (ended) {
-            void bridge.dispose();
-            return;
-          }
-          tavusBridge = bridge;
-          tavusBridge.attachSessionAudioElement(session.audioElement);
-          tavusBridge.setSyncMode(syncMode);
-          tavusBridge.setActiveCharacter(characterController.activeCharacter);
-          tavusBridge.setUltravoxStatus(session.status);
-          tavusBridge.syncAgentSource(session.agentSourceNode);
-        }).catch(err => {
-          console.warn('[uc3-tavus] bridge initialization failed:', err);
-          if (session?.audioElement) session.audioElement.muted = false;
-          videoLiam.muted = true;
-          videoSarah.muted = true;
-          fallbackOverrideMessage = '아바타를 불러오지 못해 음성 전용으로 진행합니다.';
-          latestBridgeState = { activeCharacter: characterController.activeCharacter, slots: { liam: 'fallback', sarah: 'fallback' } };
-          renderAvatarStage();
-        });
+          ...bridgeCallbacks,
+        }).then(attachReadyBridge).catch(err => handleBridgeInitError('tavus', err));
       } else {
         fallbackOverrideMessage = payload.tavusError || '음성 전용 모드로 통화 중';
         latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'fallback', sarah: 'fallback' } };
@@ -482,10 +595,10 @@ window.addEventListener('message', async event => {
         from: prevStatus,
         to: state,
         activeCharacter: characterController.activeCharacter,
-        displayCharacter: tavusBridge ? latestBridgeState.activeCharacter : characterController.activeCharacter,
+        displayCharacter: avatarBridge ? latestBridgeState.activeCharacter : characterController.activeCharacter,
       });
-      tavusBridge?.syncAgentSource(session.agentSourceNode);
-      tavusBridge?.setUltravoxStatus(state);
+      avatarBridge?.syncAgentSource(session.agentSourceNode);
+      avatarBridge?.setUltravoxStatus(state);
       characterController.handleStatusChange(prevStatus, state);
 
       if (state === 'idle' || state === 'listening' || state === 'thinking' || state === 'speaking') {
@@ -506,7 +619,7 @@ window.addEventListener('message', async event => {
       }
       if (characterController.isHandoffArmed) {
         pillText = 'Sarah 연결 준비';
-      } else if (tavusBridge && latestBridgeState.activeCharacter !== characterController.activeCharacter) {
+      } else if (avatarBridge && latestBridgeState.activeCharacter !== characterController.activeCharacter) {
         pillText = 'Sarah로 전환 중...';
       }
       statusEl.textContent = text;

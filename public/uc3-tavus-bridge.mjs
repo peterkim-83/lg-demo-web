@@ -42,6 +42,7 @@ export async function createTavusBridge({
   syncMode: initialSyncMode = 'locked',
   onStateChange,
   onTimelineEvent,
+  onDisplaySwitched,
 }) {
   const Daily = await loadDailySdk();
   await audioContext.audioWorklet.addModule('./uc3-pcm-worklet.js');
@@ -314,6 +315,30 @@ export async function createTavusBridge({
     }
   }
 
+  async function stopCharacterSlot(character) {
+    const slot = slotStates[character];
+    if (!slot) return null;
+    const stoppedConversationId = slot.conversationId || null;
+    slot.videoTrack = null;
+    slot.audioTrack = null;
+    const videoEl = videos?.[character];
+    if (videoEl) {
+      videoEl.muted = true;
+      videoEl.srcObject = null;
+    }
+    const call = slot.call;
+    slot.call = null;
+    slot.joined = false;
+    if (!disposed && slot.status !== 'unavailable') {
+      slot.status = 'ended';
+    }
+    if (call) {
+      try { await call.leave(); } catch {}
+      try { await call.destroy(); } catch {}
+    }
+    return stoppedConversationId;
+  }
+
   emitState();
   await Promise.all([
     sessions?.liam ? joinCharacterRoom('liam', sessions.liam) : Promise.resolve(),
@@ -321,6 +346,46 @@ export async function createTavusBridge({
   ]);
 
   return {
+    startCharacter(character, sessionInfo) {
+      if (disposed) return;
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      const slot = slotStates[target];
+      if (!sessionInfo?.conversationUrl || !sessionInfo?.conversationId) {
+        slot.status = 'fallback';
+        emitState();
+        return;
+      }
+      if (slot.call || slot.status === 'ready' || slot.status === 'connecting') {
+        return;
+      }
+      slot.conversationId = sessionInfo.conversationId;
+      slot.status = 'connecting';
+      emitState();
+      void joinCharacterRoom(target, sessionInfo);
+    },
+
+    markCharacterFailed(character, reason = 'failed') {
+      if (disposed) return;
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      const slot = slotStates[target];
+      if (slot.status === 'ready' || slot.status === 'ended') return;
+      slot.status = 'fallback';
+      onTimelineEvent?.('tavus_slot_error', {
+        character: target,
+        reason: String(reason || 'failed'),
+      });
+      emitState();
+    },
+
+    async stopCharacter(character) {
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      if (pcmCharacter === target) {
+        interrupt(target);
+      }
+      const conversationId = await stopCharacterSlot(target);
+      emitState();
+      return conversationId;
+    },
     syncAgentSource(agentSourceNode) {
       if (disposed || agentSourceNode === currentSourceNode) return;
       if (currentSourceNode) {
@@ -385,6 +450,7 @@ export async function createTavusBridge({
             const prevDisplay = displayCharacter;
             displayCharacter = target;
             onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
+            onDisplaySwitched?.(prevDisplay, target);
             emitState();
           }, drainMs);
           emitState();
@@ -394,6 +460,7 @@ export async function createTavusBridge({
           const prevDisplay = displayCharacter;
           displayCharacter = target;
           onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
+          onDisplaySwitched?.(prevDisplay, target);
         }
         emitState();
         return;
@@ -409,6 +476,7 @@ export async function createTavusBridge({
         const prevDisplay = displayCharacter;
         displayCharacter = target;
         onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
+        onDisplaySwitched?.(prevDisplay, target);
       }
       emitState();
     },
