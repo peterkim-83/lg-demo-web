@@ -1,0 +1,2049 @@
+#!/usr/bin/env python3
+"""Skulytics v3 SQLite synchronization and local seed utility for UC7 LG B2B A2UI Studio.
+
+Maintains a 2-role SQLite database:
+  - lg_products (+ filters, specs, details, rebates, FTS5): LG-only master catalog.
+  - competitor_refs: Small curated competitor reference table (NEVER returned in regular LG search).
+  - uc7_ephemeral_kv: Shared multi-worker session/quote TTL table.
+"""
+
+from __future__ import annotations
+
+import argparse
+import json
+import os
+import re
+import sqlite3
+import time
+from datetime import datetime, timezone
+from pathlib import Path
+from typing import Any
+from urllib.parse import quote
+
+import httpx
+
+SKULYTICS_BASE_URL = "https://api.skulytics.io"
+DEFAULT_CATEGORIES = ("Refrigeration", "Cooking", "Washers & Dryers", "Dishwashers")
+DEFAULT_DATE_ADDED_FROM = "1/1/2024"
+DEFAULT_COMPETITOR_SKUS = ("GNE27JYMFS", "JVW5301SJSS", "RF29BB8600QL", "WFW6605MC")
+DEFAULT_SQLITE_PATH = Path(os.environ.get("UC7_A2UI_SQLITE_PATH", "/data/uc7-a2ui/skulytics.db"))
+TRIAL_MAX_HITS = 5000
+
+_MEASUREMENT_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
+_RETAILER_LABELS = {
+    "lowes": "Lowe's",
+    "homedepot": "Home Depot",
+    "bestbuy": "Best Buy",
+    "ajmadison": "AJ Madison",
+    "pc_richard_son": "P.C. Richard & Son",
+    "official_website": "LG Official",
+}
+
+
+def clean_secret_str(value: Any) -> str:
+    """Strip whitespace and UTF-8 BOM from configuration strings."""
+    if value is None:
+        return ""
+    return str(value).replace("\ufeff", "").strip()
+
+
+def resolve_skulytics_api_key(config_path: str | Path | None = None) -> tuple[str, str]:
+    """Load Skulytics Public API Key (required for GET /v3/e-commerce/product*) without logging secrets."""
+    candidates: list[Path] = []
+    if config_path:
+        candidates.append(Path(config_path))
+    env_cfg = clean_secret_str(os.environ.get("UC7_A2UI_CONFIG_PATH"))
+    if env_cfg:
+        candidates.append(Path(env_cfg))
+    candidates.extend([
+        Path(".secrets/uc7-a2ui.local.json"),
+        Path("/run/secrets/uc7/a2ui.json"),
+    ])
+
+    base_url = SKULYTICS_BASE_URL
+    for path in candidates:
+        if not path.is_file():
+            continue
+        try:
+            raw = path.read_text(encoding="utf-8-sig")
+            cfg = json.loads(raw)
+        except (OSError, ValueError):
+            continue
+        sk = cfg.get("skulytics") if isinstance(cfg, dict) else None
+        if isinstance(sk, dict):
+            base_url = clean_secret_str(sk.get("baseUrl")) or base_url
+            key = clean_secret_str(sk.get("apiKey") or sk.get("secretApiKey"))
+            if key:
+                return key, base_url.rstrip("/")
+
+    env_key = clean_secret_str(
+        os.environ.get("SKULYTICS_API_KEY") or os.environ.get("SKULYTICS_SECRET_API_KEY")
+    )
+    return env_key, base_url.rstrip("/")
+
+
+# Backward-compatible alias
+resolve_skulytics_secret_key = resolve_skulytics_api_key
+
+
+def parse_number(value: Any) -> float | None:
+    """Extract first numeric value from strings like '35.75 in.' or '430'."""
+    if value is None or isinstance(value, bool):
+        return None
+    if isinstance(value, (int, float)):
+        return float(value)
+    match = _MEASUREMENT_RE.search(str(value).replace(",", ""))
+    if not match:
+        return None
+    try:
+        return float(match.group(1))
+    except ValueError:
+        return None
+
+
+def make_svg_thumb(sku: str, category: str, accent: str = "#a50034") -> str:
+    """Create a deterministic offline SVG data URI thumbnail for built-in models."""
+    safe_sku = re.sub(r"[^A-Za-z0-9_-]", "", sku)[:18]
+    safe_cat = re.sub(r"[^A-Za-z0-9 &/-]", "", category)[:22]
+    svg = (
+        f"<svg xmlns='http://www.w3.org/2000/svg' width='320' height='200' viewBox='0 0 320 200'>"
+        f"<defs><linearGradient id='g' x1='0' y1='0' x2='1' y2='1'>"
+        f"<stop offset='0%' stop-color='#0f172a'/><stop offset='100%' stop-color='#1e293b'/></linearGradient></defs>"
+        f"<rect width='320' height='200' rx='14' fill='url(#g)'/>"
+        f"<rect x='16' y='16' width='68' height='24' rx='12' fill='{accent}'/>"
+        f"<text x='50' y='32' text-anchor='middle' fill='#fff' font-family='Arial,sans-serif' font-size='11' font-weight='700'>LG B2B</text>"
+        f"<text x='160' y='105' text-anchor='middle' fill='#f8fafc' font-family='Arial,sans-serif' font-size='22' font-weight='700'>{safe_sku}</text>"
+        f"<text x='160' y='134' text-anchor='middle' fill='#94a3b8' font-family='Arial,sans-serif' font-size='13'>{safe_cat}</text>"
+        f"</svg>"
+    )
+    return f"data:image/svg+xml;charset=utf-8,{quote(svg)}"
+
+
+_LG_PRODUCTS_EXTRA_COLUMNS = (
+    ("retail_low_usd", "REAL"),
+    ("retail_source", "TEXT"),
+    ("effective_price_usd", "REAL"),
+    ("door_open_width_in", "REAL"),
+    ("door_open_depth_in", "REAL"),
+    ("clearance_text", "TEXT"),
+    ("energy_kwh_yr", "REAL"),
+    ("shipping_weight_lbs", "REAL"),
+    ("cubic_feet", "REAL"),
+    ("noise_dba", "REAL"),
+    ("fuel_type", "TEXT"),
+    ("venting_type", "TEXT"),
+)
+
+
+def init_db(db_path: str | Path) -> sqlite3.Connection:
+    """Initialize SQLite schema with WAL mode, deep-richness columns, rebates, and FTS5."""
+    path = Path(db_path)
+    path.parent.mkdir(parents=True, exist_ok=True)
+    conn = sqlite3.connect(str(path))
+    conn.row_factory = sqlite3.Row
+    conn.execute("PRAGMA journal_mode=WAL;")
+    conn.executescript(
+        """
+        CREATE TABLE IF NOT EXISTS lg_products (
+            sku TEXT PRIMARY KEY,
+            product_id INTEGER,
+            brand_sku TEXT,
+            brand_name TEXT NOT NULL DEFAULT 'LG',
+            name TEXT NOT NULL,
+            status TEXT DEFAULT 'Active',
+            category TEXT,
+            subcategory TEXT,
+            detail_category TEXT,
+            primary_image TEXT,
+            color TEXT,
+            built_in TEXT DEFAULT 'No',
+            msrp_usd REAL,
+            map_usd REAL,
+            retail_low_usd REAL,
+            retail_source TEXT,
+            effective_price_usd REAL,
+            width_in REAL,
+            depth_in REAL,
+            height_in REAL,
+            weight_lbs REAL,
+            door_open_width_in REAL,
+            door_open_depth_in REAL,
+            clearance_text TEXT,
+            energy_kwh_yr REAL,
+            shipping_weight_lbs REAL,
+            cubic_feet REAL,
+            energy_star INTEGER DEFAULT 0,
+            ada_compliant INTEGER DEFAULT 0,
+            noise_dba REAL,
+            fuel_type TEXT,
+            venting_type TEXT,
+            review_rating REAL,
+            review_count INTEGER DEFAULT 0,
+            product_url TEXT,
+            short_description TEXT,
+            synced_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS lg_product_filters (
+            sku TEXT NOT NULL,
+            field TEXT NOT NULL,
+            value TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_lg_filters_fv ON lg_product_filters(field, value);
+        CREATE INDEX IF NOT EXISTS idx_lg_filters_sku ON lg_product_filters(sku);
+
+        CREATE TABLE IF NOT EXISTS lg_product_specs (
+            sku TEXT NOT NULL,
+            section TEXT NOT NULL,
+            spec TEXT NOT NULL,
+            value TEXT NOT NULL
+        );
+        CREATE INDEX IF NOT EXISTS idx_lg_specs_sku ON lg_product_specs(sku);
+
+        CREATE TABLE IF NOT EXISTS lg_product_details (
+            sku TEXT PRIMARY KEY,
+            features_json TEXT DEFAULT '[]',
+            assets_json TEXT DEFAULT '[]',
+            documents_json TEXT DEFAULT '[]',
+            certifications_json TEXT DEFAULT '[]',
+            rebates_json TEXT DEFAULT '[]',
+            relations_json TEXT DEFAULT '{}'
+        );
+
+        CREATE TABLE IF NOT EXISTS lg_rebates (
+            rebate_id INTEGER PRIMARY KEY,
+            name TEXT NOT NULL,
+            source TEXT,
+            type TEXT,
+            promo_message TEXT,
+            url TEXT,
+            web_url TEXT,
+            start_date TEXT,
+            end_date TEXT,
+            postmark_date TEXT,
+            sku_list_json TEXT DEFAULT '[]',
+            synced_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS competitor_refs (
+            sku TEXT PRIMARY KEY,
+            product_id INTEGER,
+            brand_sku TEXT,
+            brand_name TEXT NOT NULL,
+            name TEXT NOT NULL,
+            category TEXT,
+            subcategory TEXT,
+            detail_category TEXT,
+            primary_image TEXT,
+            color TEXT,
+            built_in TEXT DEFAULT 'No',
+            msrp_usd REAL,
+            map_usd REAL,
+            width_in REAL,
+            depth_in REAL,
+            height_in REAL,
+            energy_star INTEGER DEFAULT 0,
+            filters_json TEXT DEFAULT '[]',
+            specs_json TEXT DEFAULT '[]',
+            product_url TEXT,
+            synced_at TEXT NOT NULL
+        );
+
+        CREATE TABLE IF NOT EXISTS uc7_ephemeral_kv (
+            namespace TEXT NOT NULL,
+            key TEXT NOT NULL,
+            value_json TEXT NOT NULL,
+            expires_at REAL NOT NULL,
+            PRIMARY KEY (namespace, key)
+        );
+
+        CREATE VIRTUAL TABLE IF NOT EXISTS lg_products_fts USING fts5(
+            sku UNINDEXED,
+            name,
+            category,
+            subcategory,
+            detail_category,
+            color,
+            search_text
+        );
+
+        CREATE TABLE IF NOT EXISTS sync_meta (
+            key TEXT PRIMARY KEY,
+            value TEXT NOT NULL
+        );
+        """
+    )
+
+    existing_cols = {row[1] for row in conn.execute("PRAGMA table_info(lg_products)").fetchall()}
+    for col_name, col_type in _LG_PRODUCTS_EXTRA_COLUMNS:
+        if col_name not in existing_cols:
+            conn.execute(f"ALTER TABLE lg_products ADD COLUMN {col_name} {col_type}")
+
+    conn.commit()
+    return conn
+
+
+def get_builtin_seed_data() -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Return curated NA LG B2B catalog (12 rich models across 4 verified categories) + 4 Competitor Ref SKUs."""
+    promo_rebate = {
+        "rebate_id": 901,
+        "name": "LG Appliances ThinQ Extended Warranty",
+        "source": "Manufacturer",
+        "type": "Mail-In",
+        "promo_message": "Enjoy a 2-Year Limited Warranty at no cost on select LG appliances via the LG ThinQ app.",
+        "url": "https://assets.skulytics.io/assets/docs/rebate-EZt6hS2DaaKn7b5.pdf",
+        "web_url": "https://www.lgoffers.com/Home",
+        "start_date": "4/9/2026",
+        "end_date": "12/31/2026",
+        "postmark_date": "12/31/2026",
+    }
+
+    lg_models: list[dict[str, Any]] = [
+        {
+            "sku": "LRFLS3216S",
+            "product_id": 901001,
+            "brand_sku": "LRFLS3216S",
+            "brand_name": "LG",
+            "name": "LG 32 Cu. Ft. Smart Standard-Depth Max French Door Refrigerator",
+            "status": "Active",
+            "category": "Refrigeration",
+            "subcategory": "Refrigerators",
+            "detail_category": "French Door Refrigerators",
+            "primary_image": make_svg_thumb("LRFLS3216S", "Refrigeration"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "No",
+            "msrp_usd": 3099.0,
+            "map_usd": 3099.0,
+            "retail_low_usd": 1899.0,
+            "retail_source": "Home Depot",
+            "effective_price_usd": 3099.0,
+            "width_in": 35.75,
+            "depth_in": 36.25,
+            "height_in": 70.25,
+            "weight_lbs": 318.0,
+            "door_open_width_in": 39.25,
+            "door_open_depth_in": 48.5,
+            "clearance_text": 'Sides 0.125", Top 1", Back 2"',
+            "energy_kwh_yr": 685.0,
+            "shipping_weight_lbs": 344.0,
+            "cubic_feet": 59.4,
+            "energy_star": 1,
+            "ada_compliant": 0,
+            "review_rating": 4.7,
+            "review_count": 312,
+            "product_url": "https://www.lg.com/us/refrigerators/lg-lrfls3216s",
+            "short_description": "32 cu. ft. Smart Standard-Depth Max capacity French door refrigerator with ThinQ Care.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "Installation Depth", "value": "Standard Depth"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '35.75"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width (Door Open 90° with Handle)", "value": '39.25"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Depth (Total with Door Open)", "value": '48.50"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Installation Clearance", "value": 'Sides 0.125", Top 1", Back 2"'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "685"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "344 lbs."},
+                {"section": "Cubic Feet Measurement", "spec": "Cubic Feet Measurement", "value": "59.4 ft³"},
+            ],
+            "features": [
+                {"feature": "Standard-Depth MAX 32 cu. ft.", "description": "Maximizes interior food storage within a standard 36-inch footprint."},
+                {"feature": "ThinQ Smart Diagnosis", "description": "Proactive B2B fleet maintenance alerts."},
+            ],
+            "assets": [
+                {"url": make_svg_thumb("LRFLS3216S", "Front View")},
+                {"url": make_svg_thumb("LRFLS3216S-INT", "Interior View", "#1e40af")},
+                {"url": make_svg_thumb("LRFLS3216S-DIM", "Clearance Spec", "#0f766e")},
+            ],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LRFLS3216S"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}],
+            "rebates": [promo_rebate],
+            "relations": {
+                "color_relation": [{"sku": "LRFLS3216B", "color": "Black Stainless"}],
+                "recommended_packages": [{"name": "Multi-Family Kitchen Package", "sku_list": [{"sku": "LSIL6336F"}, {"sku": "LDP6810SS"}]}],
+            },
+        },
+        {
+            "sku": "LRFLC2716S",
+            "product_id": 901002,
+            "brand_sku": "LRFLC2716S",
+            "brand_name": "LG",
+            "name": "LG 27 Cu. Ft. Smart Counter-Depth Max French Door Refrigerator",
+            "status": "Active",
+            "category": "Refrigeration",
+            "subcategory": "Refrigerators",
+            "detail_category": "French Door Refrigerators",
+            "primary_image": make_svg_thumb("LRFLC2716S", "Refrigeration"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 3199.0,
+            "map_usd": 3199.0,
+            "retail_low_usd": 2499.0,
+            "retail_source": "Lowe's",
+            "effective_price_usd": 3199.0,
+            "width_in": 35.75,
+            "depth_in": 31.25,
+            "height_in": 70.25,
+            "weight_lbs": 298.0,
+            "door_open_width_in": 38.5,
+            "door_open_depth_in": 44.25,
+            "clearance_text": 'Zero Clearance Sides 0.125", Top 1", Back 2"',
+            "energy_kwh_yr": 640.0,
+            "shipping_weight_lbs": 324.0,
+            "cubic_feet": 52.1,
+            "energy_star": 1,
+            "ada_compliant": 0,
+            "review_rating": 4.8,
+            "review_count": 215,
+            "product_url": "https://www.lg.com/us/refrigerators/lg-lrflc2716s",
+            "short_description": "Counter-Depth MAX 27 cu. ft. flush-fit French door refrigerator with Zero Clearance hinges.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "Installation Depth", "value": "Counter-Depth"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '35.75"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width (Door Open 90° with Handle)", "value": '38.50"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Depth (Total with Door Open)", "value": '44.25"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Installation Clearance", "value": 'Sides 0.125", Top 1", Back 2"'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "640"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "324 lbs."},
+                {"section": "Cubic Feet Measurement", "spec": "Cubic Feet Measurement", "value": "52.1 ft³"},
+            ],
+            "features": [
+                {"feature": "Zero Clearance Door Swing", "description": "Doors open cleanly in tight hallway or wall alcoves."},
+                {"feature": "Counter-Depth MAX", "description": "Flush cabinet alignment with full-size 27 cu. ft. capacity."},
+            ],
+            "assets": [
+                {"url": make_svg_thumb("LRFLC2716S", "Counter-Depth")},
+                {"url": make_svg_thumb("LRFLC2716S-SIDE", "Flush Profile", "#1e40af")},
+                {"url": make_svg_thumb("LRFLC2716S-PKG", "Kitchen Suite", "#0f766e")},
+            ],
+            "documents": [{"role": "Installation Instructions", "url": "https://www.lg.com/us/support/product/lg-LRFLC2716S"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}],
+            "rebates": [promo_rebate],
+            "relations": {
+                "color_relation": [{"sku": "LRFLC2716D", "color": "Black Stainless"}],
+                "recommended_packages": [
+                    {"name": "Builder Stainless Suite", "sku_list": [{"sku": "LSIL6336F"}, {"sku": "LDP6810SS"}]},
+                    {"name": "Compact Vent Suite", "sku_list": [{"sku": "LSEL6335F"}, {"sku": "LSHD3080ST"}]},
+                ],
+            },
+        },
+        {
+            "sku": "LF25Z6211S",
+            "product_id": 901003,
+            "brand_sku": "LF25Z6211S",
+            "brand_name": "LG",
+            "name": "LG 25 Cu. Ft. Zero Clearance Counter-Depth 3-Door French Door Refrigerator",
+            "status": "Active",
+            "category": "Refrigeration",
+            "subcategory": "Refrigerators",
+            "detail_category": "French Door Refrigerators",
+            "primary_image": make_svg_thumb("LF25Z6211S", "Refrigeration"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 3599.0,
+            "map_usd": 3599.0,
+            "retail_low_usd": 2299.0,
+            "retail_source": "Home Depot",
+            "effective_price_usd": 3599.0,
+            "width_in": 35.75,
+            "depth_in": 29.75,
+            "height_in": 70.25,
+            "weight_lbs": 286.0,
+            "door_open_width_in": 36.12,
+            "door_open_depth_in": 43.0,
+            "clearance_text": 'Zero Clearance Sides 0.125", Top 1", Back 2"',
+            "energy_kwh_yr": 612.0,
+            "shipping_weight_lbs": 312.0,
+            "cubic_feet": 48.8,
+            "energy_star": 1,
+            "ada_compliant": 0,
+            "review_rating": 4.9,
+            "review_count": 148,
+            "product_url": "https://www.lg.com/us/refrigerators/lg-lf25z6211s",
+            "short_description": "Zero Clearance hinge engineering allows full 90° door swing in narrow 36-inch alcoves.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "Installation Depth", "value": "Counter-Depth"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '35.75"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width (Door Open 90° with Handle)", "value": '36.12"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Depth (Total with Door Open)", "value": '43.00"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Installation Clearance", "value": 'Zero Clearance 0.125"'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "612"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "312 lbs."},
+                {"section": "Cubic Feet Measurement", "spec": "Cubic Feet Measurement", "value": "48.8 ft³"},
+            ],
+            "features": [{"feature": "Zero Clearance Hinge", "description": "Eliminates side-wall door collision in tight studio kitchens."}],
+            "assets": [
+                {"url": make_svg_thumb("LF25Z6211S", "Zero Clearance")},
+                {"url": make_svg_thumb("LF25Z6211S-HINGE", "90° Hinge Detail", "#1e40af")},
+            ],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LF25Z6211S"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [{"sku": "LF25Z6211B", "color": "Matte Black"}], "recommended_packages": []},
+        },
+        {
+            "sku": "LRBWS2404S",
+            "product_id": 901004,
+            "brand_sku": "LRBWS2404S",
+            "brand_name": "LG",
+            "name": 'LG 24" 11.7 Cu. Ft. Counter-Depth Bottom-Freezer Refrigerator',
+            "status": "Active",
+            "category": "Refrigeration",
+            "subcategory": "Refrigerators",
+            "detail_category": "Bottom Freezer Refrigerators",
+            "primary_image": make_svg_thumb("LRBWS2404S", "Refrigeration"),
+            "color": "Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 1599.0,
+            "map_usd": 1449.0,
+            "retail_low_usd": 1349.0,
+            "retail_source": "Best Buy",
+            "effective_price_usd": 1599.0,
+            "width_in": 23.63,
+            "depth_in": 26.63,
+            "height_in": 73.0,
+            "weight_lbs": 185.0,
+            "door_open_width_in": 24.5,
+            "door_open_depth_in": 48.0,
+            "clearance_text": 'Sides 2", Top 2", Back 2"',
+            "energy_kwh_yr": 410.0,
+            "shipping_weight_lbs": 205.0,
+            "cubic_feet": 32.8,
+            "energy_star": 1,
+            "ada_compliant": 1,
+            "review_rating": 4.6,
+            "review_count": 144,
+            "product_url": "https://www.lg.com/us/refrigerators/lg-lrbws2404s",
+            "short_description": "Compact 24-inch ADA-ready refrigerator engineered for studio apartments and senior living.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "ADA Compliant", "value": "Yes"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '23.63"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width (Door Open 90° with Handle)", "value": '24.50"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Installation Clearance", "value": 'Sides 2", Top 2", Back 2"'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "410"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "205 lbs."},
+                {"section": "Cubic Feet Measurement", "spec": "Cubic Feet Measurement", "value": "32.8 ft³"},
+            ],
+            "features": [{"feature": "Compact 24-Inch Footprint", "description": "Ideal for urban studio developments and ADA residences."}],
+            "assets": [{"url": make_svg_thumb("LRBWS2404S", "24-In Compact")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LRBWS2404S"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}, {"name": "ADA Compliant"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [], "recommended_packages": []},
+        },
+        {
+            "sku": "LSIL6336F",
+            "product_id": 901005,
+            "brand_sku": "LSIL6336F",
+            "brand_name": "LG",
+            "name": 'LG 30" Smart Induction Slide-In Range with ProBake Convection',
+            "status": "Active",
+            "category": "Cooking",
+            "subcategory": "Ranges",
+            "detail_category": "Induction Slide-In Ranges",
+            "primary_image": make_svg_thumb("LSIL6336F", "Cooking"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 2399.0,
+            "map_usd": 2149.0,
+            "retail_low_usd": 1999.0,
+            "retail_source": "Home Depot",
+            "effective_price_usd": 2399.0,
+            "width_in": 29.88,
+            "depth_in": 29.31,
+            "height_in": 37.25,
+            "weight_lbs": 211.0,
+            "door_open_width_in": 29.88,
+            "door_open_depth_in": 48.25,
+            "clearance_text": 'Side Clearance 0" below cooktop, Rear 0"',
+            "energy_kwh_yr": 490.0,
+            "shipping_weight_lbs": 238.0,
+            "cubic_feet": 24.5,
+            "energy_star": 1,
+            "ada_compliant": 1,
+            "review_rating": 4.8,
+            "review_count": 290,
+            "product_url": "https://www.lg.com/us/ranges/lg-lsil6336f",
+            "short_description": "All-electric rapid induction slide-in range meeting municipal decarbonization mandates.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Fuel Type", "value": "Induction"},
+                {"field": "ADA Compliant", "value": "Yes"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '29.88"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Installation Clearance", "value": '0" Side/Rear'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "490"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "238 lbs."},
+                {"section": "Cubic Feet Measurement", "spec": "Cubic Feet Measurement", "value": "24.5 ft³"},
+            ],
+            "features": [{"feature": "ProBake Convection", "description": "Rear heating element for even multi-rack baking."}],
+            "assets": [{"url": make_svg_thumb("LSIL6336F", "Induction")}, {"url": make_svg_thumb("LSIL6336F-TOP", "Glass Cooktop", "#1e40af")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LSIL6336F"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}, {"name": "ADA Compliant"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [{"sku": "LSIL6336FE", "color": "Black Stainless"}], "recommended_packages": []},
+        },
+        {
+            "sku": "LSEL6335F",
+            "product_id": 901006,
+            "brand_sku": "LSEL6335F",
+            "brand_name": "LG",
+            "name": 'LG 30" Smart Electric Slide-In Range with Air Fry & InstaView',
+            "status": "Active",
+            "category": "Cooking",
+            "subcategory": "Ranges",
+            "detail_category": "Electric Slide-In Ranges",
+            "primary_image": make_svg_thumb("LSEL6335F", "Cooking"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 1699.0,
+            "map_usd": 1549.0,
+            "retail_low_usd": 1399.0,
+            "retail_source": "Lowe's",
+            "effective_price_usd": 1699.0,
+            "width_in": 29.88,
+            "depth_in": 29.31,
+            "height_in": 37.25,
+            "weight_lbs": 195.0,
+            "door_open_width_in": 29.88,
+            "door_open_depth_in": 48.25,
+            "clearance_text": 'Side Clearance 0" below cooktop',
+            "energy_kwh_yr": 520.0,
+            "shipping_weight_lbs": 220.0,
+            "cubic_feet": 24.5,
+            "energy_star": 0,
+            "ada_compliant": 1,
+            "review_rating": 4.6,
+            "review_count": 410,
+            "product_url": "https://www.lg.com/us/ranges/lg-lsel6335f",
+            "short_description": "Builder-favorite 30-inch electric slide-in range with built-in Air Fry and ADA front controls.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Fuel Type", "value": "Electric"},
+                {"field": "ADA Compliant", "value": "Yes"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '29.88"'},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "220 lbs."},
+                {"section": "Cubic Feet Measurement", "spec": "Cubic Feet Measurement", "value": "24.5 ft³"},
+            ],
+            "features": [{"feature": "Built-in Air Fry", "description": "Crispy results without countertop clutter."}],
+            "assets": [{"url": make_svg_thumb("LSEL6335F", "Electric Range")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LSEL6335F"}],
+            "certifications": [{"name": "ADA Compliant"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [{"sku": "LSEL6335D", "color": "Black Stainless"}], "recommended_packages": []},
+        },
+        {
+            "sku": "LCE3010SB",
+            "product_id": 901007,
+            "brand_sku": "LCE3010SB",
+            "brand_name": "LG",
+            "name": 'LG 30" Built-In Radiant Electric Cooktop',
+            "status": "Active",
+            "category": "Cooking",
+            "subcategory": "Cooktops",
+            "detail_category": "Electric Cooktops",
+            "primary_image": make_svg_thumb("LCE3010SB", "Cooking"),
+            "color": "Black Ceramic Glass",
+            "built_in": "Yes",
+            "msrp_usd": 1099.0,
+            "map_usd": 999.0,
+            "retail_low_usd": 899.0,
+            "retail_source": "Best Buy",
+            "effective_price_usd": 1099.0,
+            "width_in": 30.0,
+            "depth_in": 21.69,
+            "height_in": 4.0,
+            "weight_lbs": 34.0,
+            "door_open_width_in": 30.0,
+            "door_open_depth_in": 21.69,
+            "clearance_text": '2" under-counter clearance',
+            "energy_kwh_yr": 310.0,
+            "shipping_weight_lbs": 42.0,
+            "cubic_feet": 4.1,
+            "energy_star": 0,
+            "ada_compliant": 1,
+            "review_rating": 4.5,
+            "review_count": 165,
+            "product_url": "https://www.lg.com/us/cooktops/lg-lce3010sb",
+            "short_description": "Flush 5-element ceramic glass cooktop tailored for extended-stay hospitality suites.",
+            "filters": [
+                {"field": "Color", "value": "Black"},
+                {"field": "Fuel Type", "value": "Electric"},
+                {"field": "ADA Compliant", "value": "Yes"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '30.00"'},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "42 lbs."},
+            ],
+            "features": [{"feature": "SmoothTouch Controls", "description": "Easy-to-sanitize flush glass."}],
+            "assets": [{"url": make_svg_thumb("LCE3010SB", "Cooktop")}],
+            "documents": [{"role": "Installation Instructions", "url": "https://www.lg.com/us/support/product/lg-LCE3010SB"}],
+            "certifications": [{"name": "ADA Compliant"}],
+            "rebates": [],
+            "relations": {"color_relation": [], "recommended_packages": []},
+        },
+        {
+            "sku": "LSHD3080ST",
+            "product_id": 901008,
+            "brand_sku": "LSHD3080ST",
+            "brand_name": "LG",
+            "name": 'LG 30" Wall-Mount Chimney Range Hood (600 CFM)',
+            "status": "Active",
+            "category": "Cooking",
+            "subcategory": "Vent Hoods",
+            "detail_category": "Wall & Chimney Hoods",
+            "primary_image": make_svg_thumb("LSHD3080ST", "Vent Hoods"),
+            "color": "Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 949.0,
+            "map_usd": 849.0,
+            "retail_low_usd": 799.0,
+            "retail_source": "AJ Madison",
+            "effective_price_usd": 949.0,
+            "width_in": 30.0,
+            "depth_in": 19.69,
+            "height_in": 42.0,
+            "weight_lbs": 46.0,
+            "door_open_width_in": 30.0,
+            "door_open_depth_in": 19.69,
+            "clearance_text": '24"-30" above cooking surface',
+            "energy_kwh_yr": 95.0,
+            "shipping_weight_lbs": 54.0,
+            "cubic_feet": 9.8,
+            "energy_star": 0,
+            "ada_compliant": 0,
+            "review_rating": 4.7,
+            "review_count": 98,
+            "product_url": "https://www.lg.com/us/cooking-appliances/lg-lshd3080st",
+            "short_description": "High-airflow 600 CFM wall-mount pyramid chimney hood outperforming 350 CFM builder hoods.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "CFM", "value": "600"},
+                {"field": "Mounting Type", "value": "Wall Mount"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '30.00"'},
+                {"section": "Performance", "spec": "Max Airflow", "value": "600 CFM"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "54 lbs."},
+            ],
+            "features": [{"feature": "600 CFM 5-Speed Blower", "description": "71% higher airflow than 350 CFM builder hoods."}],
+            "assets": [{"url": make_svg_thumb("LSHD3080ST", "600 CFM Hood")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LSHD3080ST"}],
+            "certifications": [],
+            "rebates": [],
+            "relations": {"color_relation": [], "recommended_packages": []},
+        },
+        {
+            "sku": "WM6700HBA",
+            "product_id": 901009,
+            "brand_sku": "WM6700HBA",
+            "brand_name": "LG",
+            "name": "LG 5.0 Cu. Ft. Mega Capacity Smart Front Load Washer",
+            "status": "Active",
+            "category": "Washers & Dryers",
+            "subcategory": "Washers",
+            "detail_category": "Front Load Washers",
+            "primary_image": make_svg_thumb("WM6700HBA", "Washers & Dryers"),
+            "color": "Black Steel",
+            "built_in": "No",
+            "msrp_usd": 1399.0,
+            "map_usd": 1199.0,
+            "retail_low_usd": 999.0,
+            "retail_source": "Home Depot",
+            "effective_price_usd": 1399.0,
+            "width_in": 27.0,
+            "depth_in": 33.25,
+            "height_in": 39.0,
+            "weight_lbs": 198.0,
+            "door_open_width_in": 27.0,
+            "door_open_depth_in": 55.0,
+            "clearance_text": 'Sides 1", Top 1", Back 4"',
+            "energy_kwh_yr": 105.0,
+            "shipping_weight_lbs": 216.0,
+            "cubic_feet": 28.4,
+            "energy_star": 1,
+            "ada_compliant": 1,
+            "review_rating": 4.8,
+            "review_count": 640,
+            "product_url": "https://www.lg.com/us/washers/lg-wm6700hba",
+            "short_description": "5.0 cu. ft. TurboWash 360 front-load washer with AI DD fabric sensing and ezDispense.",
+            "filters": [
+                {"field": "Color", "value": "Black"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "ADA Compliant", "value": "Yes"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '27.00"'},
+                {"section": "Dimensions/Clearances/Weights", "spec": "Depth (Total with Door Open)", "value": '55.00"'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "105"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "216 lbs."},
+            ],
+            "features": [{"feature": "TurboWash 360", "description": "Heavy commercial loads in under 30 minutes."}],
+            "assets": [{"url": make_svg_thumb("WM6700HBA", "Washers & Dryers")}],
+            "documents": [{"role": "Energy Guide", "url": "https://www.lg.com/us/support/product/lg-WM6700HBA"}],
+            "certifications": [{"name": "ENERGY STAR Most Efficient"}, {"name": "ADA Compliant"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [{"sku": "WM6700HWA", "color": "White"}], "recommended_packages": []},
+        },
+        {
+            "sku": "WM3400CW",
+            "product_id": 901010,
+            "brand_sku": "WM3400CW",
+            "brand_name": "LG",
+            "name": "LG 4.5 Cu. Ft. Multi-Family Closet-Depth Front Load Washer",
+            "status": "Active",
+            "category": "Washers & Dryers",
+            "subcategory": "Washers",
+            "detail_category": "Front Load Washers",
+            "primary_image": make_svg_thumb("WM3400CW", "Washers & Dryers"),
+            "color": "White",
+            "built_in": "No",
+            "msrp_usd": 949.0,
+            "map_usd": 849.0,
+            "retail_low_usd": 749.0,
+            "retail_source": "Lowe's",
+            "effective_price_usd": 949.0,
+            "width_in": 27.0,
+            "depth_in": 30.25,
+            "height_in": 39.0,
+            "weight_lbs": 187.0,
+            "door_open_width_in": 27.0,
+            "door_open_depth_in": 51.5,
+            "clearance_text": 'Closet-Depth Sides 1", Back 4"',
+            "energy_kwh_yr": 95.0,
+            "shipping_weight_lbs": 203.0,
+            "cubic_feet": 25.9,
+            "energy_star": 1,
+            "ada_compliant": 1,
+            "review_rating": 4.6,
+            "review_count": 880,
+            "product_url": "https://www.lg.com/us/washers/lg-wm3400cw",
+            "short_description": "Stackable 27-inch closet-depth washer engineered for multi-family laundry alcoves.",
+            "filters": [
+                {"field": "Color", "value": "White"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "ADA Compliant", "value": "Yes"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '27.00"'},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "95"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "203 lbs."},
+            ],
+            "features": [{"feature": "Closet-Depth 30.25 in.", "description": "Fits compact multi-family alcoves."}],
+            "assets": [{"url": make_svg_thumb("WM3400CW", "Washers & Dryers")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-WM3400CW"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}, {"name": "ADA Compliant"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [], "recommended_packages": []},
+        },
+        {
+            "sku": "LDP6810SS",
+            "product_id": 901011,
+            "brand_sku": "LDP6810SS",
+            "brand_name": "LG",
+            "name": 'LG 24" Top Control Smart Dishwasher with QuadWash Pro & TrueSteam',
+            "status": "Active",
+            "category": "Dishwashers",
+            "subcategory": "Dishwashers",
+            "detail_category": "Built-In Dishwashers",
+            "primary_image": make_svg_thumb("LDP6810SS", "Dishwashers"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 1099.0,
+            "map_usd": 949.0,
+            "retail_low_usd": 849.0,
+            "retail_source": "Home Depot",
+            "effective_price_usd": 1099.0,
+            "width_in": 23.75,
+            "depth_in": 24.63,
+            "height_in": 33.63,
+            "weight_lbs": 88.0,
+            "door_open_width_in": 23.75,
+            "door_open_depth_in": 49.25,
+            "clearance_text": '24" standard cabinet opening',
+            "energy_kwh_yr": 238.0,
+            "shipping_weight_lbs": 101.0,
+            "cubic_feet": 16.2,
+            "energy_star": 1,
+            "ada_compliant": 0,
+            "review_rating": 4.7,
+            "review_count": 370,
+            "product_url": "https://www.lg.com/us/dishwashers/lg-ldp6810ss",
+            "short_description": "Ultra-quiet 42 dBA commercial-ready dishwasher with TrueSteam sanitization.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "Sound Class", "value": "42 dBA Ultra Quiet"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '23.75"'},
+                {"section": "Acoustics", "spec": "Noise Level", "value": "42 dBA"},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "238"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "101 lbs."},
+            ],
+            "features": [{"feature": "TrueSteam Sanitization", "description": "Reduces water spots and meets NSF sanitization."}],
+            "assets": [{"url": make_svg_thumb("LDP6810SS", "Dishwashers")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LDP6810SS"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [{"sku": "LDP6810BD", "color": "Black Stainless"}], "recommended_packages": []},
+        },
+        {
+            "sku": "LDT5678SS",
+            "product_id": 901012,
+            "brand_sku": "LDT5678SS",
+            "brand_name": "LG",
+            "name": 'LG 24" ADA-Ready Top Control Dishwasher with QuadWash',
+            "status": "Active",
+            "category": "Dishwashers",
+            "subcategory": "Dishwashers",
+            "detail_category": "Built-In Dishwashers",
+            "primary_image": make_svg_thumb("LDT5678SS", "Dishwashers"),
+            "color": "PrintProof Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 849.0,
+            "map_usd": 749.0,
+            "retail_low_usd": 649.0,
+            "retail_source": "Lowe's",
+            "effective_price_usd": 849.0,
+            "width_in": 23.75,
+            "depth_in": 24.63,
+            "height_in": 32.5,
+            "weight_lbs": 81.0,
+            "door_open_width_in": 23.75,
+            "door_open_depth_in": 48.5,
+            "clearance_text": '24" ADA low-height cabinet opening',
+            "energy_kwh_yr": 258.0,
+            "shipping_weight_lbs": 94.0,
+            "cubic_feet": 15.8,
+            "energy_star": 1,
+            "ada_compliant": 1,
+            "review_rating": 4.6,
+            "review_count": 295,
+            "product_url": "https://www.lg.com/us/dishwashers/lg-ldt5678ss",
+            "short_description": "Quiet 44 dBA QuadWash dishwasher meeting ADA & ENERGY STAR multi-family specs.",
+            "filters": [
+                {"field": "Color", "value": "Stainless Steel"},
+                {"field": "Energy Star Rated", "value": "Yes"},
+                {"field": "ADA Compliant", "value": "Yes"},
+                {"field": "Sound Class", "value": "44 dBA Quiet"},
+            ],
+            "specs": [
+                {"section": "Dimensions/Clearances/Weights", "spec": "Width", "value": '23.75"'},
+                {"section": "Acoustics", "spec": "Noise Level", "value": "44 dBA"},
+                {"section": "Energy", "spec": "Energy Consumption (kWh/Year)", "value": "258"},
+                {"section": "Shipping", "spec": "Shipping Weight", "value": "94 lbs."},
+            ],
+            "features": [{"feature": "QuadWash 4-Arm Spray", "description": "Multi-motion spray arms clean from every angle."}],
+            "assets": [{"url": make_svg_thumb("LDT5678SS", "ADA Dishwasher")}],
+            "documents": [{"role": "Quick Specs", "url": "https://www.lg.com/us/support/product/lg-LDT5678SS"}],
+            "certifications": [{"name": "ENERGY STAR Certified"}, {"name": "ADA Compliant"}],
+            "rebates": [promo_rebate],
+            "relations": {"color_relation": [{"sku": "LDT5678BD", "color": "Black Stainless"}], "recommended_packages": []},
+        },
+    ]
+
+    competitors: list[dict[str, Any]] = [
+        {
+            "sku": "GNE27JYMFS",
+            "product_id": 989,
+            "brand_sku": "GNE27JYMFS",
+            "brand_name": "GE",
+            "name": "GE 27.0 cu. ft. French-Door Refrigerator",
+            "category": "Refrigeration",
+            "subcategory": "Refrigerators",
+            "detail_category": "French Door Refrigerators",
+            "primary_image": make_svg_thumb("GNE27JYMFS", "Competitor Ref", "#475569"),
+            "color": "Fingerprint Resistant Stainless",
+            "built_in": "No",
+            "msrp_usd": 2499.0,
+            "map_usd": 2299.0,
+            "width_in": 35.75,
+            "depth_in": 35.875,
+            "height_in": 69.875,
+            "energy_star": 1,
+            "filters": [{"field": "Color", "value": "Stainless Steel"}, {"field": "Energy Star Rated", "value": "Yes"}],
+            "specs": [
+                {"section": "Dimensions", "spec": "Overall Width", "value": "35.75 in."},
+                {"section": "Dimensions", "spec": "Overall Depth", "value": "35.875 in."},
+            ],
+            "product_url": "https://www.geappliances.com",
+        },
+        {
+            "sku": "JVW5301SJSS",
+            "product_id": 947,
+            "brand_sku": "JVW5301SJSS",
+            "brand_name": "GE",
+            "name": 'GE 30" Wall-Mount Pyramid Chimney Hood',
+            "category": "Cooking",
+            "subcategory": "Vent Hoods",
+            "detail_category": "Wall & Chimney Hoods",
+            "primary_image": make_svg_thumb("JVW5301SJSS", "Competitor Ref", "#475569"),
+            "color": "Stainless Steel",
+            "built_in": "Yes",
+            "msrp_usd": 699.0,
+            "map_usd": 649.0,
+            "width_in": 30.0,
+            "depth_in": 19.5,
+            "height_in": 38.0,
+            "energy_star": 0,
+            "filters": [{"field": "Color", "value": "Stainless Steel"}, {"field": "CFM", "value": "300 - 400"}],
+            "specs": [{"section": "Dimensions", "spec": "Width", "value": "30 in."}, {"section": "Performance", "spec": "CFM", "value": "350 CFM"}],
+            "product_url": "https://www.geappliances.com",
+        },
+        {
+            "sku": "RF29BB8600QL",
+            "product_id": 900903,
+            "brand_sku": "RF29BB8600QL",
+            "brand_name": "Samsung",
+            "name": "Samsung Bespoke 29 cu. ft. 4-Door French Door Refrigerator",
+            "category": "Refrigeration",
+            "subcategory": "Refrigerators",
+            "detail_category": "French Door Refrigerators",
+            "primary_image": make_svg_thumb("RF29BB8600QL", "Competitor Ref", "#475569"),
+            "color": "Stainless Steel",
+            "built_in": "No",
+            "msrp_usd": 3199.0,
+            "map_usd": 2899.0,
+            "width_in": 35.75,
+            "depth_in": 34.25,
+            "height_in": 70.0,
+            "energy_star": 1,
+            "filters": [{"field": "Color", "value": "Stainless Steel"}, {"field": "Energy Star Rated", "value": "Yes"}],
+            "specs": [{"section": "Dimensions", "spec": "Width", "value": "35.75 in."}],
+            "product_url": "https://www.samsung.com",
+        },
+        {
+            "sku": "WFW6605MC",
+            "product_id": 900904,
+            "brand_sku": "WFW6605MC",
+            "brand_name": "Whirlpool",
+            "name": "Whirlpool 5.0 cu. ft. Smart Front Load Washer",
+            "category": "Washers & Dryers",
+            "subcategory": "Washers",
+            "detail_category": "Front Load Washers",
+            "primary_image": make_svg_thumb("WFW6605MC", "Competitor Ref", "#475569"),
+            "color": "Metallic Slate",
+            "built_in": "No",
+            "msrp_usd": 1149.0,
+            "map_usd": 1049.0,
+            "width_in": 27.0,
+            "depth_in": 33.25,
+            "height_in": 38.63,
+            "energy_star": 1,
+            "filters": [{"field": "Color", "value": "Black"}, {"field": "Energy Star Rated", "value": "Yes"}],
+            "specs": [{"section": "Dimensions", "spec": "Width", "value": "27.0 in."}],
+            "product_url": "https://www.whirlpool.com",
+        },
+    ]
+
+    return lg_models, competitors
+
+
+def derive_domain_attributes(item: dict[str, Any]) -> None:
+    """Non-destructively derive noise_dba, fuel_type, and venting_type from filters/specs/name."""
+    filters = item.get("filters") if isinstance(item.get("filters"), list) else []
+    specs = item.get("specs") if isinstance(item.get("specs"), list) else []
+    name = str(item.get("name") or "")
+    detail_cat = str(item.get("detail_category") or "")
+    cat = str(item.get("category") or "")
+
+    if item.get("noise_dba") is None and cat == "Dishwashers":
+        for s in specs:
+            if isinstance(s, dict) and ("noise" in str(s.get("spec") or "").lower() or "decibel" in str(s.get("spec") or "").lower()):
+                num = parse_number(s.get("value"))
+                if num is not None and 25.0 <= num <= 65.0:
+                    item["noise_dba"] = num
+                    break
+        if item.get("noise_dba") is None:
+            m = re.search(r"(\d{2}(?:\.\d+)?)\s*dba\b", name, re.IGNORECASE)
+            if m:
+                item["noise_dba"] = float(m.group(1))
+
+    if not item.get("fuel_type") and cat in ("Cooking", "Washers & Dryers"):
+        for f in filters:
+            if isinstance(f, dict) and str(f.get("field") or "").lower() == "fuel type" and f.get("value"):
+                item["fuel_type"] = str(f["value"]).strip()
+                break
+        if not item.get("fuel_type"):
+            hay = f"{name} {detail_cat}".lower()
+            if "dual fuel" in hay:
+                item["fuel_type"] = "Dual Fuel"
+            elif "induction" in hay:
+                item["fuel_type"] = "Induction"
+            elif "gas" in hay:
+                item["fuel_type"] = "Gas"
+            elif "electric" in hay or "heat pump" in hay or "heatpump" in hay:
+                item["fuel_type"] = "Electric"
+
+    if not item.get("venting_type") and cat in ("Washers & Dryers", "Cooking"):
+        for f in filters:
+            if isinstance(f, dict) and str(f.get("field") or "").lower() in ("venting type", "ventilation") and f.get("value"):
+                item["venting_type"] = str(f["value"]).strip()
+                break
+        if not item.get("venting_type"):
+            hay = f"{name} {detail_cat}".lower()
+            if "ventless" in hay or "heat pump" in hay or "heatpump" in hay:
+                item["venting_type"] = "Ventless"
+            elif "vented" in hay:
+                item["venting_type"] = "Vented"
+
+
+def upsert_lg_product(conn: sqlite3.Connection, item: dict[str, Any], synced_at: str) -> None:
+    """Insert or replace one normalized LG product and refresh its filters/specs/FTS rows."""
+    derive_domain_attributes(item)
+    sku = str(item["sku"]).strip()
+    eff_price = (
+        item.get("effective_price_usd")
+        or item.get("msrp_usd")
+        or item.get("map_usd")
+        or item.get("retail_low_usd")
+    )
+    conn.execute(
+        """
+        INSERT INTO lg_products (
+            sku, product_id, brand_sku, brand_name, name, status, category, subcategory,
+            detail_category, primary_image, color, built_in, msrp_usd, map_usd,
+            retail_low_usd, retail_source, effective_price_usd,
+            width_in, depth_in, height_in, weight_lbs,
+            door_open_width_in, door_open_depth_in, clearance_text,
+            energy_kwh_yr, shipping_weight_lbs, cubic_feet,
+            energy_star, ada_compliant, noise_dba, fuel_type, venting_type,
+            review_rating, review_count,
+            product_url, short_description, synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(sku) DO UPDATE SET
+            product_id=excluded.product_id, brand_sku=excluded.brand_sku, brand_name=excluded.brand_name,
+            name=excluded.name, status=excluded.status, category=excluded.category,
+            subcategory=excluded.subcategory, detail_category=excluded.detail_category,
+            primary_image=excluded.primary_image, color=excluded.color, built_in=excluded.built_in,
+            msrp_usd=excluded.msrp_usd, map_usd=excluded.map_usd,
+            retail_low_usd=excluded.retail_low_usd, retail_source=excluded.retail_source,
+            effective_price_usd=excluded.effective_price_usd,
+            width_in=excluded.width_in, depth_in=excluded.depth_in, height_in=excluded.height_in,
+            weight_lbs=excluded.weight_lbs,
+            door_open_width_in=excluded.door_open_width_in, door_open_depth_in=excluded.door_open_depth_in,
+            clearance_text=excluded.clearance_text,
+            energy_kwh_yr=excluded.energy_kwh_yr, shipping_weight_lbs=excluded.shipping_weight_lbs,
+            cubic_feet=excluded.cubic_feet,
+            energy_star=excluded.energy_star, ada_compliant=excluded.ada_compliant,
+            noise_dba=COALESCE(excluded.noise_dba, lg_products.noise_dba),
+            fuel_type=COALESCE(excluded.fuel_type, lg_products.fuel_type),
+            venting_type=COALESCE(excluded.venting_type, lg_products.venting_type),
+            review_rating=excluded.review_rating, review_count=excluded.review_count,
+            product_url=excluded.product_url, short_description=excluded.short_description,
+            synced_at=excluded.synced_at
+        """,
+        (
+            sku,
+            item.get("product_id"),
+            item.get("brand_sku") or sku,
+            item.get("brand_name") or "LG",
+            item["name"],
+            item.get("status") or "Active",
+            item.get("category"),
+            item.get("subcategory"),
+            item.get("detail_category"),
+            item.get("primary_image"),
+            item.get("color"),
+            item.get("built_in") or "No",
+            item.get("msrp_usd"),
+            item.get("map_usd"),
+            item.get("retail_low_usd"),
+            item.get("retail_source"),
+            eff_price,
+            item.get("width_in"),
+            item.get("depth_in"),
+            item.get("height_in"),
+            item.get("weight_lbs"),
+            item.get("door_open_width_in"),
+            item.get("door_open_depth_in"),
+            item.get("clearance_text"),
+            item.get("energy_kwh_yr"),
+            item.get("shipping_weight_lbs"),
+            item.get("cubic_feet"),
+            1 if item.get("energy_star") else 0,
+            1 if item.get("ada_compliant") else 0,
+            item.get("noise_dba"),
+            item.get("fuel_type"),
+            item.get("venting_type"),
+            item.get("review_rating"),
+            item.get("review_count") or 0,
+            item.get("product_url"),
+            item.get("short_description"),
+            synced_at,
+        ),
+    )
+
+    filters = item.get("filters") or []
+    specs = item.get("specs") or []
+
+    conn.execute("DELETE FROM lg_product_filters WHERE sku = ?", (sku,))
+    conn.executemany(
+        "INSERT INTO lg_product_filters (sku, field, value) VALUES (?, ?, ?)",
+        [(sku, str(f.get("field", "")), str(f.get("value", ""))) for f in filters if f.get("field")],
+    )
+
+    conn.execute("DELETE FROM lg_product_specs WHERE sku = ?", (sku,))
+    conn.executemany(
+        "INSERT INTO lg_product_specs (sku, section, spec, value) VALUES (?, ?, ?, ?)",
+        [(sku, str(s.get("section", "General")), str(s.get("spec", "")), str(s.get("value", ""))) for s in specs if s.get("spec")],
+    )
+
+    conn.execute(
+        """
+        INSERT INTO lg_product_details (
+            sku, features_json, assets_json, documents_json, certifications_json, rebates_json, relations_json
+        ) VALUES (?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(sku) DO UPDATE SET
+            features_json=excluded.features_json, assets_json=excluded.assets_json,
+            documents_json=excluded.documents_json, certifications_json=excluded.certifications_json,
+            rebates_json=excluded.rebates_json, relations_json=excluded.relations_json
+        """,
+        (
+            sku,
+            json.dumps(item.get("features") or [], ensure_ascii=False),
+            json.dumps(item.get("assets") or [], ensure_ascii=False),
+            json.dumps(item.get("documents") or [], ensure_ascii=False),
+            json.dumps(item.get("certifications") or [], ensure_ascii=False),
+            json.dumps(item.get("rebates") or [], ensure_ascii=False),
+            json.dumps(item.get("relations") or {}, ensure_ascii=False),
+        ),
+    )
+
+    search_tokens = " ".join(
+        part for part in (
+            item.get("short_description") or "",
+            item.get("clearance_text") or "",
+            " ".join(f"{f.get('field', '')} {f.get('value', '')}" for f in filters),
+            " ".join(f"{s.get('spec', '')} {s.get('value', '')}" for s in specs),
+            " ".join(f.get("feature", "") for f in (item.get("features") or [])),
+        ) if part
+    )
+    conn.execute("DELETE FROM lg_products_fts WHERE sku = ?", (sku,))
+    conn.execute(
+        """
+        INSERT INTO lg_products_fts (sku, name, category, subcategory, detail_category, color, search_text)
+        VALUES (?, ?, ?, ?, ?, ?, ?)
+        """,
+        (
+            sku,
+            item["name"],
+            item.get("category") or "",
+            item.get("subcategory") or "",
+            item.get("detail_category") or "",
+            item.get("color") or "",
+            search_tokens,
+        ),
+    )
+
+
+def upsert_rebate(conn: sqlite3.Connection, rebate: dict[str, Any], synced_at: str) -> None:
+    """Persist one manufacturer rebate record with its eligible SKU list."""
+    rid = int(rebate.get("id") or rebate.get("rebate_id") or 0)
+    if not rid:
+        return
+    list_sku = [str(s.get("sku")).strip() for s in (rebate.get("list_sku") or []) if isinstance(s, dict) and s.get("sku")]
+    conn.execute(
+        """
+        INSERT INTO lg_rebates (
+            rebate_id, name, source, type, promo_message, url, web_url,
+            start_date, end_date, postmark_date, sku_list_json, synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(rebate_id) DO UPDATE SET
+            name=excluded.name, source=excluded.source, type=excluded.type,
+            promo_message=excluded.promo_message, url=excluded.url, web_url=excluded.web_url,
+            start_date=excluded.start_date, end_date=excluded.end_date,
+            postmark_date=excluded.postmark_date, sku_list_json=excluded.sku_list_json,
+            synced_at=excluded.synced_at
+        """,
+        (
+            rid,
+            str(rebate.get("name") or "LG Promotional Rebate"),
+            rebate.get("source"),
+            rebate.get("type"),
+            rebate.get("promo_message"),
+            rebate.get("url"),
+            rebate.get("web_url"),
+            rebate.get("start_date"),
+            rebate.get("end_date"),
+            rebate.get("postmark_date"),
+            json.dumps(list_sku, ensure_ascii=False),
+            synced_at,
+        ),
+    )
+
+
+def upsert_competitor_ref(conn: sqlite3.Connection, item: dict[str, Any], synced_at: str) -> None:
+    """Insert or replace one competitor reference product into competitor_refs ONLY."""
+    sku = str(item["sku"]).strip()
+    conn.execute(
+        """
+        INSERT INTO competitor_refs (
+            sku, product_id, brand_sku, brand_name, name, category, subcategory, detail_category,
+            primary_image, color, built_in, msrp_usd, map_usd, width_in, depth_in, height_in,
+            energy_star, filters_json, specs_json, product_url, synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ON CONFLICT(sku) DO UPDATE SET
+            product_id=excluded.product_id, brand_sku=excluded.brand_sku, brand_name=excluded.brand_name,
+            name=excluded.name, category=excluded.category, subcategory=excluded.subcategory,
+            detail_category=excluded.detail_category, primary_image=excluded.primary_image,
+            color=excluded.color, built_in=excluded.built_in, msrp_usd=excluded.msrp_usd,
+            map_usd=excluded.map_usd, width_in=excluded.width_in, depth_in=excluded.depth_in,
+            height_in=excluded.height_in, energy_star=excluded.energy_star,
+            filters_json=excluded.filters_json, specs_json=excluded.specs_json,
+            product_url=excluded.product_url, synced_at=excluded.synced_at
+        """,
+        (
+            sku,
+            item.get("product_id"),
+            item.get("brand_sku") or sku,
+            item["brand_name"],
+            item["name"],
+            item.get("category"),
+            item.get("subcategory"),
+            item.get("detail_category"),
+            item.get("primary_image"),
+            item.get("color"),
+            item.get("built_in") or "No",
+            item.get("msrp_usd"),
+            item.get("map_usd"),
+            item.get("width_in"),
+            item.get("depth_in"),
+            item.get("height_in"),
+            1 if item.get("energy_star") else 0,
+            json.dumps(item.get("filters") or [], ensure_ascii=False),
+            json.dumps(item.get("specs") or [], ensure_ascii=False),
+            item.get("product_url"),
+            synced_at,
+        ),
+    )
+
+
+def seed_builtin_db(db_path: str | Path) -> dict[str, int]:
+    """Populate SQLite with curated NA LG B2B + Competitor Reference rows using 0 API hits."""
+    conn = init_db(db_path)
+    try:
+        synced_at = datetime.now(timezone.utc).isoformat()
+        lg_models, competitors = get_builtin_seed_data()
+        for item in lg_models:
+            upsert_lg_product(conn, item, synced_at)
+        for comp in competitors:
+            upsert_competitor_ref(conn, comp, synced_at)
+        upsert_rebate(
+            conn,
+            {
+                "id": 901,
+                "name": "LG Appliances ThinQ Extended Warranty",
+                "source": "Manufacturer",
+                "type": "Mail-In",
+                "promo_message": "Enjoy a 2-Year Limited Warranty at no cost on select LG appliances via the LG ThinQ app.",
+                "url": "https://assets.skulytics.io/assets/docs/rebate-EZt6hS2DaaKn7b5.pdf",
+                "web_url": "https://www.lgoffers.com/Home",
+                "start_date": "4/9/2026",
+                "end_date": "12/31/2026",
+                "postmark_date": "12/31/2026",
+                "list_sku": [{"sku": m["sku"]} for m in lg_models if m.get("rebates")],
+            },
+            synced_at,
+        )
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES ('last_seed_source', 'builtin') "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value"
+        )
+        conn.commit()
+        return {"lg_products": len(lg_models), "competitor_refs": len(competitors)}
+    finally:
+        conn.close()
+
+
+def normalize_skulytics_product(raw: dict[str, Any]) -> dict[str, Any]:
+    """Normalize a Skulytics /v3/e-commerce/product record into flat SQLite fields."""
+    attrs = raw.get("attributes") if isinstance(raw.get("attributes"), dict) else {}
+    meas = attrs.get("measurements") if isinstance(attrs.get("measurements"), dict) else {}
+    color_obj = raw.get("color") if isinstance(raw.get("color"), dict) else {}
+    brand_obj = raw.get("brand") if isinstance(raw.get("brand"), dict) else {}
+    cat_obj = raw.get("category") if isinstance(raw.get("category"), dict) else {}
+    sub_obj = raw.get("subcategory") if isinstance(raw.get("subcategory"), dict) else {}
+    det_obj = raw.get("detail_category") if isinstance(raw.get("detail_category"), dict) else {}
+    desc_obj = raw.get("descriptions") if isinstance(raw.get("descriptions"), dict) else {}
+    filters = raw.get("filter") if isinstance(raw.get("filter"), list) else []
+
+    energy_star = any(
+        str(f.get("field", "")).lower() == "energy star rated" and str(f.get("value", "")).lower() in {"yes", "true", "1"}
+        for f in filters if isinstance(f, dict)
+    )
+    ada_compliant = any(
+        "ada" in str(f.get("field", "")).lower() and str(f.get("value", "")).lower() in {"yes", "true", "1"}
+        for f in filters if isinstance(f, dict)
+    )
+    built_in_val = attrs.get("built_in") or (
+        "Yes"
+        if any(
+            str(f.get("field", "")).lower() in {"installation", "installation depth"}
+            and any(k in str(f.get("value", "")).lower() for k in ("built", "counter", "slide"))
+            for f in filters if isinstance(f, dict)
+        )
+        else "No"
+    )
+    color = (
+        color_obj.get("standardized_color")
+        or color_obj.get("brand_color")
+        or next((f.get("value") for f in filters if isinstance(f, dict) and str(f.get("field", "")).lower() == "color"), None)
+    )
+    certs: list[dict[str, str]] = []
+    if energy_star:
+        certs.append({"name": "ENERGY STAR Certified"})
+    if ada_compliant:
+        certs.append({"name": "ADA Compliant"})
+
+    return {
+        "sku": str(raw.get("sku") or raw.get("brand_sku") or "").strip(),
+        "product_id": raw.get("product_id"),
+        "brand_sku": raw.get("brand_sku") or raw.get("sku"),
+        "brand_name": brand_obj.get("brand_name") or "LG",
+        "name": str(raw.get("name") or raw.get("brand_sku") or "Unnamed Model").strip(),
+        "status": "Active",
+        "category": cat_obj.get("category_name"),
+        "subcategory": sub_obj.get("subcategory_name"),
+        "detail_category": det_obj.get("detail_category_name"),
+        "primary_image": raw.get("primary_image"),
+        "color": color,
+        "built_in": built_in_val,
+        "msrp_usd": None,
+        "map_usd": None,
+        "retail_low_usd": None,
+        "retail_source": None,
+        "effective_price_usd": None,
+        "width_in": parse_number(meas.get("width")),
+        "depth_in": parse_number(meas.get("depth")),
+        "height_in": parse_number(meas.get("height")),
+        "weight_lbs": parse_number(meas.get("weight")),
+        "door_open_width_in": None,
+        "door_open_depth_in": None,
+        "clearance_text": None,
+        "energy_kwh_yr": None,
+        "shipping_weight_lbs": None,
+        "cubic_feet": None,
+        "energy_star": 1 if energy_star else 0,
+        "ada_compliant": 1 if ada_compliant else 0,
+        "review_rating": None,
+        "review_count": 0,
+        "product_url": raw.get("link"),
+        "short_description": desc_obj.get("short_description") or desc_obj.get("long_description"),
+        "filters": [f for f in filters if isinstance(f, dict)],
+        "specs": [],
+        "features": [],
+        "assets": [],
+        "documents": [],
+        "certifications": certs,
+        "rebates": [],
+        "relations": raw.get("relations") if isinstance(raw.get("relations"), dict) else {},
+    }
+
+
+def apply_status_to_item(item: dict[str, Any], status_record: dict[str, Any]) -> None:
+    """Parse nested markets[0].country.zipcodes[0].status from /v3/e-commerce/product/status."""
+    if isinstance(status_record.get("status"), str) and status_record["status"].strip():
+        item["status"] = status_record["status"].strip()
+        return
+    for mkt in status_record.get("markets") or []:
+        if not isinstance(mkt, dict):
+            continue
+        country = mkt.get("country") if isinstance(mkt.get("country"), dict) else {}
+        for zc in country.get("zipcodes") or []:
+            if isinstance(zc, dict) and zc.get("status"):
+                item["status"] = str(zc["status"]).strip()
+                return
+
+
+_DIM_NOISE_TOKENS = (
+    "cutout", "cut-out", "shipping", "carton", "box", "package", "packaging",
+    "interior", "cavity", "rack", "drawer", "shelf", "tray", "cord", "hose",
+    "clearance", "opening", "pedestal", "riser", "minimum", "maximum", "door swing",
+)
+
+
+def extract_prioritized_dimensions(
+    specs_rows: list[dict[str, Any]],
+    category: str | None = None,
+    existing_width_in: float | None = None,
+) -> dict[str, float]:
+    """Extract cabinet W/D/H and 90-degree door-open dims from specs, preferring overall/hinge/handle entries."""
+    best: dict[str, tuple[int, float]] = {}
+
+    def _consider(key: str, prio: int, val: float) -> None:
+        prev = best.get(key)
+        if prev is None or prio > prev[0]:
+            best[key] = (prio, val)
+
+    cat_lower = str(category or "").strip().lower()
+    inferred_w = existing_width_in
+
+    for s in specs_rows:
+        if not isinstance(s, dict):
+            continue
+        sname = " ".join(str(s.get("spec") or "").lower().split())
+        if not sname or any(tok in sname for tok in _DIM_NOISE_TOKENS):
+            continue
+        val = parse_number(s.get("value"))
+        if val is None or val <= 0:
+            continue
+
+        is_door_open = ("door open" in sname) or ("90" in sname and ("width" in sname or "depth" in sname))
+        if is_door_open:
+            if "width" in sname and 12 <= val <= 80:
+                _consider("door_open_width_in", 3 if "90" in sname else 2, val)
+            elif "depth" in sname and 15 <= val <= 80:
+                _consider("door_open_depth_in", 3 if "90" in sname else 2, val)
+            continue
+
+        if "width" in sname and 12 <= val <= 54:
+            prio = 4 if sname in ("width", "overall width", "product width", "cabinet width", "unit width") else 2
+            _consider("width_in", prio, val)
+            if inferred_w is None:
+                inferred_w = val
+        elif "depth" in sname and "length" not in sname:
+            max_d = 40.0 if "refriger" in cat_lower else 42.0
+            if 12 <= val <= max_d:
+                if (
+                    "depth with handle" in sname
+                    or "depth (with handle" in sname
+                    or "depth (including handle" in sname
+                    or sname in ("overall depth", "product depth", "depth", "unit depth")
+                ):
+                    prio = 4
+                elif (
+                    "without handle" in sname
+                    or "excluding handle" in sname
+                    or "depth with door" in sname
+                ):
+                    prio = 3
+                else:
+                    prio = 2
+                _consider("depth_in", prio, val)
+        elif "height" in sname:
+            min_h = 28.0 if "dishwasher" in cat_lower else 10.0
+            if "refriger" in cat_lower and (inferred_w or best.get("width_in", (0, 0.0))[1]) >= 27.0:
+                min_h = 50.0
+            if min_h <= val <= 85.0:
+                if (
+                    "to top of hinge" in sname
+                    or "with hinge" in sname
+                    or sname in ("overall height", "product height", "height", "unit height")
+                ):
+                    prio = 4
+                elif "to top of case" in sname or "cabinet height" in sname:
+                    prio = 3
+                else:
+                    prio = 2
+                _consider("height_in", prio, val)
+
+    return {k: v for k, (_p, v) in best.items()}
+
+
+def apply_specs_to_item(item: dict[str, Any], specs_rows: list[dict[str, Any]]) -> None:
+    """Attach /product/specs entries and extract clearances, door-open dims, kWh, and freight."""
+    cleaned = [s for s in specs_rows if isinstance(s, dict) and s.get("spec")]
+    item["specs"] = cleaned
+    prio_dims = extract_prioritized_dimensions(
+        cleaned,
+        category=item.get("category"),
+        existing_width_in=item.get("width_in"),
+    )
+    for dim_k, dim_v in prio_dims.items():
+        item[dim_k] = dim_v
+
+    for s in cleaned:
+        spec_name = str(s.get("spec", "")).lower()
+        val_str = str(s.get("value") or "").strip()
+        val = parse_number(val_str)
+
+        if "installation clearance" in spec_name and val_str:
+            item["clearance_text"] = val_str
+            continue
+        if val is None:
+            continue
+
+        if "energy consumption" in spec_name or "kwh" in spec_name:
+            item["energy_kwh_yr"] = val
+        elif "shipping weight" in spec_name and item.get("shipping_weight_lbs") is None:
+            item["shipping_weight_lbs"] = val
+        elif "cubic feet" in spec_name and item.get("cubic_feet") is None:
+            item["cubic_feet"] = val
+        elif item.get("weight_lbs") is None and "weight" in spec_name and "shipping" not in spec_name and "dimensional" not in spec_name:
+            item["weight_lbs"] = val
+
+
+def apply_price_to_item(item: dict[str, Any], price_record: dict[str, Any]) -> None:
+    """Attach MSRP/MAP/LRP and lowest retail competitor_price.lap from /v3/e-commerce/product/price."""
+    price = price_record.get("price") if isinstance(price_record.get("price"), dict) else {}
+    mfr = price.get("manufacturer_price") if isinstance(price.get("manufacturer_price"), dict) else {}
+    msrp = mfr.get("msrp", {}).get("price") if isinstance(mfr.get("msrp"), dict) else None
+    map_p = mfr.get("map", {}).get("price") if isinstance(mfr.get("map"), dict) else None
+    lrp_list = mfr.get("lrp") if isinstance(mfr.get("lrp"), list) else []
+    lrp_p = next((entry.get("price") for entry in lrp_list if isinstance(entry, dict) and isinstance(entry.get("price"), (int, float)) and entry.get("price") > 0), None)
+
+    if isinstance(msrp, (int, float)) and msrp > 0:
+        item["msrp_usd"] = float(msrp)
+    if isinstance(map_p, (int, float)) and map_p > 0:
+        item["map_usd"] = float(map_p)
+
+    lap = ((price.get("competitor_price") or {}).get("lap") or {}) if isinstance(price.get("competitor_price"), dict) else {}
+    best_retail: tuple[float, str] | None = None
+    for key, label in _RETAILER_LABELS.items():
+        node = lap.get(key)
+        p = node.get("price") if isinstance(node, dict) else None
+        if isinstance(p, (int, float)) and p > 0:
+            if best_retail is None or float(p) < best_retail[0]:
+                best_retail = (float(p), label)
+
+    if best_retail is not None:
+        item["retail_low_usd"], item["retail_source"] = best_retail
+
+    item["effective_price_usd"] = (
+        item.get("msrp_usd")
+        or item.get("map_usd")
+        or (float(lrp_p) if lrp_p else None)
+        or item.get("retail_low_usd")
+    )
+
+
+def sanitize_documents(docs: list[dict[str, Any]]) -> list[dict[str, Any]]:
+    """Filter out malformed Skulytics doc URLs ending in a bare trailing dot."""
+    clean: list[dict[str, Any]] = []
+    for d in docs:
+        if not isinstance(d, dict):
+            continue
+        url = str(d.get("url") or "").strip()
+        if not url.startswith(("http://", "https://")) or url.endswith("."):
+            continue
+        clean.append(d)
+    return clean
+
+
+def apply_assets_to_item(item: dict[str, Any], rec: dict[str, Any]) -> None:
+    """Attach gallery images/videos from /v3/e-commerce/product/assets."""
+    imgs = rec.get("product_images") if isinstance(rec.get("product_images"), list) else []
+    vids = rec.get("product_videos") if isinstance(rec.get("product_videos"), list) else []
+    combined = [{"type": "image", "url": i.get("url")} for i in imgs if isinstance(i, dict) and i.get("url")]
+    combined.extend({"type": "video", "url": v.get("url")} for v in vids if isinstance(v, dict) and v.get("url"))
+    item["assets"] = combined
+    if not item.get("primary_image") and rec.get("primary_image"):
+        item["primary_image"] = rec["primary_image"]
+
+
+class SkulyticsBudgetClient:
+    """HTTP client enforcing strict per-run API hit caps."""
+
+    def __init__(self, api_key: str, base_url: str, max_hits: int) -> None:
+        self.api_key = api_key
+        self.base_url = base_url.rstrip("/")
+        self.max_hits = min(max_hits, TRIAL_MAX_HITS)
+        self.hits = 0
+
+    def get(self, client: httpx.Client, path: str, params: dict[str, Any]) -> dict[str, Any]:
+        if self.hits >= self.max_hits:
+            raise RuntimeError(f"Hit budget cap reached ({self.max_hits} hits)")
+        self.hits += 1
+        resp = client.get(
+            f"{self.base_url}{path}",
+            params={k: v for k, v in params.items() if v is not None},
+            headers={"Accept": "application/json", "Authorization": f"Bearer {self.api_key}"},
+        )
+        resp.raise_for_status()
+        return resp.json()
+
+
+def build_sync_plan(
+    categories: tuple[str, ...],
+    pages_per_category: int,
+    competitor_skus: tuple[str, ...],
+    enrich_details: bool,
+    date_added_from: str = DEFAULT_DATE_ADDED_FROM,
+) -> dict[str, Any]:
+    """Compute exact planned Skulytics API endpoints and estimated hit count."""
+    base_product_hits = len(categories) * pages_per_category
+    estimated_lg_skus = base_product_hits * 10
+    price_batch_hits = max(1, (estimated_lg_skus + 9) // 10)
+    specs_hits = base_product_hits
+    status_hits = base_product_hits
+    detail_hits = (base_product_hits * 5 + 1) if enrich_details else 0
+    competitor_hits = len(competitor_skus) * 3
+    total_est = base_product_hits + price_batch_hits + specs_hits + status_hits + detail_hits + competitor_hits
+    return {
+        "categories": list(categories),
+        "pages_per_category": pages_per_category,
+        "date_added_from": date_added_from,
+        "competitor_skus": list(competitor_skus),
+        "enrich_details": enrich_details,
+        "estimated_hits": total_est,
+        "endpoints": [
+            "/v3/e-commerce/product",
+            "/v3/e-commerce/product/status",
+            "/v3/e-commerce/product/price",
+            "/v3/e-commerce/product/specs",
+            *(
+                [
+                    "/v3/e-commerce/product/features",
+                    "/v3/e-commerce/product/assets",
+                    "/v3/e-commerce/product/documents",
+                    "/v3/e-commerce/product/certifications",
+                    "/v3/e-commerce/product/rebates",
+                    "/v3/e-commerce/product-reviews",
+                ]
+                if enrich_details
+                else []
+            ),
+        ],
+    }
+
+
+def _is_record_fresh(synced_at: str | None, ttl_seconds: int, now_ts: float | None = None) -> bool:
+    """Return True when cached record is valid. ttl_seconds <= 0 disables auto-expiration."""
+    if ttl_seconds <= 0:
+        return True
+    raw = str(synced_at or "").strip()
+    if not raw:
+        return False
+    try:
+        parsed = datetime.fromisoformat(raw.replace("Z", "+00:00"))
+        if parsed.tzinfo is None:
+            parsed = parsed.replace(tzinfo=timezone.utc)
+    except ValueError:
+        return False
+    ref_now = time.time() if now_ts is None else now_ts
+    return (ref_now - parsed.timestamp()) <= float(ttl_seconds)
+
+
+def prune_expired_records(
+    conn: sqlite3.Connection,
+    ttl_seconds: int = 0,
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    """Retention lifecycle cleaner. Disabled (no-op) when ttl_seconds <= 0."""
+    if ttl_seconds <= 0:
+        return {"lg_products_pruned": 0, "competitor_refs_pruned": 0, "skipped": True}
+
+    comp_rows = conn.execute("SELECT sku, synced_at FROM competitor_refs").fetchall()
+    expired_comp = [r["sku"] for r in comp_rows if not _is_record_fresh(r["synced_at"], ttl_seconds, now_ts=now_ts)]
+    comp_pruned = 0
+    if expired_comp:
+        placeholders = ",".join("?" for _ in expired_comp)
+        conn.execute(f"DELETE FROM competitor_refs WHERE sku IN ({placeholders})", expired_comp)
+        comp_pruned = len(expired_comp)
+
+    lg_rows = conn.execute("SELECT sku, synced_at FROM lg_products").fetchall()
+    expired_lg = [r["sku"] for r in lg_rows if not _is_record_fresh(r["synced_at"], ttl_seconds, now_ts=now_ts)]
+    lg_pruned = 0
+    if expired_lg:
+        placeholders = ",".join("?" for _ in expired_lg)
+        for tbl in ("lg_product_filters", "lg_product_specs", "lg_product_details", "lg_products_fts", "lg_products"):
+            conn.execute(f"DELETE FROM {tbl} WHERE sku IN ({placeholders})", expired_lg)
+        lg_pruned = len(expired_lg)
+
+    return {"lg_products_pruned": lg_pruned, "competitor_refs_pruned": comp_pruned, "skipped": False}
+
+
+def sync_live_from_skulytics(
+    db_path: str | Path,
+    api_key: str,
+    base_url: str = SKULYTICS_BASE_URL,
+    categories: tuple[str, ...] = DEFAULT_CATEGORIES,
+    pages_per_category: int = 1,
+    competitor_skus: tuple[str, ...] = DEFAULT_COMPETITOR_SKUS,
+    max_hits: int = 200,
+    enrich_details: bool = True,
+    date_added_from: str = DEFAULT_DATE_ADDED_FROM,
+    cache_first: bool = True,
+    retention_ttl_seconds: int = 0,
+) -> dict[str, Any]:
+    """Pull rich LG master catalog across 10 endpoints + small competitor refs into SQLite."""
+    if not api_key:
+        raise ValueError("Missing Skulytics Public API Key (set SKULYTICS_API_KEY or config skulytics.apiKey).")
+
+    conn = init_db(db_path)
+    budget = SkulyticsBudgetClient(api_key=api_key, base_url=base_url, max_hits=max_hits)
+    synced_at = datetime.now(timezone.utc).isoformat()
+    lg_by_sku: dict[str, dict[str, Any]] = {}
+    rebates_by_sku: dict[str, list[dict[str, Any]]] = {}
+    comp_synced = 0
+    comp_cache_hits = 0
+
+    try:
+        with httpx.Client(timeout=20.0) as client:
+            if enrich_details and budget.hits < budget.max_hits:
+                try:
+                    reb_res = budget.get(
+                        client,
+                        "/v3/e-commerce/product/rebates",
+                        {"product_type": "Appliances", "brand": "LG", "per_page": 10},
+                    )
+                    for reb in reb_res.get("data") or []:
+                        if not isinstance(reb, dict):
+                            continue
+                        upsert_rebate(conn, reb, synced_at)
+                        compact_reb = {
+                            "rebate_id": reb.get("id"),
+                            "name": reb.get("name"),
+                            "source": reb.get("source"),
+                            "type": reb.get("type"),
+                            "promo_message": reb.get("promo_message"),
+                            "url": reb.get("url"),
+                            "web_url": reb.get("web_url"),
+                            "start_date": reb.get("start_date"),
+                            "end_date": reb.get("end_date"),
+                        }
+                        for entry in reb.get("list_sku") or []:
+                            if isinstance(entry, dict) and entry.get("sku"):
+                                rebates_by_sku.setdefault(str(entry["sku"]).strip(), []).append(compact_reb)
+                except httpx.HTTPError:
+                    pass
+
+            for category in categories:
+                for page in range(1, pages_per_category + 1):
+                    if budget.hits >= budget.max_hits:
+                        break
+                    base_params: dict[str, Any] = {
+                        "product_type": "Appliances",
+                        "brand": "LG",
+                        "category": category,
+                        "has_image": "true",
+                        "per_page": 10,
+                        "page": page,
+                    }
+                    if date_added_from:
+                        base_params["date_added_from"] = date_added_from
+
+                    payload = budget.get(client, "/v3/e-commerce/product", base_params)
+                    rows = payload.get("data") or []
+                    if not rows and date_added_from and page == 1 and budget.hits < budget.max_hits:
+                        base_params.pop("date_added_from", None)
+                        payload = budget.get(client, "/v3/e-commerce/product", base_params)
+                        rows = payload.get("data") or []
+                    if not rows:
+                        break
+
+                    for raw in rows:
+                        item = normalize_skulytics_product(raw)
+                        if item["sku"]:
+                            item["rebates"] = rebates_by_sku.get(item["sku"], [])
+                            lg_by_sku[item["sku"]] = item
+
+                    skus_page = [str(r.get("sku")).strip() for r in rows if r.get("sku")]
+                    if not skus_page:
+                        continue
+                    sku_csv = ",".join(skus_page)
+
+                    if budget.hits < budget.max_hits:
+                        try:
+                            price_res = budget.get(
+                                client,
+                                "/v3/e-commerce/product/price",
+                                {"sku": sku_csv, "product_type": "Appliances", "zipcode": 63011},
+                            )
+                            for pr in price_res.get("data") or []:
+                                sku = str(pr.get("sku") or "").strip()
+                                if sku in lg_by_sku:
+                                    apply_price_to_item(lg_by_sku[sku], pr)
+                        except httpx.HTTPError:
+                            pass
+
+                    cat_params = {
+                        "product_type": "Appliances",
+                        "brand": "LG",
+                        "category": category,
+                        "per_page": 10,
+                        "page": page,
+                    }
+                    if "date_added_from" in base_params:
+                        cat_params["date_added_from"] = base_params["date_added_from"]
+
+                    enrich_endpoints = [
+                        ("/v3/e-commerce/product/specs", "specs"),
+                        ("/v3/e-commerce/product/status", "status"),
+                    ]
+                    if enrich_details:
+                        enrich_endpoints.extend([
+                            ("/v3/e-commerce/product/features", "features"),
+                            ("/v3/e-commerce/product/assets", "assets"),
+                            ("/v3/e-commerce/product/documents", "documents"),
+                            ("/v3/e-commerce/product/certifications", "certifications"),
+                            ("/v3/e-commerce/product-reviews", "reviews"),
+                        ])
+
+                    for ep, kind in enrich_endpoints:
+                        if budget.hits >= budget.max_hits:
+                            break
+                        try:
+                            res = budget.get(client, ep, cat_params)
+                            for rec in res.get("data") or []:
+                                sku = str(rec.get("sku") or "").strip()
+                                if sku not in lg_by_sku:
+                                    continue
+                                target = lg_by_sku[sku]
+                                if kind == "specs":
+                                    apply_specs_to_item(target, rec.get("product_specs") or [])
+                                elif kind == "status":
+                                    apply_status_to_item(target, rec)
+                                elif kind == "features":
+                                    target["features"] = rec.get("product_feature") or []
+                                elif kind == "assets":
+                                    apply_assets_to_item(target, rec)
+                                elif kind == "documents":
+                                    target["documents"] = sanitize_documents(rec.get("product_documents") or [])
+                                elif kind == "certifications":
+                                    certs = rec.get("product_certifications") or rec.get("certifications") or []
+                                    if certs:
+                                        target["certifications"] = certs
+                                elif kind == "reviews":
+                                    mr = rec.get("manufacturer_reviews") if isinstance(rec.get("manufacturer_reviews"), dict) else {}
+                                    agg = mr.get("aggregate_rating")
+                                    revs = mr.get("reviews") if isinstance(mr.get("reviews"), list) else []
+                                    if isinstance(agg, (int, float)):
+                                        target["review_rating"] = float(agg)
+                                    if revs:
+                                        target["review_count"] = len(revs)
+                        except httpx.HTTPError:
+                            continue
+
+            for item in lg_by_sku.values():
+                upsert_lg_product(conn, item, synced_at)
+
+            # Curated competitor reference SKUs -> competitor_refs ONLY (cache-first when enabled)
+            for comp_sku in competitor_skus:
+                if cache_first:
+                    cached_row = conn.execute(
+                        "SELECT synced_at FROM competitor_refs WHERE UPPER(sku) = ? LIMIT 1",
+                        (str(comp_sku).strip().upper(),),
+                    ).fetchone()
+                    if cached_row is not None and _is_record_fresh(cached_row["synced_at"], retention_ttl_seconds):
+                        comp_cache_hits += 1
+                        continue
+                if budget.hits + 1 > budget.max_hits:
+                    break
+                try:
+                    prod = budget.get(client, "/v3/e-commerce/product", {"sku": comp_sku, "matching_rule": "exact"})
+                    rows = prod.get("data") or []
+                    if not rows:
+                        continue
+                    comp_item = normalize_skulytics_product(rows[0])
+                    if budget.hits < budget.max_hits:
+                        try:
+                            pr = budget.get(client, "/v3/e-commerce/product/price", {"sku": comp_sku})
+                            for rec in pr.get("data") or []:
+                                apply_price_to_item(comp_item, rec)
+                        except httpx.HTTPError:
+                            pass
+                    if budget.hits < budget.max_hits:
+                        try:
+                            sp = budget.get(client, "/v3/e-commerce/product/specs", {"sku": comp_sku})
+                            for rec in sp.get("data") or []:
+                                apply_specs_to_item(comp_item, rec.get("product_specs") or [])
+                        except httpx.HTTPError:
+                            pass
+                    comp_item["filters_json"] = json.dumps(comp_item.get("filters") or [])
+                    comp_item["specs_json"] = json.dumps(comp_item.get("specs") or [])
+                    upsert_competitor_ref(conn, comp_item, synced_at)
+                    comp_synced += 1
+                except httpx.HTTPError:
+                    continue
+
+        prune_summary = (
+            prune_expired_records(conn, retention_ttl_seconds)
+            if retention_ttl_seconds > 0
+            else {"lg_products_pruned": 0, "competitor_refs_pruned": 0, "skipped": True}
+        )
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES ('last_live_sync', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (synced_at,),
+        )
+        conn.commit()
+        return {
+            "lg_products_synced": len(lg_by_sku),
+            "competitor_refs_synced": comp_synced,
+            "competitor_cache_hits_skipped": comp_cache_hits,
+            "pruned": prune_summary,
+            "api_hits_used": budget.hits,
+            "max_hits": budget.max_hits,
+        }
+    finally:
+        conn.close()
+
+
+def main() -> int:
+    parser = argparse.ArgumentParser(description="Sync deep-rich LG B2B + Competitor Ref dataset from Skulytics v3 to SQLite.")
+    parser.add_argument("--db", default=str(DEFAULT_SQLITE_PATH), help="Target SQLite DB path")
+    parser.add_argument("--config", default=None, help="Optional JSON config path containing skulytics.apiKey")
+    parser.add_argument("--categories", nargs="+", default=list(DEFAULT_CATEGORIES), help="Appliances categories to fetch")
+    parser.add_argument("--pages-per-category", type=int, default=1, help="Pages per category (10 SKUs/page in trial)")
+    parser.add_argument("--date-added-from", default=DEFAULT_DATE_ADDED_FROM, help="Filter active recent models (e.g. 1/1/2024)")
+    parser.add_argument("--competitor-skus", nargs="*", default=list(DEFAULT_COMPETITOR_SKUS), help="Curated competitor SKUs")
+    parser.add_argument("--max-hits", type=int, default=200, help="Hard cap on API hits for this run (max 5000)")
+    parser.add_argument("--no-enrich-details", action="store_true", help="Skip features/assets/documents/certifications/rebates/reviews calls")
+    parser.add_argument("--seed-builtin", action="store_true", help="Seed built-in NA LG B2B + Competitor Ref rows (0 API hits)")
+    parser.add_argument("--dry-run", action="store_true", help="Print planned API calls and estimated hits without calling Skulytics")
+    parser.add_argument("--force-refresh", action="store_true", help="Bypass cache-first skip for competitor SKUs already in SQLite")
+    parser.add_argument("--prune-ttl-seconds", type=int, default=0, help="Retention TTL seconds (0 = disabled cumulative retention)")
+    args = parser.parse_args()
+
+    plan = build_sync_plan(
+        categories=tuple(args.categories),
+        pages_per_category=max(1, args.pages_per_category),
+        competitor_skus=tuple(args.competitor_skus),
+        enrich_details=not args.no_enrich_details,
+        date_added_from=args.date_added_from,
+    )
+
+    if args.dry_run:
+        print(json.dumps({"mode": "dry_run", "db": args.db, "max_hits": args.max_hits, **plan}, indent=2))
+        return 0
+
+    if args.seed_builtin:
+        counts = seed_builtin_db(args.db)
+        print(json.dumps({"mode": "seed_builtin", "db": args.db, **counts}, indent=2))
+        return 0
+
+    api_key, base_url = resolve_skulytics_api_key(args.config)
+    if not api_key:
+        raise SystemExit(
+            "Skulytics Public API Key not found. Set $env:SKULYTICS_API_KEY or create .secrets/uc7-a2ui.local.json."
+        )
+
+    summary = sync_live_from_skulytics(
+        db_path=args.db,
+        api_key=api_key,
+        base_url=base_url,
+        categories=tuple(args.categories),
+        pages_per_category=max(1, args.pages_per_category),
+        competitor_skus=tuple(args.competitor_skus),
+        max_hits=min(max(1, args.max_hits), TRIAL_MAX_HITS),
+        enrich_details=not args.no_enrich_details,
+        date_added_from=args.date_added_from,
+        cache_first=not args.force_refresh,
+        retention_ttl_seconds=max(0, int(args.prune_ttl_seconds or 0)),
+    )
+    print(json.dumps({"mode": "live_sync", "db": args.db, **summary}, indent=2))
+    return 0
+
+
+if __name__ == "__main__":
+    raise SystemExit(main())

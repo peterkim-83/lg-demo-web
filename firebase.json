@@ -89,6 +89,42 @@
               "value": "no-cache, no-store"
             }
           ]
+        },
+        {
+          "source": "/app.js",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/uc7-*.mjs",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/uc7-a2ui.css",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/vendor/a2ui-v1.mjs",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
         }
       ]
     },

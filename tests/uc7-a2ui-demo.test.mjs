@@ -1,0 +1,533 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  UC7_BASIC_CATALOG_ID,
+  UC7_B2B_CATALOG_ID,
+  UC7_CATEGORIES,
+  UC7_COMPETITOR_REFS,
+  UC7_NA_LG_CATALOG,
+  UC7_PRESET_PROMPTS,
+  UC7_SURFACE_ID,
+  buildUc7ConciergeSurface,
+  calculateUc7B2bQuote,
+  createUc7LiveClient,
+  createUc7LocalEngine,
+  parseUc7SseBuffer
+} from '../public/uc7-a2ui-presets.mjs';
+import {
+  buildStandaloneQuickPageHtml,
+  compileA2uiSurfaceToEmailHtml,
+  compileA2uiSurfaceToPlainText
+} from '../public/uc7-a2ui-export.mjs';
+
+function installMinimalDomShim() {
+  if (!globalThis.HTMLElement) {
+    globalThis.HTMLElement = class {};
+  }
+  if (!globalThis.customElements) {
+    const registry = new Map();
+    globalThis.customElements = {
+      define(name, ctor) {
+        if (!registry.has(name)) registry.set(name, ctor);
+      },
+      get(name) {
+        return registry.get(name);
+      }
+    };
+  }
+  if (!globalThis.document) {
+    const noopEl = () => ({
+      style: {},
+      setAttribute() {},
+      appendChild() {},
+      cloneNode() { return noopEl(); },
+      content: { cloneNode() { return noopEl(); } },
+      textContent: '',
+      innerHTML: ''
+    });
+    globalThis.document = {
+      head: { appendChild() {} },
+      adoptedStyleSheets: [],
+      createElement: noopEl,
+      createComment: () => ({}),
+      createTextNode: () => ({}),
+      createTreeWalker: () => ({ nextNode: () => null }),
+      importNode: () => noopEl()
+    };
+  }
+  if (!globalThis.Element) {
+    globalThis.Element = globalThis.HTMLElement;
+  }
+  if (!globalThis.Node) {
+    globalThis.Node = { ELEMENT_NODE: 1, TEXT_NODE: 3, COMMENT_NODE: 8 };
+  }
+  if (!globalThis.CSSStyleSheet) {
+    globalThis.CSSStyleSheet = class {
+      replaceSync() {}
+    };
+  }
+  if (!globalThis.window) {
+    globalThis.window = globalThis;
+  }
+}
+
+async function loadRealA2uiVendor() {
+  installMinimalDomShim();
+  const [vendor, customCatalog] = await Promise.all([
+    import('../public/vendor/a2ui-v1.mjs'),
+    import('../public/uc7-a2ui-catalog.mjs')
+  ]);
+  return { ...vendor, lgB2bCatalog: customCatalog.lgB2bCatalog };
+}
+
+function assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, messages, label) {
+  const errors = [];
+  const processor = new MessageProcessor(catalogs, undefined, {
+    version: '1.0',
+    validationConfig: STRICT_VALIDATION,
+    reportErrorsOnly: true,
+    errorHandler: (err) => errors.push(err)
+  });
+  processor.processMessages(messages);
+  assert.equal(errors.length, 0, `${label} produced A2UI validation errors: ${JSON.stringify(errors)}`);
+  const surface = processor.model.getSurface(UC7_SURFACE_ID);
+  assert.ok(surface, `${label} did not create surface ${UC7_SURFACE_ID}`);
+  return surface;
+}
+
+test('UC7 Concierge, presets (all 6), and action transitions pass REAL @a2ui/web_core STRICT_VALIDATION', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  assert.equal(basicCatalog.id, UC7_BASIC_CATALOG_ID);
+  assert.equal(lgB2bCatalog.id, UC7_B2B_CATALOG_ID);
+  assert.deepEqual([...UC7_CATEGORIES], ['Refrigeration', 'Cooking', 'Washers & Dryers', 'Dishwashers']);
+
+  const catalogs = [lgB2bCatalog, basicCatalog];
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, buildUc7ConciergeSurface(), 'concierge');
+
+  const engine = createUc7LocalEngine();
+
+  for (const preset of UC7_PRESET_PROMPTS) {
+    const res = engine.handlePrompt(preset.prompt);
+    assert.ok(Array.isArray(res.a2ui_messages) && res.a2ui_messages.length >= 2);
+    assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `preset:${preset.id}`);
+  }
+
+  const actions = [
+    { name: 'apply_filters', context: { categories: ['Refrigeration', 'Dishwashers'], maxBudget: 3400, energyStarOnly: true, adaOnly: false } },
+    { name: 'inspect_product', context: { sku: 'LRFLC2716S' } },
+    { name: 'switch_color', context: { sku: ['LRFLC2716D'] } },
+    { name: 'compare_models', context: {} },
+    { name: 'select_product', context: { sku: 'LRFLS3216S' } },
+    { name: 'recalculate_quote', context: { sku: 'LRFLS3216S', units: 25, installPlan: ['white_glove'], warrantyPlan: ['pro_3yr'], includeSiteSurvey: true } },
+    { name: 'open_booking', context: { sku: 'LRFLS3216S' } },
+    { name: 'submit_booking', context: { sku: 'LRFLS3216S', company: 'Harbor Suites', contactName: 'Alex Kim', email: 'alex@harborsuites.com', preferredDate: '2026-12-18', channel: ['onsite'] } },
+    { name: 'reset_workspace', context: {} }
+  ];
+
+  for (const act of actions) {
+    const res = engine.handleAction(act);
+    assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `action:${act.name}`);
+  }
+});
+
+test('UC7 local catalog excludes competitor SKUs from regular recommendations and matches competitor SKU cleanly', () => {
+  const lgSkus = new Set(UC7_NA_LG_CATALOG.map((p) => p.sku));
+  for (const compSku of Object.keys(UC7_COMPETITOR_REFS)) {
+    assert.equal(lgSkus.has(compSku), false);
+  }
+
+  const engine = createUc7LocalEngine();
+  const res = engine.handlePrompt('Find LG upgrade for GE GNE27JYMFS');
+  assert.equal(res.stage, 'discover');
+  const dmMsg = res.a2ui_messages.find((m) => m.updateDataModel);
+  assert.equal(dmMsg.updateDataModel.value.competitor.sku, 'GNE27JYMFS');
+  const recommendedSkus = dmMsg.updateDataModel.value.products.map((p) => p.sku);
+  assert.ok(recommendedSkus.length > 0);
+  assert.ok(recommendedSkus.every((sku) => lgSkus.has(sku)));
+});
+
+test('UC7 deterministic USD B2B quote calculator computes discounts, street savings, freight, and annual energy TCO', () => {
+  const product = UC7_NA_LG_CATALOG.find((p) => p.sku === 'LRFLC2716S');
+  const quote = calculateUc7B2bQuote(product, {
+    units: 20,
+    installPlan: 'standard',
+    warrantyPlan: 'pro_3yr',
+    includeSiteSurvey: true
+  });
+  assert.equal(quote.discountRatePct, 15);
+  assert.equal(quote.equipmentListUsd, 63980);
+  assert.equal(quote.discountUsd, 9597);
+  assert.equal(quote.equipmentNetUsd, 54383);
+  assert.equal(quote.installFeeUsd, 2900);
+  assert.equal(quote.warrantyFeeUsd, 1700);
+  assert.equal(quote.surveyFeeUsd, 250);
+  assert.equal(quote.taxUsd, 4886.72);
+  assert.equal(quote.totalUsd, 64119.72);
+  assert.equal(quote.retailLowUsd, 2499);
+  assert.equal(quote.retailSource, "Lowe's");
+  assert.equal(quote.totalShippingWeightLbs, 6480);
+  assert.equal(quote.totalCubicFeet, 1042);
+  assert.equal(quote.annualEnergyCostUsd, 2048);
+  assert.equal(quote.activeRebateName, 'LG Appliances ThinQ Extended Warranty');
+});
+
+test('UC7 SSE buffer parser handles partial chunks and multiple events', () => {
+  const events = [];
+  let rem = parseUc7SseBuffer('event: status\ndata: {"stage":"planning"}\n\nevent: reply\ndata: {"reply":"ok"}\n\nevent: a2ui_mess', (ev) => events.push(ev));
+  assert.equal(events.length, 2);
+  assert.equal(events[0].event, 'status');
+  assert.equal(events[1].data.reply, 'ok');
+  rem = parseUc7SseBuffer(`${rem}age\ndata: {"version":"1.0"}\n\n`, (ev) => events.push(ev));
+  assert.equal(rem, '');
+  assert.equal(events.length, 3);
+  assert.equal(events[2].event, 'a2ui_message');
+});
+
+test('UC7 live client enforces allow_live_skulytics=false by default and sends Bearer token', async () => {
+  const captured = [];
+  const client = createUc7LiveClient({
+    apiBaseUrl: 'https://api.peter-n8n.duckdns.org/',
+    getIdToken: async () => 'firebase-token-123',
+    fetchImpl: async (url, init) => {
+      captured.push({ url, init, body: JSON.parse(init.body) });
+      return {
+        ok: true,
+        headers: new Map([['content-type', 'application/json']]),
+        json: async () => ({ session_id: 's1', reply: 'ok', a2ui_messages: [] })
+      };
+    }
+  });
+
+  await client.sendTurn({ message: 'Show refrigerators' });
+  await client.sendTurn({ message: 'Lookup GE XYZ999', allowLiveSkulytics: true });
+
+  assert.equal(captured[0].url, 'https://api.peter-n8n.duckdns.org/uc7/a2ui/turn');
+  assert.equal(captured[0].init.headers.Authorization, 'Bearer firebase-token-123');
+  assert.equal(captured[0].body.allow_live_skulytics, false);
+  assert.equal(captured[1].body.allow_live_skulytics, true);
+});
+
+test('UC7 A2UI exporter compiles Quote, Inspect, and Confirmed Booking surfaces to email-safe HTML and quick pages', () => {
+  const engine = createUc7LocalEngine();
+
+  // 1) Quote surface
+  const quoteRes = engine.handleAction({
+    name: 'recalculate_quote',
+    context: { sku: 'LRFLC2716S', units: 20, installPlan: ['standard'], warrantyPlan: ['pro_3yr'], includeSiteSurvey: true }
+  });
+  const quoteSnap = {
+    components: quoteRes.a2ui_messages.find((m) => m.updateComponents).updateComponents.components,
+    dataModel: quoteRes.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value,
+    stage: 'quote',
+    title: 'LG B2B Quote LRFLC2716S'
+  };
+  const quoteEmail = compileA2uiSurfaceToEmailHtml(quoteSnap);
+  assert.match(quoteEmail, /<table role="presentation"/);
+  assert.equal(quoteEmail.includes('<a2ui-'), false);
+  assert.equal(quoteEmail.includes('data:image/svg+xml'), false);
+  assert.match(quoteEmail, /\$64,119\.72/);
+  assert.equal(quoteEmail.includes('Recalculate B2B Quote'), false);
+
+  // 2) Inspect surface preserves openUrl PDF button
+  const inspectRes = engine.handleAction({ name: 'inspect_product', context: { sku: 'LRFLC2716S' } });
+  const inspectSnap = {
+    components: inspectRes.a2ui_messages.find((m) => m.updateComponents).updateComponents.components,
+    dataModel: inspectRes.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value,
+    stage: 'inspect',
+    title: 'LG B2B Product Detail'
+  };
+  const inspectEmail = compileA2uiSurfaceToEmailHtml(inspectSnap);
+  assert.match(inspectEmail, /<a href="https:\/\/www\.lg\.com\/us\/support\/product\/lg-LRFLC2716S"/);
+  assert.match(inspectEmail, /Install &amp; Clearances/);
+
+  // 3) Confirmed Booking surface + Quick Page HTML + Plain Text
+  const bookRes = engine.handleAction({
+    name: 'submit_booking',
+    context: { sku: 'LRFLC2716S', company: 'Harbor Suites', contactName: 'Alex Kim', email: 'alex@harborsuites.com', preferredDate: '2026-12-18', channel: ['onsite'] }
+  });
+  const bookSnap = {
+    components: bookRes.a2ui_messages.find((m) => m.updateComponents).updateComponents.components,
+    dataModel: bookRes.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value,
+    stage: 'book',
+    title: 'Booking Confirmation'
+  };
+  const quickHtml = buildStandaloneQuickPageHtml(bookSnap);
+  const plain = compileA2uiSurfaceToPlainText(bookSnap);
+  assert.match(quickHtml, /<!DOCTYPE html>/);
+  assert.match(quickHtml, /Harbor Suites/);
+  assert.match(plain, /Harbor Suites/);
+  assert.match(plain, /Consultation Confirmed/);
+});
+
+test('UC7 renderSafeMarkdown parses headings, bold, lists, safe links, and blocks XSS', async () => {
+  installMinimalDomShim();
+  const { renderSafeMarkdown } = await import('../public/uc7-a2ui-demo.mjs');
+
+  const md = [
+    '## ENERGY STAR Options',
+    '**LRFLC2716S** — $3,199 USD',
+    '- **Width**: `35.75"`',
+    '1. [Spec PDF](https://www.lg.com/us/spec.pdf)',
+    'Ignore [bad](javascript:alert(1)) and <script>alert(1)</script>'
+  ].join('\n');
+
+  const html = renderSafeMarkdown(md);
+  assert.match(html, /<h2>ENERGY STAR Options<\/h2>/);
+  assert.match(html, /<strong>LRFLC2716S<\/strong>/);
+  assert.match(html, /<code>35\.75&quot;<\/code>/);
+  assert.match(html, /<a href="https:\/\/www\.lg\.com\/us\/spec\.pdf" target="_blank" rel="noopener noreferrer">Spec PDF<\/a>/);
+  assert.equal(html.includes('<script>'), false);
+  assert.equal(/<a\b[^>]*javascript:/i.test(html), false);
+  assert.match(html, /\[bad\]\(javascript:alert\(1\)\)/);
+  assert.match(html, /&lt;script&gt;alert\(1\)&lt;\/script&gt;/);
+});
+
+test('UC7 splitA2uiMessagesIntoWaves feeds progressive waves cleanly into REAL MessageProcessor STRICT_VALIDATION', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const { splitA2uiMessagesIntoWaves } = await import('../public/uc7-a2ui-demo.mjs');
+  const engine = createUc7LocalEngine();
+
+  const res = engine.handlePrompt(UC7_PRESET_PROMPTS[0].prompt);
+  const waves = splitA2uiMessagesIntoWaves(res.a2ui_messages);
+  assert.ok(waves.length >= 3, `expected >= 3 progressive waves, got ${waves.length}`);
+
+  const errors = [];
+  const processor = new MessageProcessor([lgB2bCatalog, basicCatalog], undefined, {
+    version: '1.0',
+    validationConfig: STRICT_VALIDATION,
+    reportErrorsOnly: true,
+    errorHandler: (err) => errors.push(err)
+  });
+
+  for (const wave of waves) {
+    processor.processMessages(wave);
+  }
+  assert.equal(errors.length, 0, `Wave streaming produced A2UI validation errors: ${JSON.stringify(errors)}`);
+  const surface = processor.model.getSurface(UC7_SURFACE_ID);
+  assert.ok(surface);
+  const rootComp = surface.componentsModel.get('root');
+  assert.ok(rootComp);
+});
+
+test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fold wiring are intact', async () => {
+  const [html, appJs, styleCss, uc7Css, fbJson] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
+    readFile(new URL('../public/style.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../firebase.json', import.meta.url), 'utf8')
+  ]);
+
+  assert.match(html, /data-target="view-uc7"/);
+  assert.match(html, /id="sidebarToggleBtn"/);
+  assert.match(html, /id="view-uc7"/);
+  assert.equal(html.includes('id="uc7-stageRail"'), false);
+  assert.match(html, /id="uc7-adminBar"/);
+  assert.match(html, /id="uc7-adminFoldBtn"/);
+  assert.match(html, /id="uc7-adminUnfoldBtn"/);
+  assert.match(html, /id="uc7-reasoningSelect"/);
+  assert.match(html, /id="uc7-turnTypeBadge"/);
+  assert.match(html, /id="uc7-streamSkeleton"/);
+  assert.match(html, /id="uc7-liveSkulyticsCheck"/);
+  assert.match(html, /id="uc7-copyEmailBtn"/);
+  assert.match(html, /id="uc7-exportHtmlBtn"/);
+  assert.match(html, /id="uc7-promptsDisclosure"/);
+  assert.match(html, /id="uc7-streamBanner"/);
+  assert.match(html, /Material\+Symbols\+Outlined/);
+  assert.match(html, /JetBrains\+Mono/);
+  assert.match(html, /class="uc7-surface-host a2ui-light"\s+id="uc7-surfaceHost"/);
+  assert.match(html, /uc7-a2ui\.css/);
+  assert.match(appJs, /initUc7A2uiDemo/);
+  assert.match(appJs, /uc7-active/);
+  assert.match(appJs, /lge-demo-sidebar-collapsed/);
+  assert.match(styleCss.slice(0, styleCss.indexOf('#view-uc6 {')), /#sidebar\.is-collapsed\s*\{\s*width:\s*64px;/);
+  assert.match(uc7Css, /color-scheme:\s*light;/);
+  assert.match(uc7Css, /--a2ui-color-on-surface:\s*#0f172a;/i);
+  assert.match(uc7Css, /tabular-nums/);
+  assert.match(uc7Css, /body\.uc7-active #main-content/);
+  assert.match(uc7Css, /#view-uc7\s+a2ui-surface\s+a2ui-basic-column/);
+  assert.equal(uc7Css.includes('.uc7-msg-user {\n  align-self: flex-end;\n  background: #4f46e5;'), false);
+  assert.match(fbJson, /\/app\.js/);
+  assert.match(fbJson, /\/uc7-\*\.mjs/);
+  assert.match(fbJson, /\/uc7-a2ui\.css/);
+  assert.match(fbJson, /\/vendor\/a2ui-v1\.mjs/);
+});
+
+test('UC7 DateTimeInput uses English-only custom calendar popover with zero Korean strings', async () => {
+  const { lgB2bCatalog } = await loadRealA2uiVendor();
+  const dtDef = lgB2bCatalog.components.get('DateTimeInput');
+  assert.ok(dtDef);
+  assert.equal(dtDef.tagName, 'lg-a2ui-datetime-input');
+
+  const [html, catSrc] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
+  ]);
+  assert.match(html, /id="view-uc7"\s+lang="en-US"/);
+  assert.match(catSrc, /placeholder="YYYY-MM-DD"/);
+  assert.match(catSrc, /'January'/);
+  assert.match(catSrc, /'December'/);
+  assert.match(catSrc, /'Su', 'Mo'/);
+  assert.match(catSrc, />Today</);
+  assert.match(catSrc, />Clear</);
+  assert.equal(/[가-힣]/.test(catSrc), false);
+});
+
+test('UC7 thumbnail images support clickable 50% viewport zoom lightbox', async () => {
+  const [html, uc7Css, catSrc, demoSrc] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+  ]);
+
+  assert.match(html, /id="uc7-imageModal"/);
+  assert.match(html, /id="uc7-imageModalImg"/);
+  assert.match(html, /id="uc7-imageModalCloseBtn"/);
+  assert.match(uc7Css, /width:\s*50vw;/);
+  assert.match(uc7Css, /height:\s*50vh;/);
+  assert.match(uc7Css, /cursor:\s*zoom-in;/);
+  assert.match(catSrc, /new CustomEvent\('uc7-image-zoom'/);
+  assert.match(demoSrc, /addEventListener\('uc7-image-zoom'/);
+  assert.match(demoSrc, /openImageLightbox/);
+});
+
+test('UC7 catalog uses real verified Skulytics LG images instead of dark SVG placeholders', () => {
+  for (const item of UC7_NA_LG_CATALOG) {
+    assert.match(item.primary_image, /^https:\/\/assets\.skulytics\.io\/assets\/images\/.+\.webp$/);
+  }
+});
+
+test('UC7 Phase C Round 10 manifest alignment: 8 hero LG SKUs, 7-brand competitors, Concierge tiles, and exact quote math', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const catalogs = [lgB2bCatalog, basicCatalog];
+  const engine = createUc7LocalEngine();
+
+  const expectedHeroSkus = [
+    'LRSXC2306S', 'LRMDS3006D', 'ADFD5448AT', 'LDNTH862S',
+    'CBIH3013BE', 'WM9900HSA', 'WKHC252HBA', 'WM1455HWA'
+  ];
+  const catalogSkus = new Set(UC7_NA_LG_CATALOG.map((p) => p.sku));
+  for (const sku of expectedHeroSkus) {
+    assert.ok(catalogSkus.has(sku), `Missing Round 10 hero SKU ${sku}`);
+  }
+
+  // Concierge surface tiles must all validate and produce non-empty surfaces
+  const conciergeMsgs = buildUc7ConciergeSurface();
+  const conciergeGrid = conciergeMsgs[2].updateComponents.components.find((c) => c.id === 'concPrompts');
+  assert.equal(conciergeGrid.items.length, 6);
+  for (const tile of conciergeGrid.items) {
+    const res = createUc7LocalEngine().handlePrompt(tile.prompt);
+    assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `concierge:${tile.title}`);
+  }
+
+  // All 10 UC7_PRESET_PROMPTS must produce zero-gap surfaces under STRICT_VALIDATION
+  assert.equal(UC7_PRESET_PROMPTS.length, 10);
+  for (const preset of UC7_PRESET_PROMPTS) {
+    const res = createUc7LocalEngine().handlePrompt(preset.prompt);
+    assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `preset:${preset.id}`);
+  }
+
+  // Multi-brand competitor crosswalk across 7-brand dataset
+  const lgSkus = new Set(UC7_NA_LG_CATALOG.map((p) => p.sku));
+  for (const compSku of ['GNE27JYMFS', 'DW80R9950UGAA', 'SHV9PCM3N', 'KFED500EBS', 'WFW6605MC']) {
+    const res = engine.handlePrompt(`Find equivalent LG models for ${compSku}`);
+    assert.equal(res.stage, 'discover');
+    const dm = res.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value;
+    assert.equal(dm.competitor.sku, compSku);
+    assert.ok(dm.products.length > 0 && dm.products.every((p) => lgSkus.has(p.sku)));
+  }
+
+  // Round 10 Scenario 7 exact 20-unit quote math on LRSXC2306S ($47,773.97, 4,200 lbs, 560 cu.ft., $1,344 energy)
+  const lrsxc = UC7_NA_LG_CATALOG.find((p) => p.sku === 'LRSXC2306S');
+  const quote = calculateUc7B2bQuote(lrsxc, {
+    units: 20,
+    installPlan: 'white_glove',
+    warrantyPlan: 'pro_3yr',
+    includeSiteSurvey: true
+  });
+  assert.equal(quote.discountRatePct, 15);
+  assert.equal(quote.totalUsd, 47773.97);
+  assert.equal(quote.totalShippingWeightLbs, 4200);
+  assert.equal(quote.totalCubicFeet, 560);
+  assert.equal(quote.annualEnergyCostUsd, 1344);
+
+  // Round 10 Scenario 8 exact 3-model comparison matrix
+  const cmpRes = engine.handlePrompt('Compare LRSXC2306S, CBIH3013BE, and LDNTH862S side by side');
+  assert.equal(cmpRes.stage, 'compare');
+  const matrix = cmpRes.a2ui_messages.find((m) => m.updateComponents).updateComponents.components.find((c) => c.component === 'ComparisonMatrix');
+  assert.deepEqual(matrix.models.map((m) => m.sku), ['LRSXC2306S', 'CBIH3013BE', 'LDNTH862S']);
+});
+
+test('UC7 Phase D Guided Narrowing: ambiguous scoping, out-of-scope, trade-off, brand crosswalk, and multi-turn slot flow', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const catalogs = [lgB2bCatalog, basicCatalog];
+
+  // 1) Ambiguous project prompt -> Guided Intake (clarify)
+  const ambRes = createUc7LocalEngine().handlePrompt('We are renovating a 35-unit boutique hotel — help me scope appliances');
+  assert.equal(ambRes.stage, 'clarify');
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, ambRes.a2ui_messages, 'phase_d:clarify');
+
+  // 2) Out-of-scope prompt -> Catalog Scope guide (out_of_scope)
+  const oosRes = createUc7LocalEngine().handlePrompt('Can you quote 40 commercial OLED TVs and HVAC units?');
+  assert.equal(oosRes.stage, 'out_of_scope');
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, oosRes.a2ui_messages, 'phase_d:out_of_scope');
+
+  // 3) Conflicting constraints -> Spec Trade-Off Advisor (tradeoff)
+  const trdRes = createUc7LocalEngine().handlePrompt('Find an ADA 39 dBA dishwasher under $500');
+  assert.equal(trdRes.stage, 'tradeoff');
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, trdRes.a2ui_messages, 'phase_d:tradeoff');
+
+  // 4) Multi-turn narrowing flow preserves activeSlots and resolves ordinal SKU
+  const multiEngine = createUc7LocalEngine();
+  const t1 = multiEngine.handlePrompt('Historic apartment retrofit with no exterior dryer ducts');
+  assert.equal(t1.stage, 'discover');
+  const dm1 = t1.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value;
+  assert.ok(dm1.products.some((p) => p.sku === 'DLHC4002W' || p.sku === 'WKHC252HBA'));
+
+  const t2 = multiEngine.handlePrompt('Narrow to 24-inch compact width');
+  assert.equal(t2.stage, 'discover');
+  const dm2 = t2.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value;
+  assert.equal(dm2.products[0].sku, 'WM1455HWA');
+
+  const t3 = multiEngine.handlePrompt('Build a 20-unit quote for the first model');
+  assert.equal(t3.stage, 'quote');
+  assert.match(t3.reply, /WM1455HWA/);
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, t3.a2ui_messages, 'phase_d:multiturn_quote');
+
+  // 5) Brand-only competitor crosswalk without explicit SKU
+  const brandRes = createUc7LocalEngine().handlePrompt('Find equivalent LG models for our Bosch dishwashers');
+  assert.equal(brandRes.stage, 'discover');
+  const brandDm = brandRes.a2ui_messages.find((m) => m.updateDataModel).updateDataModel.value;
+  assert.equal(brandDm.competitor.brand_name, 'Bosch');
+  const bySku = new Map(UC7_NA_LG_CATALOG.map((p) => [p.sku, p]));
+  assert.ok(brandDm.products.length > 0);
+  assert.ok(brandDm.products.every((p) => bySku.get(p.sku)?.category === 'Dishwashers'));
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, brandRes.a2ui_messages, 'phase_d:brand_crosswalk');
+});
+
+test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream-toggle layout tokens, and Concierge reset', async () => {
+  const [html, css, demoSrc] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+  ]);
+
+  assert.match(html, /<textarea[^>]*class="uc7-chat-input"[^>]*id="uc7-chatInput"[^>]*rows="1"/);
+  assert.match(html, /<button[^>]*id="uc7-sendBtn"[^>]*>[\s\S]*?<svg[^>]*class="uc7-send-icon"/);
+  assert.match(css, /--uc7-chat-width:\s*clamp\(390px/);
+  assert.match(css, /#view-uc7\.is-inspector-open\s*\{[\s\S]*?--uc7-chat-width:\s*clamp\(320px/);
+  assert.match(css, /--uc7-canvas-max-width:\s*1280px/);
+  assert.match(demoSrc, /autoResizeChatInput/);
+  assert.match(demoSrc, /renderConciergeHome/);
+  assert.match(demoSrc, /is-inspector-open/);
+
+  const engine = createUc7LocalEngine();
+  engine.handlePrompt('Find ENERGY STAR refrigerators for 35 units under $3500');
+  assert.equal(engine.getState().units, 35);
+  const resetRes = engine.handleAction({ name: 'reset_workspace', context: {} });
+  assert.equal(resetRes.stage, 'concierge');
+  assert.equal(resetRes.surfaceType, 'Concierge');
+  assert.equal(engine.getState().units, 10);
+});

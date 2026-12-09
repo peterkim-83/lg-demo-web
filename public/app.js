@@ -2,6 +2,7 @@ import { UltravoxSession, connectUc3Session } from './uc3-session.mjs';
 import { initLeadForm } from './liam-leads.mjs';
 import { initLiamLauncher } from './liam-launcher.mjs';
 import { initUc6Studio } from './uc6-browser-admin.mjs';
+import { initUc7A2uiDemo } from './uc7-a2ui-demo.mjs';
 
 window.UltravoxSession = UltravoxSession;
 console.log('UltravoxSession loaded:', typeof window.UltravoxSession);
@@ -49,6 +50,8 @@ document.addEventListener('DOMContentLoaded', () => {
       else item.classList.remove('active');
     });
 
+    document.body.classList.toggle('uc7-active', targetId === 'view-uc7');
+
     if (targetId !== 'view-uc3' && window.uvSession) {
       window.uvSession.leaveCall();
       window.uvSession = null;
@@ -57,6 +60,38 @@ document.addEventListener('DOMContentLoaded', () => {
 
   menuItems.forEach(item => item.addEventListener('click', () => switchView(item.dataset.target)));
   demoCards.forEach(card => card.addEventListener('click', () => switchView(card.dataset.target)));
+
+  // ==========================================
+  // ◀️ 전역 왼쪽 사이드바 Fold/Collapse (64px 아이콘 레일)
+  // ==========================================
+  const SIDEBAR_STORAGE_KEY = 'lge-demo-sidebar-collapsed';
+  const sidebar = document.getElementById('sidebar');
+  const sidebarToggleBtn = document.getElementById('sidebarToggleBtn');
+
+  function applySidebarCollapsed(collapsed) {
+    if (!sidebar || !sidebarToggleBtn) return;
+    const isCollapsed = Boolean(collapsed);
+    sidebar.classList.toggle('is-collapsed', isCollapsed);
+    sidebarToggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
+    sidebarToggleBtn.title = isCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
+    sidebarToggleBtn.textContent = isCollapsed ? '»' : '«';
+  }
+
+  if (sidebar && sidebarToggleBtn) {
+    let initialCollapsed = false;
+    try {
+      initialCollapsed = window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+    } catch (_) {}
+    applySidebarCollapsed(initialCollapsed);
+
+    sidebarToggleBtn.addEventListener('click', () => {
+      const nextCollapsed = !sidebar.classList.contains('is-collapsed');
+      applySidebarCollapsed(nextCollapsed);
+      try {
+        window.localStorage.setItem(SIDEBAR_STORAGE_KEY, nextCollapsed ? '1' : '0');
+      } catch (_) {}
+    });
+  }
 
   // ==========================================
   // 📄 Use Case 1: 지자체 PDF 추출 자동화 (Polling)
@@ -5094,6 +5129,14 @@ Customer: Thank you. Goodbye.`
   // ==========================================
   initUc6Studio({
     section: document.getElementById('view-uc6'),
+    apiBaseUrl: CONFIG.UC6_BROWSER_ADMIN_API_BASE
+  });
+
+  // ==========================================
+  // ✨ Use Case 7: LG B2B A2UI v1.0 Studio
+  // ==========================================
+  initUc7A2uiDemo({
+    section: document.getElementById('view-uc7'),
     apiBaseUrl: CONFIG.UC6_BROWSER_ADMIN_API_BASE
   });
 

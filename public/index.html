@@ -5,24 +5,28 @@
   <meta charset="utf-8" />
   <meta content="width=device-width, initial-scale=1.0" name="viewport" />
   <title>LGE DEMO AI Workspace</title>
-  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Inter:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600&amp;display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL@20,400,1&amp;display=swap" rel="stylesheet" />
   <link href="style.css" rel="stylesheet" />
+  <link href="uc7-a2ui.css" rel="stylesheet" />
 </head>
 
 <body>
   <div class="app-container">
     <aside id="sidebar">
       <div class="sidebar-header">
-        <span class="brand-logo">⚡ LGE DEMO</span>
+        <span class="brand-logo"><span class="brand-icon" aria-hidden="true">⚡</span><span class="brand-text">LGE DEMO</span></span>
+        <button type="button" id="sidebarToggleBtn" class="sidebar-toggle-btn" aria-label="Toggle navigation sidebar" aria-expanded="true" title="Collapse sidebar">«</button>
       </div>
       <nav class="sidebar-menu">
-        <button class="menu-item active" data-target="view-home">🏠 대시보드 홈</button>
-        <button class="menu-item" data-target="view-uc1">📄 1. PDF 추출 자동화</button>
-        <button class="menu-item" data-target="view-uc2">📊 2. 제안서 초안 생성</button>
-        <button class="menu-item" data-target="view-uc3">🎙️ 3. Voice Agent Callbot</button>
-        <button class="menu-item" data-target="view-uc4">🧠 4. Text-to-SQL</button>
-        <button class="menu-item" data-target="view-uc5">🎓 5. 임직원 교육 생성</button>
-        <button class="menu-item" data-target="view-uc6">🧾 6. 문서 생성 운영 관리</button>
+        <button class="menu-item active" data-target="view-home" title="대시보드 홈"><span class="menu-icon" aria-hidden="true">🏠</span><span class="menu-label">대시보드 홈</span></button>
+        <button class="menu-item" data-target="view-uc1" title="1. PDF 추출 자동화"><span class="menu-icon" aria-hidden="true">📄</span><span class="menu-label">1. PDF 추출 자동화</span></button>
+        <button class="menu-item" data-target="view-uc2" title="2. 제안서 초안 생성"><span class="menu-icon" aria-hidden="true">📊</span><span class="menu-label">2. 제안서 초안 생성</span></button>
+        <button class="menu-item" data-target="view-uc3" title="3. Voice Agent Callbot"><span class="menu-icon" aria-hidden="true">🎙️</span><span class="menu-label">3. Voice Agent Callbot</span></button>
+        <button class="menu-item" data-target="view-uc4" title="4. Text-to-SQL"><span class="menu-icon" aria-hidden="true">🧠</span><span class="menu-label">4. Text-to-SQL</span></button>
+        <button class="menu-item" data-target="view-uc5" title="5. 임직원 교육 생성"><span class="menu-icon" aria-hidden="true">🎓</span><span class="menu-label">5. 임직원 교육 생성</span></button>
+        <button class="menu-item" data-target="view-uc6" title="6. 문서 생성 운영 관리"><span class="menu-icon" aria-hidden="true">🧾</span><span class="menu-label">6. 문서 생성 운영 관리</span></button>
+        <button class="menu-item" data-target="view-uc7" title="7. LG B2B A2UI Studio"><span class="menu-icon" aria-hidden="true">✨</span><span class="menu-label">7. LG B2B A2UI Studio</span></button>
       </nav>
     </aside>
     <main id="main-content">
@@ -64,6 +68,11 @@
             <div class="card-icon">🧾</div>
             <div class="card-title">FetchDoc 문서 생성 운영 관리</div>
             <div class="card-desc">게시된 문서 템플릿과 실행 데이터를 선택해 Databag 준비 상태, 생성 아티팩트, 다음 렌더링 단계를 확인하는 관리자용 데모입니다.</div>
+          </div>
+          <div class="demo-card" data-target="view-uc7">
+            <div class="card-icon">✨</div>
+            <div class="card-title">LG B2B A2UI Studio</div>
+            <div class="card-desc">A2UI v1.0 프로토콜(@a2ui/lit)과 SQLite + Skulytics/Azure OpenAI 연계를 통한 북미 LG B2B 제품 추천·견적·상담예약 데모입니다.</div>
           </div>
         </div>
       </section>
@@ -460,6 +469,148 @@
           </div>
 
           <p class="uc6-live-status" id="uc6-liveStatus" aria-live="polite" aria-atomic="true">Firebase Auth와 FetchDoc 관리자 세션을 준비하고 있습니다.</p>
+        </div>
+      </section>
+
+      <section class="view-section" id="view-uc7" lang="en-US">
+        <div class="uc7-shell">
+          <button type="button" class="uc7-admin-unfold-btn" id="uc7-adminUnfoldBtn" title="Show Studio & Demo Controls" aria-label="Show Studio Controls" hidden>
+            <span class="material-symbols-outlined" aria-hidden="true">tune</span>
+            <span>Studio Controls</span>
+          </button>
+
+          <header class="uc7-admin-bar" id="uc7-adminBar">
+            <div class="uc7-header-copy">
+              <span class="uc7-eyebrow">A2UI v1.0 · LG B2B</span>
+              <h1>LG North America B2B A2UI Studio</h1>
+            </div>
+            <div class="uc7-header-controls">
+              <div class="uc7-auth-strip" id="uc7-authStrip">
+                <span class="uc7-auth-pill">
+                  <span class="uc7-auth-dot" aria-hidden="true"></span>
+                  <span class="uc7-auth-badge" id="uc7-authBadge">Local Preset</span>
+                </span>
+                <button type="button" class="uc7-auth-btn" id="uc7-signInBtn" hidden>Sign in</button>
+              </div>
+              <div class="uc7-mode-switch" role="group" aria-label="Execution Mode">
+                <button type="button" class="uc7-mode-btn is-active" id="uc7-modePresetBtn">Local Preset</button>
+                <button type="button" class="uc7-mode-btn" id="uc7-modeLiveBtn">Live OCI FastAPI</button>
+              </div>
+              <label class="uc7-reasoning-wrap" title="Azure OpenAI reasoning effort (lower = faster live streaming)">
+                <span>Reasoning</span>
+                <select id="uc7-reasoningSelect" class="uc7-reasoning-select">
+                  <option value="minimal">Minimal (Fastest)</option>
+                  <option value="low" selected>Low (Balanced)</option>
+                  <option value="medium">Medium (Deep)</option>
+                </select>
+              </label>
+              <label class="uc7-live-skulytics-toggle" title="Cache-First SQLite (332 LG + 195 Competitor SKUs). Enable to fetch unlisted SKUs live from Skulytics v3 and persist to SQLite.">
+                <input type="checkbox" id="uc7-liveSkulyticsCheck" />
+                <span>Live Skulytics</span>
+              </label>
+              <button type="button" class="uc7-inspector-toggle" id="uc7-inspectorToggleBtn" title="Toggle Live A2UI Stream Inspector">&lt;/&gt; Stream</button>
+              <button type="button" class="uc7-admin-fold-btn" id="uc7-adminFoldBtn" title="Fold Studio Controls for clean demo presentation" aria-label="Fold Studio Controls">
+                <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
+              </button>
+            </div>
+          </header>
+
+          <div class="uc7-workspace">
+            <aside class="uc7-chat-pane" aria-label="AI Procurement Assistant">
+              <div class="uc7-chat-scroll">
+                <div class="uc7-chat-feed" id="uc7-chatFeed" aria-live="polite"></div>
+              </div>
+
+              <div class="uc7-chat-dock">
+                <details class="uc7-prompts-disclosure" id="uc7-promptsDisclosure">
+                  <summary class="uc7-prompts-summary">+ Example B2B prompts</summary>
+                  <div class="uc7-preset-strip" id="uc7-presetStrip"></div>
+                </details>
+
+                <form class="uc7-chat-form" id="uc7-chatForm">
+                  <textarea class="uc7-chat-input" id="uc7-chatInput" rows="1"
+                    placeholder="Ask about LG models, specs, or quotes..." autocomplete="off"></textarea>
+                  <button type="submit" class="uc7-send-btn" id="uc7-sendBtn" aria-label="Send message" title="Send">
+                    <svg class="uc7-send-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                      <line x1="5" y1="12" x2="19" y2="12"></line>
+                      <polyline points="12 5 19 12 12 19"></polyline>
+                    </svg>
+                  </button>
+                  <button type="button" class="uc7-reset-btn" id="uc7-resetBtn" aria-label="Reset conversation" title="Reset conversation">↻</button>
+                </form>
+                <p class="uc7-status-line" id="uc7-statusLine">Ready</p>
+              </div>
+            </aside>
+
+            <div class="uc7-surface-pane">
+              <div class="uc7-stream-banner" id="uc7-streamBanner" aria-live="polite">
+                <div class="uc7-stream-left">
+                  <span class="uc7-stream-dot" aria-hidden="true"></span>
+                  <span class="uc7-turn-type-badge" id="uc7-turnTypeBadge">Concierge</span>
+                  <span class="uc7-stream-text" id="uc7-streamText">Interactive LG B2B workspace ready</span>
+                </div>
+                <div class="uc7-stream-right">
+                  <span class="uc7-stream-meta" id="uc7-streamMeta">0 blocks</span>
+                  <button type="button" class="uc7-mini-stream-btn" id="uc7-streamToggleMiniBtn" title="Toggle Live A2UI Stream">&lt;/&gt;</button>
+                </div>
+              </div>
+
+              <div class="uc7-canvas-stage" id="uc7-canvasStage">
+                <div class="uc7-surface-scroll">
+                  <div class="uc7-surface-inner">
+                    <div class="uc7-surface-host a2ui-light" id="uc7-surfaceHost"></div>
+
+                    <div class="uc7-stream-skeleton" id="uc7-streamSkeleton" hidden aria-hidden="true">
+                      <div class="uc7-skel-card">
+                        <div class="uc7-skel-line is-short"></div>
+                        <div class="uc7-skel-line is-wide"></div>
+                        <div class="uc7-skel-line is-mid"></div>
+                      </div>
+                      <div class="uc7-skel-card">
+                        <div class="uc7-skel-line is-mid"></div>
+                        <div class="uc7-skel-line is-wide"></div>
+                      </div>
+                    </div>
+
+                    <div class="uc7-output-actions" aria-label="Export Current Workspace">
+                      <button type="button" class="uc7-icon-action-btn" id="uc7-copyEmailBtn" aria-label="Copy for Email" title="Copy current UI as Gmail/Outlook-safe HTML">
+                        <span class="material-symbols-outlined" aria-hidden="true">mail</span>
+                      </button>
+                      <button type="button" class="uc7-icon-action-btn" id="uc7-exportHtmlBtn" aria-label="Export Quick Page" title="Export Standalone Quick Page (.html)">
+                        <span class="material-symbols-outlined" aria-hidden="true">download</span>
+                      </button>
+                    </div>
+                  </div>
+                </div>
+
+                <aside class="uc7-inspector-drawer" id="uc7-inspectorDrawer" hidden aria-label="Live A2UI Protocol Stream">
+                  <div class="uc7-inspector-tabs">
+                    <button type="button" class="uc7-inspector-tab is-active" data-uc7-tab="stream">Live Stream</button>
+                    <button type="button" class="uc7-inspector-tab" data-uc7-tab="messages">Messages</button>
+                    <button type="button" class="uc7-inspector-tab" data-uc7-tab="datamodel">DataModel</button>
+                    <button type="button" class="uc7-inspector-tab" data-uc7-tab="actions">Actions</button>
+                  </div>
+                  <pre class="uc7-inspector-output" id="uc7-inspectorOutput">Waiting for stream...</pre>
+                </aside>
+              </div>
+            </div>
+          </div>
+        </div>
+
+        <div class="uc7-image-modal" id="uc7-imageModal" hidden role="dialog" aria-modal="true" aria-label="Product image preview">
+          <div class="uc7-image-modal-card">
+            <div class="uc7-image-modal-head">
+              <span class="uc7-image-modal-title" id="uc7-imageModalTitle">Product Image</span>
+              <button type="button" class="uc7-image-modal-close" id="uc7-imageModalCloseBtn" aria-label="Close image preview">×</button>
+            </div>
+            <div class="uc7-image-modal-stage">
+              <img id="uc7-imageModalImg" alt="" />
+            </div>
+            <div class="uc7-image-modal-foot">
+              <span class="uc7-image-modal-hint">Click outside or press Esc to close</span>
+              <a class="uc7-image-modal-link" id="uc7-imageModalOriginalLink" href="#" target="_blank" rel="noopener noreferrer">Open Original ↗</a>
+            </div>
+          </div>
         </div>
       </section>
     </main>

@@ -1,0 +1,9 @@
+{
+  "permsetAssignments": {
+    "assignments": {
+      "salesforceapp_Access": {
+        "assignee": "currentUser"
+      }
+    }
+  }
+}

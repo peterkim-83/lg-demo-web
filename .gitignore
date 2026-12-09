@@ -65,5 +65,17 @@ node_modules/
 # dotenv environment variables file
 .env
 
+# local secret configs (never commit)
+.secrets/
+
 # dataconnect generated files
 .dataconnect
+
+# Python caches & backups
+__pycache__/
+*.py[cod]
+.pytest_cache/
+*.bak
+
+# Salesforce UIBundle compiled output (rebuilt via npm run build before sf deploy)
+salesforce-app/force-app/main/default/uiBundles/*/dist/
