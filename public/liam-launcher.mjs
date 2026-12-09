@@ -6,8 +6,10 @@ const endpoint = 'https://api.peter-n8n.duckdns.org/uc3/liam/calls';
 const tavusStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/start';
 const tavusEndEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/end';
 const simliStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/simli/sessions/start';
+const talkingAvatarStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/talking-avatar/sessions/start';
 const TAVUS_START_TIMEOUT_MS = 8000;
 const SIMLI_START_TIMEOUT_MS = 10000;
+const TALKING_AVATAR_START_TIMEOUT_MS = 10000;
 
 export function initLiamLauncher(login, setStatus) {
   let authReady;
@@ -125,6 +127,44 @@ export function initLiamLauncher(login, setStatus) {
               clearTimeout(sTimer);
               if (timedOut) return;
               resolveRace({ payload: null, error: err?.message || 'Simli 아바타 연결에 실패했습니다.' });
+            }
+          );
+        });
+      }
+
+      if (targetProvider === 'talking-avatar') {
+        const timeoutMs = TALKING_AVATAR_START_TIMEOUT_MS;
+        let timedOut = false;
+        const startPromise = fetch(talkingAvatarStartEndpoint, {
+          method: 'POST',
+          cache: 'no-store',
+          headers: { Authorization: 'Bearer ' + token, 'Content-Type': 'application/json' },
+          body: JSON.stringify({ characters }),
+        }).then(async response => {
+          if (!response.ok) {
+            if (response.status === 404 || response.status === 503) {
+              throw new Error('Talking Avatar 서버 설정이 없어 음성 전용으로 진행합니다.');
+            }
+            throw new Error('Talking Avatar 연결 실패 (' + response.status + ')');
+          }
+          return response.json();
+        });
+
+        return new Promise(resolveRace => {
+          const taTimer = setTimeout(() => {
+            timedOut = true;
+            resolveRace({ payload: null, error: 'Talking Avatar 연결 시간이 초과되어 음성 전용으로 진행합니다.' });
+          }, timeoutMs);
+          startPromise.then(
+            payload => {
+              clearTimeout(taTimer);
+              if (timedOut) return;
+              resolveRace({ payload, error: null });
+            },
+            err => {
+              clearTimeout(taTimer);
+              if (timedOut) return;
+              resolveRace({ payload: null, error: err?.message || 'Talking Avatar 연결에 실패했습니다.' });
             }
           );
         });
@@ -293,6 +333,8 @@ export function initLiamLauncher(login, setStatus) {
             const tavusError = provider === 'tavus' ? avatarError : null;
             const simliPayload = provider === 'simli' ? avatarPayload : null;
             const simliError = provider === 'simli' ? avatarError : null;
+            const talkingAvatarPayload = provider === 'talking-avatar' ? avatarPayload : null;
+            const talkingAvatarError = provider === 'talking-avatar' ? avatarError : null;
 
             if (controller.signal.aborted || child.closed || callClosed) {
               callClosed = true;
@@ -313,6 +355,8 @@ export function initLiamLauncher(login, setStatus) {
                 tavusError,
                 simli: simliPayload,
                 simliError,
+                talkingAvatar: talkingAvatarPayload,
+                talkingAvatarError,
               },
             }, location.origin);
           } catch (e) { if (!controller.signal.aborted) fail(e.message); }

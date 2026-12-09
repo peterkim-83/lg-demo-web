@@ -1,0 +1,299 @@
+import test from 'node:test';
+import assert from 'node:assert/strict';
+import { readFile } from 'node:fs/promises';
+import {
+  TALKING_AVATAR_CHUNK_SAMPLES,
+  TALKING_AVATAR_SAMPLE_RATE,
+  encodeTalkingAvatarAudioFrame,
+  hasAnyTalkingAvatarSession,
+} from '../public/uc3-talking-avatar-helpers.mjs';
+import { createTalkingAvatarBridge } from '../public/uc3-talking-avatar-bridge.mjs';
+import { normalizeAvatarProvider } from '../public/uc3-simli-helpers.mjs';
+
+test('encodeTalkingAvatarAudioFrame, hasAnyTalkingAvatarSession, and normalizeAvatarProvider work accurately', () => {
+  assert.equal(normalizeAvatarProvider('talking-avatar', false), 'talking-avatar');
+  assert.equal(normalizeAvatarProvider('TALKING-AVATAR', false), 'talking-avatar');
+
+  assert.equal(encodeTalkingAvatarAudioFrame(null).length, 0);
+  assert.equal(encodeTalkingAvatarAudioFrame(new Int16Array(0)).length, 0);
+
+  const pcm = Int16Array.from([0x0102, -1]);
+  const frame = encodeTalkingAvatarAudioFrame(pcm, 24000, 0);
+  assert.equal(frame.length, 16);
+  const view = new DataView(frame.buffer, frame.byteOffset, frame.byteLength);
+  assert.equal(view.getFloat64(0, true), 0);
+  assert.equal(view.getUint32(8, true), 24000);
+  assert.deepEqual([...frame.subarray(12)], [0x02, 0x01, 0xff, 0xff]);
+
+  assert.equal(hasAnyTalkingAvatarSession({ sessions: { liam: { wsUrl: 'wss://example/ws/liam' }, sarah: null } }), true);
+  assert.equal(hasAnyTalkingAvatarSession({ sessions: { liam: null, sarah: { wsUrl: 'wss://example/ws/sarah' } } }), true);
+  assert.equal(hasAnyTalkingAvatarSession({ sessions: { liam: null, sarah: null } }), false);
+  assert.equal(hasAnyTalkingAvatarSession(null), false);
+});
+
+function createMockVideoElement() {
+  return {
+    muted: true,
+    playsInline: true,
+    srcObject: null,
+    playCalls: 0,
+    play() {
+      this.playCalls += 1;
+      return Promise.resolve();
+    },
+  };
+}
+
+test('createTalkingAvatarBridge handles WebRTC negotiation, PCM streaming, clear, republished, Sarah handoff, and Liam stop', async () => {
+  const createdWorkletOpts = [];
+  const workletPosts = [];
+  let workletInstance = null;
+  const origAudioWorkletNode = globalThis.AudioWorkletNode;
+  const origMediaStream = globalThis.MediaStream;
+
+  globalThis.AudioWorkletNode = class MockAudioWorkletNode {
+    constructor(_ctx, _name, options) {
+      createdWorkletOpts.push(options);
+      this.port = {
+        onmessage: null,
+        postMessage(msg) {
+          workletPosts.push(msg);
+        },
+      };
+      workletInstance = this;
+    }
+    connect() {}
+    disconnect() {}
+  };
+  globalThis.MediaStream = class MockMediaStream {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+  };
+
+  const sockets = [];
+  const peerConnections = [];
+
+  class MockPeerConnection {
+    constructor(config) {
+      this.config = config;
+      this.ontrack = null;
+      this.onconnectionstatechange = null;
+      this.connectionState = 'new';
+      this.remoteDescription = null;
+      this.localDescription = null;
+      this.closed = false;
+      peerConnections.push(this);
+    }
+    async setRemoteDescription(desc) {
+      this.remoteDescription = desc;
+    }
+    async createAnswer() {
+      return { type: 'answer', sdp: 'v=0-answer-sdp' };
+    }
+    async setLocalDescription(desc) {
+      this.localDescription = desc;
+    }
+    close() {
+      this.closed = true;
+    }
+  }
+
+  class MockWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.readyState = 1; // OPEN
+      this.binaryType = 'blob';
+      this.sent = [];
+      this.closedWith = null;
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+      this.pcIndex = peerConnections.length;
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.onmessage?.({ data: JSON.stringify({ type: 'ready', width: 832, height: 468, audio: true }) });
+      });
+    }
+    send(payload) {
+      this.sent.push(payload);
+      if (typeof payload === 'string') {
+        const msg = JSON.parse(payload);
+        if (msg.type === 'view') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({ type: 'view_offer', id: msg.id, viewId: 'v-1', sdp: 'v=0-offer-sdp' }),
+            });
+          });
+        } else if (msg.type === 'view_answer') {
+          queueMicrotask(() => {
+            this.onmessage?.({
+              data: JSON.stringify({ type: 'view_ready', id: msg.id, viewId: msg.viewId }),
+            });
+            const pc = peerConnections.at(-1);
+            pc?.ontrack?.({ track: { kind: 'video', id: 'vid-1' } });
+            pc?.ontrack?.({ track: { kind: 'audio', id: 'aud-1' } });
+          });
+        }
+      }
+    }
+    close(code = 1000) {
+      this.readyState = 3;
+      this.closedWith = code;
+    }
+  }
+
+  const mockAudioContext = {
+    destination: {},
+    audioWorklet: {
+      modules: [],
+      async addModule(url) {
+        this.modules.push(url);
+      },
+    },
+    createGain() {
+      return { gain: { value: 1 }, connect() {}, disconnect() {} };
+    },
+  };
+
+  const videos = { liam: createMockVideoElement(), sarah: createMockVideoElement() };
+  const sessionAudioEl = { muted: false };
+  let sourceConnectCount = 0;
+  let sourceDisconnectCount = 0;
+  const mockAgentSource = {
+    connect() { sourceConnectCount += 1; },
+    disconnect() { sourceDisconnectCount += 1; },
+  };
+  const displaySwitches = [];
+  const timeline = [];
+
+  try {
+    const bridge = await createTalkingAvatarBridge({
+      audioContext: mockAudioContext,
+      sessions: {
+        liam: { wsUrl: 'wss://example/uc3/talking-avatar/ws/liam?ticket=t1', avatarId: 'ava19', sampleRate: 24000 },
+        sarah: null,
+      },
+      videos,
+      sessionAudioElement: sessionAudioEl,
+      syncMode: 'locked',
+      connectTimeoutMs: 200,
+      WebSocketImpl: MockWebSocket,
+      RTCPeerConnectionImpl: MockPeerConnection,
+      onTimelineEvent: (ev, detail) => timeline.push([ev, detail]),
+      onDisplaySwitched: (from, to) => displaySwitches.push([from, to]),
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 35));
+
+    assert.equal(mockAudioContext.audioWorklet.modules[0], './uc3-pcm-worklet.js');
+    assert.deepEqual(createdWorkletOpts[0], {
+      processorOptions: {
+        targetSampleRate: TALKING_AVATAR_SAMPLE_RATE,
+        chunkSamples: TALKING_AVATAR_CHUNK_SAMPLES,
+      },
+    });
+    assert.equal(sockets.length, 1);
+    const liamWs = sockets[0];
+    const liamPc1 = peerConnections[0];
+    assert.equal(liamPc1.remoteDescription.sdp, 'v=0-offer-sdp');
+    assert.equal(liamPc1.localDescription.sdp, 'v=0-answer-sdp');
+
+    let state = bridge.getState();
+    assert.equal(state.slots.liam, 'ready');
+    assert.equal(state.slots.sarah, 'unavailable');
+    assert.equal(state.hasAudio.liam, true);
+
+    // Locked vs low-latency audio routing
+    bridge.syncAgentSource(mockAgentSource);
+    assert.equal(sourceConnectCount, 1);
+    assert.equal(sessionAudioEl.muted, true);
+    assert.equal(videos.liam.muted, false);
+
+    bridge.setSyncMode('low-latency');
+    assert.equal(sessionAudioEl.muted, false);
+    assert.equal(videos.liam.muted, true);
+
+    bridge.setSyncMode('locked');
+    assert.equal(sessionAudioEl.muted, true);
+    assert.equal(videos.liam.muted, false);
+
+    // PCM16 binary frame forwarding + silence tail + clear
+    bridge.setUltravoxStatus('speaking');
+    const pcmChunk = new Int16Array(TALKING_AVATAR_CHUNK_SAMPLES).fill(900);
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcmChunk.buffer, rms: 0.05 } });
+    const binarySent = liamWs.sent.filter(item => item instanceof Uint8Array);
+    assert.equal(binarySent.length, 1);
+    assert.equal(binarySent[0].length, 12 + TALKING_AVATAR_CHUNK_SAMPLES * 2);
+
+    bridge.setUltravoxStatus('listening');
+    const binarySentAfterDone = liamWs.sent.filter(item => item instanceof Uint8Array);
+    assert.equal(binarySentAfterDone.length, 2);
+    assert.equal(binarySentAfterDone[1].length, 12 + 2400 * 2);
+
+    bridge.setUltravoxStatus('speaking');
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcmChunk.buffer, rms: 0.05 } });
+    bridge.interrupt();
+    assert.ok(liamWs.sent.some(item => typeof item === 'string' && JSON.parse(item).type === 'clear'));
+    assert.deepEqual(workletPosts.at(-1), { type: 'reset' });
+
+    // Republished triggers clean WebRTC renegotiation
+    liamWs.onmessage({ data: JSON.stringify({ type: 'republished' }) });
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal(liamPc1.closed, true);
+    assert.equal(peerConnections.length, 2);
+
+    // On-demand Sarah start + graceful switch + stop Liam
+    bridge.startCharacter('sarah', {
+      wsUrl: 'wss://example/uc3/talking-avatar/ws/sarah?ticket=t2',
+      avatarId: 'ava7',
+      sampleRate: 24000,
+    });
+    await new Promise(resolve => setTimeout(resolve, 35));
+    assert.equal(sockets.length, 2);
+    const sarahWs = sockets[1];
+    assert.equal(bridge.getState().slots.sarah, 'ready');
+
+    bridge.setActiveCharacter('sarah', { graceful: true, drainMs: 25 });
+    await new Promise(resolve => setTimeout(resolve, 40));
+    assert.equal(bridge.getState().activeCharacter, 'sarah');
+    assert.deepEqual(displaySwitches, [['liam', 'sarah']]);
+
+    await bridge.stopCharacter('liam');
+    assert.equal(liamWs.closedWith, 1000);
+    assert.equal(bridge.getState().slots.liam, 'ended');
+    assert.equal(videos.liam.srcObject, null);
+
+    // Sarah receives subsequent audio frames cleanly
+    bridge.setUltravoxStatus('speaking');
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcmChunk.buffer, rms: 0.05 } });
+    assert.equal(sarahWs.sent.filter(item => item instanceof Uint8Array).length, 1);
+
+    await bridge.dispose();
+    assert.equal(sarahWs.closedWith, 1000);
+    assert.equal(sessionAudioEl.muted, false);
+    assert.equal(sourceDisconnectCount, 1);
+    assert.ok(timeline.some(([ev]) => ev === 'talking_avatar_slot_ready'));
+  } finally {
+    globalThis.AudioWorkletNode = origAudioWorkletNode;
+    globalThis.MediaStream = origMediaStream;
+  }
+});
+
+test('static contracts: Talking Avatar UI checkbox, no lead leakage, and bridge exports', async () => {
+  const [indexHtml, leadsSrc, bridgeSrc, launcherSrc, callSrc] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/liam-leads.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc3-talking-avatar-bridge.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/liam-launcher.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/liam-call.mjs', import.meta.url), 'utf8'),
+  ]);
+
+  assert.match(indexHtml, /name="useTalkingAvatar"/);
+  assert.doesNotMatch(leadsSrc, /useTalkingAvatar|talkingAvatar/i);
+  assert.match(bridgeSrc, /startCharacter\(/);
+  assert.match(bridgeSrc, /stopCharacter\(/);
+  assert.match(bridgeSrc, /type:\s*'clear'/);
+  assert.match(launcherSrc, /\/uc3\/talking-avatar\/sessions\/start/);
+  assert.match(callSrc, /createTalkingAvatarBridge/);
+});

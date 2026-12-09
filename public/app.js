@@ -574,15 +574,20 @@ Customer: Thank you. Goodbye.`
   const readLead = initLeadForm(leadForm);
   const useTavusInput = leadForm.elements.useTavusAvatar;
   const useSimliInput = leadForm.elements.useSimliAvatar;
+  const useTalkingInput = leadForm.elements.useTalkingAvatar;
 
-  useTavusInput?.addEventListener('change', () => {
-    if (useTavusInput.checked && useSimliInput) useSimliInput.checked = false;
-  });
-  useSimliInput?.addEventListener('change', () => {
-    if (useSimliInput.checked && useTavusInput) useTavusInput.checked = false;
-  });
+  const avatarCheckboxes = [useTavusInput, useSimliInput, useTalkingInput].filter(Boolean);
+  for (const inputEl of avatarCheckboxes) {
+    inputEl.addEventListener('change', () => {
+      if (!inputEl.checked) return;
+      for (const otherEl of avatarCheckboxes) {
+        if (otherEl !== inputEl) otherEl.checked = false;
+      }
+    });
+  }
 
   function getSelectedAvatarProvider() {
+    if (useTalkingInput?.checked) return 'talking-avatar';
     if (useSimliInput?.checked) return 'simli';
     if (useTavusInput?.checked) return 'tavus';
     return 'none';
@@ -867,11 +872,13 @@ Customer: Thank you. Goodbye.`
       uc3Start.disabled = true;
       clearUC3LogView();
       activeUc3SessionSeq = ++uc3SessionSeq;
-      uc3StatusText.textContent = avatarProvider === 'simli'
-        ? '통화 창에서 마이크 및 Simli 아바타를 준비하고 있습니다.'
-        : (useAvatar
-          ? '통화 창에서 마이크 및 Tavus 아바타를 준비하고 있습니다.'
-          : '통화 창에서 마이크를 준비하고 있습니다.');
+      uc3StatusText.textContent = avatarProvider === 'talking-avatar'
+        ? '통화 창에서 마이크 및 Talking Avatar를 준비하고 있습니다.'
+        : (avatarProvider === 'simli'
+          ? '통화 창에서 마이크 및 Simli 아바타를 준비하고 있습니다.'
+          : (useAvatar
+            ? '통화 창에서 마이크 및 Tavus 아바타를 준비하고 있습니다.'
+            : '통화 창에서 마이크를 준비하고 있습니다.'));
       try {
         const result = await launcher.call(lead, id => { currentCallId = id; }, {
           useAvatar,

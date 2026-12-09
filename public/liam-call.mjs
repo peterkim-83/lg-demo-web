@@ -8,6 +8,8 @@ import {
 import { createTavusBridge } from './uc3-tavus-bridge.mjs';
 import { createSimliBridge } from './uc3-simli-bridge.mjs';
 import { hasAnySimliSession, normalizeAvatarProvider } from './uc3-simli-helpers.mjs';
+import { createTalkingAvatarBridge } from './uc3-talking-avatar-bridge.mjs';
+import { hasAnyTalkingAvatarSession } from './uc3-talking-avatar-helpers.mjs';
 import { createCallToneController } from './uc3-call-tones.mjs';
 
 const CHARACTER_META = {
@@ -121,7 +123,9 @@ unlockBtn.onclick = async () => {
 function renderSyncModeButton() {
   if (!syncModeBtn) return;
   const locked = syncMode === 'locked';
-  const providerLabel = activeAvatarProvider === 'simli' ? 'Simli' : 'Tavus';
+  const providerLabel = activeAvatarProvider === 'simli'
+    ? 'Simli'
+    : (activeAvatarProvider === 'talking-avatar' ? 'Talking Avatar' : 'Tavus');
   syncModeBtn.classList.toggle('is-locked', locked);
   syncModeBtn.textContent = locked ? '완벽 싱크' : '저지연';
   syncModeBtn.title = locked
@@ -399,7 +403,7 @@ window.addEventListener('message', async event => {
   received = true;
 
   const payload = typeof event.data.detail === 'string'
-    ? { joinUrl: event.data.detail, customerName: '', useAvatar: false, avatarProvider: 'none', tavus: null, tavusError: null, simli: null, simliError: null }
+    ? { joinUrl: event.data.detail, customerName: '', useAvatar: false, avatarProvider: 'none', tavus: null, tavusError: null, simli: null, simliError: null, talkingAvatar: null, talkingAvatarError: null }
     : (event.data.detail || {});
 
   activeAvatarProvider = normalizeAvatarProvider(payload.avatarProvider, Boolean(payload.useAvatar));
@@ -632,6 +636,21 @@ window.addEventListener('message', async event => {
           }).then(attachReadyBridge).catch(err => handleBridgeInitError('simli', err));
         } else {
           fallbackOverrideMessage = payload.simliError || '음성 전용 모드로 통화 중';
+          latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'fallback', sarah: 'fallback' } };
+          renderAvatarStage();
+        }
+      } else if (activeAvatarProvider === 'talking-avatar') {
+        if (hasAnyTalkingAvatarSession(payload.talkingAvatar)) {
+          createTalkingAvatarBridge({
+            audioContext,
+            sessions: payload.talkingAvatar.sessions,
+            videos: { liam: videoLiam, sarah: videoSarah },
+            sessionAudioElement: session.audioElement,
+            syncMode,
+            ...bridgeCallbacks,
+          }).then(attachReadyBridge).catch(err => handleBridgeInitError('talking-avatar', err));
+        } else {
+          fallbackOverrideMessage = payload.talkingAvatarError || '음성 전용 모드로 통화 중';
           latestBridgeState = { activeCharacter: 'liam', slots: { liam: 'fallback', sarah: 'fallback' } };
           renderAvatarStage();
         }

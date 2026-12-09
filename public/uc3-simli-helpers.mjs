@@ -3,7 +3,12 @@ export const SIMLI_CHUNK_SAMPLES = 640;
 
 export function normalizeAvatarProvider(avatarProvider, useAvatar = false) {
   const normalized = String(avatarProvider || '').trim().toLowerCase();
-  if (normalized === 'tavus' || normalized === 'simli' || normalized === 'none') {
+  if (
+    normalized === 'tavus' ||
+    normalized === 'simli' ||
+    normalized === 'talking-avatar' ||
+    normalized === 'none'
+  ) {
     return normalized;
   }
   return useAvatar ? 'tavus' : 'none';

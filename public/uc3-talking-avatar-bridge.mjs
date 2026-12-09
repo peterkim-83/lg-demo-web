@@ -1,0 +1,644 @@
+import { shouldForwardEchoChunk } from './uc3-tavus-helpers.mjs';
+import {
+  TALKING_AVATAR_CHUNK_SAMPLES,
+  TALKING_AVATAR_SAMPLE_RATE,
+  encodeTalkingAvatarAudioFrame,
+} from './uc3-talking-avatar-helpers.mjs';
+
+const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+
+export async function createTalkingAvatarBridge({
+  audioContext,
+  sessions,
+  videos,
+  sessionAudioElement = null,
+  syncMode: initialSyncMode = 'locked',
+  connectTimeoutMs = 25000,
+  WebSocketImpl = globalThis.WebSocket,
+  RTCPeerConnectionImpl = globalThis.RTCPeerConnection,
+  onStateChange,
+  onTimelineEvent,
+  onDisplaySwitched,
+}) {
+  if (typeof WebSocketImpl !== 'function') {
+    throw new Error('WebSocket is unavailable');
+  }
+  if (typeof RTCPeerConnectionImpl !== 'function') {
+    throw new Error('RTCPeerConnection is unavailable');
+  }
+
+  await audioContext.audioWorklet.addModule('./uc3-pcm-worklet.js');
+
+  const workletNode = new AudioWorkletNode(audioContext, 'uc3-pcm-processor', {
+    processorOptions: {
+      targetSampleRate: TALKING_AVATAR_SAMPLE_RATE,
+      chunkSamples: TALKING_AVATAR_CHUNK_SAMPLES,
+    },
+  });
+  const silentGain = audioContext.createGain();
+  silentGain.gain.value = 0;
+  workletNode.connect(silentGain);
+  silentGain.connect(audioContext.destination);
+
+  const silenceTailSamples = Math.round((TALKING_AVATAR_SAMPLE_RATE * 100) / 1000);
+  const silenceTailFrame = encodeTalkingAvatarAudioFrame(
+    new Int16Array(silenceTailSamples),
+    TALKING_AVATAR_SAMPLE_RATE,
+    0
+  );
+
+  function createEmptySlot(sessionInfo) {
+    return {
+      status: sessionInfo?.wsUrl ? 'connecting' : 'unavailable',
+      ws: null,
+      pc: null,
+      wsUrl: sessionInfo?.wsUrl || null,
+      avatarId: sessionInfo?.avatarId || null,
+      sampleRate: Number(sessionInfo?.sampleRate) || TALKING_AVATAR_SAMPLE_RATE,
+      ready: false,
+      joined: false,
+      videoTrack: null,
+      audioTrack: null,
+      connectTimer: null,
+      pendingRequests: new Map(),
+      requestSeq: 0,
+      negotiating: false,
+    };
+  }
+
+  const slotStates = {
+    liam: createEmptySlot(sessions?.liam),
+    sarah: createEmptySlot(sessions?.sarah),
+  };
+
+  let disposed = false;
+  let pcmCharacter = 'liam';
+  let displayCharacter = 'liam';
+  let displaySwitchTimer = null;
+  let ultravoxStatus = 'idle';
+  let syncMode = initialSyncMode === 'low-latency' ? 'low-latency' : 'locked';
+  let audioEl = sessionAudioElement || null;
+  let currentSourceNode = null;
+  let sentChunkCount = 0;
+
+  function syncAudioOutput() {
+    const activeSlot = slotStates[displayCharacter];
+    const useAvatarAudio = (
+      !disposed &&
+      syncMode === 'locked' &&
+      Boolean(currentSourceNode) &&
+      activeSlot?.status === 'ready' &&
+      Boolean(activeSlot.audioTrack)
+    );
+    if (audioEl) {
+      audioEl.muted = useAvatarAudio;
+    }
+    for (const character of ['liam', 'sarah']) {
+      const videoEl = videos?.[character];
+      if (!videoEl) continue;
+      videoEl.muted = !(useAvatarAudio && character === displayCharacter);
+      if (useAvatarAudio && character === displayCharacter && videoEl.srcObject) {
+        videoEl.play?.().catch?.(() => {});
+      }
+    }
+  }
+
+  function refreshMediaStream(character) {
+    const slot = slotStates[character];
+    const videoEl = videos?.[character];
+    if (!videoEl) return;
+    const tracks = [slot.videoTrack, slot.audioTrack].filter(Boolean);
+    if (tracks.length === 0) {
+      videoEl.srcObject = null;
+      return;
+    }
+    videoEl.playsInline = true;
+    videoEl.srcObject = typeof MediaStream === 'function' ? new MediaStream(tracks) : { tracks };
+    videoEl.play?.().catch?.(() => {});
+  }
+
+  function getSnapshot() {
+    return {
+      activeCharacter: displayCharacter,
+      pcmCharacter,
+      syncMode,
+      slots: {
+        liam: slotStates.liam.status,
+        sarah: slotStates.sarah.status,
+      },
+      hasAudio: {
+        liam: Boolean(slotStates.liam.audioTrack),
+        sarah: Boolean(slotStates.sarah.audioTrack),
+      },
+    };
+  }
+
+  function emitState() {
+    syncAudioOutput();
+    onStateChange?.(getSnapshot());
+  }
+
+  function sendPcmChunk(int16Array) {
+    const slot = slotStates[pcmCharacter];
+    if (!slot?.joined || !slot.ws || slot.ws.readyState !== 1) return;
+    const frame = encodeTalkingAvatarAudioFrame(int16Array, slot.sampleRate, 0);
+    if (frame.length === 0) return;
+    sentChunkCount += 1;
+    if (sentChunkCount === 1) {
+      onTimelineEvent?.('talking_avatar_utterance_first_chunk', {
+        character: pcmCharacter,
+        byteLength: frame.length,
+      });
+    }
+    try {
+      slot.ws.send(frame);
+    } catch (err) {
+      console.warn('[uc3-talking-avatar] ws.send audio failed:', err);
+    }
+  }
+
+  function finishUtterance() {
+    const slot = slotStates[pcmCharacter];
+    if (sentChunkCount <= 0) {
+      sentChunkCount = 0;
+      return;
+    }
+    if (slot?.joined && slot.ws && slot.ws.readyState === 1) {
+      try {
+        slot.ws.send(silenceTailFrame);
+        onTimelineEvent?.('talking_avatar_utterance_done', {
+          character: pcmCharacter,
+          chunks: sentChunkCount,
+        });
+      } catch (err) {
+        console.warn('[uc3-talking-avatar] ws.send silence tail failed:', err);
+      }
+    }
+    sentChunkCount = 0;
+  }
+
+  function interrupt(targetCharacter = pcmCharacter) {
+    const slot = slotStates[targetCharacter];
+    const shouldSend = Boolean(
+      slot?.joined &&
+      slot.ws &&
+      slot.ws.readyState === 1 &&
+      (sentChunkCount > 0 || ultravoxStatus === 'speaking')
+    );
+    if (shouldSend) {
+      try {
+        slot.ws.send(JSON.stringify({ type: 'clear' }));
+        onTimelineEvent?.('talking_avatar_interrupt', {
+          character: targetCharacter,
+          chunks: sentChunkCount,
+        });
+      } catch (err) {
+        console.warn('[uc3-talking-avatar] clear failed:', err);
+      }
+    }
+    if (targetCharacter === pcmCharacter) {
+      try {
+        workletNode.port.postMessage({ type: 'reset' });
+      } catch {}
+      sentChunkCount = 0;
+    }
+  }
+
+  workletNode.port.onmessage = event => {
+    if (disposed || event.data?.type !== 'chunk') return;
+    const slot = slotStates[pcmCharacter];
+    if (!slot?.joined || slot.status !== 'ready') return;
+
+    const rms = Number(event.data.rms) || 0;
+    if (!shouldForwardEchoChunk({ ultravoxStatus, rms, sentChunkCount })) return;
+    sendPcmChunk(new Int16Array(event.data.pcm));
+  };
+
+  function rejectPendingRequests(slot, err) {
+    for (const entry of slot.pendingRequests.values()) {
+      clearTimeout(entry.timer);
+      entry.reject(err);
+    }
+    slot.pendingRequests.clear();
+  }
+
+  function sendWsRequest(slot, payload) {
+    if (!slot.ws || slot.ws.readyState !== 1) {
+      return Promise.reject(new Error('Talking Avatar WebSocket is not open'));
+    }
+    const id = `r${++slot.requestSeq}`;
+    return new Promise((resolve, reject) => {
+      const timer = setTimeout(() => {
+        slot.pendingRequests.delete(id);
+        reject(new Error(`Talking Avatar request timed out (${payload.type})`));
+      }, 15000);
+      slot.pendingRequests.set(id, { resolve, reject, timer });
+      try {
+        slot.ws.send(JSON.stringify({ ...payload, id }));
+      } catch (err) {
+        clearTimeout(timer);
+        slot.pendingRequests.delete(id);
+        reject(err);
+      }
+    });
+  }
+
+  async function stopSlotResources(slot, nextStatus = 'ended') {
+    if (slot.connectTimer !== null) {
+      clearTimeout(slot.connectTimer);
+      slot.connectTimer = null;
+    }
+    rejectPendingRequests(slot, new Error('Session closed'));
+    slot.ready = false;
+    slot.joined = false;
+    slot.negotiating = false;
+    slot.videoTrack = null;
+    slot.audioTrack = null;
+
+    const pc = slot.pc;
+    slot.pc = null;
+    if (pc) {
+      try { pc.ontrack = null; } catch {}
+      try { pc.onconnectionstatechange = null; } catch {}
+      try { pc.close(); } catch {}
+    }
+
+    const ws = slot.ws;
+    slot.ws = null;
+    if (ws) {
+      try { ws.onopen = null; } catch {}
+      try { ws.onmessage = null; } catch {}
+      try { ws.onerror = null; } catch {}
+      try { ws.onclose = null; } catch {}
+      try { ws.close(1000); } catch {}
+    }
+
+    if (!disposed && slot.status !== 'unavailable' && nextStatus) {
+      slot.status = nextStatus;
+    }
+  }
+
+  async function negotiateWebRtc(character, slot) {
+    if (disposed || !slot.ws || slot.ws.readyState !== 1 || slot.negotiating) return;
+    slot.negotiating = true;
+    const prevPc = slot.pc;
+    if (prevPc) {
+      slot.pc = null;
+      try { prevPc.ontrack = null; } catch {}
+      try { prevPc.onconnectionstatechange = null; } catch {}
+      try { prevPc.close(); } catch {}
+    }
+    try {
+      const pc = new RTCPeerConnectionImpl({ iceServers: DEFAULT_ICE_SERVERS });
+      slot.pc = pc;
+      pc.ontrack = ev => {
+        if (disposed || slot.pc !== pc || !ev?.track) return;
+        if (ev.track.kind === 'video') {
+          slot.videoTrack = ev.track;
+          slot.joined = true;
+          slot.status = 'ready';
+          if (slot.connectTimer !== null) {
+            clearTimeout(slot.connectTimer);
+            slot.connectTimer = null;
+          }
+          refreshMediaStream(character);
+          onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'video' });
+          emitState();
+        } else if (ev.track.kind === 'audio') {
+          slot.audioTrack = ev.track;
+          refreshMediaStream(character);
+          onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'audio' });
+          emitState();
+        }
+      };
+      pc.onconnectionstatechange = () => {
+        if (disposed || slot.pc !== pc) return;
+        if (pc.connectionState === 'failed' && slot.ready && slot.ws?.readyState === 1) {
+          void negotiateWebRtc(character, slot);
+        }
+      };
+
+      const offer = await sendWsRequest(slot, { type: 'view' });
+      if (disposed || slot.pc !== pc) return;
+      await pc.setRemoteDescription({ type: 'offer', sdp: offer.sdp });
+      const answer = await pc.createAnswer();
+      await pc.setLocalDescription(answer);
+      if (disposed || slot.pc !== pc) return;
+      await sendWsRequest(slot, {
+        type: 'view_answer',
+        viewId: offer.viewId,
+        sdp: pc.localDescription?.sdp || answer?.sdp,
+      });
+    } catch (err) {
+      console.warn(`[uc3-talking-avatar] WebRTC negotiation failed (${character}):`, err);
+      if (!disposed && slot.status !== 'ended') {
+        onTimelineEvent?.('talking_avatar_slot_error', {
+          character,
+          reason: String(err?.message || err || 'negotiation_failed'),
+        });
+        await stopSlotResources(slot, 'fallback');
+        refreshMediaStream(character);
+        emitState();
+      }
+    } finally {
+      slot.negotiating = false;
+    }
+  }
+
+  function startCharacterSlot(character, sessionInfo) {
+    if (!sessionInfo?.wsUrl) return;
+    const slot = slotStates[character];
+    slot.wsUrl = sessionInfo.wsUrl;
+    slot.avatarId = sessionInfo.avatarId || slot.avatarId;
+    slot.sampleRate = Number(sessionInfo.sampleRate) || TALKING_AVATAR_SAMPLE_RATE;
+
+    const ws = new WebSocketImpl(sessionInfo.wsUrl);
+    ws.binaryType = 'arraybuffer';
+    slot.ws = ws;
+
+    slot.connectTimer = setTimeout(() => {
+      slot.connectTimer = null;
+      if (disposed || slot.ws !== ws || slot.status === 'ready') return;
+      onTimelineEvent?.('talking_avatar_slot_error', {
+        character,
+        reason: 'Talking Avatar connection timed out',
+      });
+      void stopSlotResources(slot, 'fallback').then(() => {
+        refreshMediaStream(character);
+        emitState();
+      });
+    }, connectTimeoutMs);
+
+    ws.onmessage = ev => {
+      if (disposed || slot.ws !== ws || typeof ev?.data !== 'string') return;
+      let msg;
+      try {
+        msg = JSON.parse(ev.data);
+      } catch {
+        return;
+      }
+      if (!msg || typeof msg !== 'object') return;
+
+      if (msg.id && slot.pendingRequests.has(msg.id)) {
+        const pending = slot.pendingRequests.get(msg.id);
+        slot.pendingRequests.delete(msg.id);
+        clearTimeout(pending.timer);
+        if (msg.type === 'error') {
+          pending.reject(new Error(msg.message || 'Talking Avatar request error'));
+        } else {
+          pending.resolve(msg);
+        }
+        return;
+      }
+
+      if (msg.type === 'ready') {
+        slot.ready = true;
+        void negotiateWebRtc(character, slot);
+      } else if (msg.type === 'republished') {
+        if (slot.ready) {
+          void negotiateWebRtc(character, slot);
+        }
+      } else if (msg.type === 'error') {
+        console.warn(`[uc3-talking-avatar] server error (${character}):`, msg.message);
+        onTimelineEvent?.('talking_avatar_slot_error', {
+          character,
+          reason: String(msg.message || 'server_error'),
+        });
+        void stopSlotResources(slot, 'fallback').then(() => {
+          refreshMediaStream(character);
+          emitState();
+        });
+      }
+    };
+
+    ws.onerror = () => {
+      if (disposed || slot.ws !== ws) return;
+      onTimelineEvent?.('talking_avatar_slot_error', {
+        character,
+        reason: 'WebSocket error',
+      });
+      void stopSlotResources(slot, 'fallback').then(() => {
+        refreshMediaStream(character);
+        emitState();
+      });
+    };
+
+    ws.onclose = () => {
+      if (disposed || slot.ws !== ws) return;
+      const nextStatus = slot.status === 'ready' ? 'ended' : 'fallback';
+      void stopSlotResources(slot, nextStatus).then(() => {
+        refreshMediaStream(character);
+        emitState();
+      });
+    };
+  }
+
+  async function stopCharacterSlot(character) {
+    const slot = slotStates[character];
+    if (!slot) return;
+    await stopSlotResources(slot, 'ended');
+    refreshMediaStream(character);
+  }
+
+  emitState();
+  if (sessions?.liam?.wsUrl) {
+    startCharacterSlot('liam', sessions.liam);
+  }
+  if (sessions?.sarah?.wsUrl) {
+    startCharacterSlot('sarah', sessions.sarah);
+  }
+
+  return {
+    startCharacter(character, sessionInfo) {
+      if (disposed) return;
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      const slot = slotStates[target];
+      if (!sessionInfo?.wsUrl) {
+        slot.status = 'fallback';
+        emitState();
+        return;
+      }
+      if (slot.ws || slot.status === 'ready' || slot.status === 'connecting') {
+        return;
+      }
+      slot.status = 'connecting';
+      emitState();
+      startCharacterSlot(target, sessionInfo);
+    },
+
+    markCharacterFailed(character, reason = 'failed') {
+      if (disposed) return;
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      const slot = slotStates[target];
+      if (slot.status === 'ready' || slot.status === 'ended') return;
+      slot.status = 'fallback';
+      onTimelineEvent?.('talking_avatar_slot_error', {
+        character: target,
+        reason: String(reason || 'failed'),
+      });
+      emitState();
+    },
+
+    async stopCharacter(character) {
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      if (pcmCharacter === target) {
+        interrupt(target);
+      }
+      await stopCharacterSlot(target);
+      emitState();
+    },
+
+    syncAgentSource(agentSourceNode) {
+      if (disposed || agentSourceNode === currentSourceNode) return;
+      if (currentSourceNode) {
+        try { currentSourceNode.disconnect(workletNode); } catch {}
+      }
+      currentSourceNode = agentSourceNode || null;
+      if (currentSourceNode) {
+        try {
+          currentSourceNode.connect(workletNode);
+        } catch (err) {
+          console.warn('[uc3-talking-avatar] agentSourceNode connect failed:', err);
+          currentSourceNode = null;
+        }
+      }
+      syncAudioOutput();
+    },
+
+    attachSessionAudioElement(nextAudioEl) {
+      if (disposed) return;
+      audioEl = nextAudioEl || null;
+      syncAudioOutput();
+    },
+
+    setSyncMode(nextMode) {
+      if (disposed) return;
+      const target = nextMode === 'low-latency' ? 'low-latency' : 'locked';
+      if (target === syncMode) return;
+      syncMode = target;
+      emitState();
+    },
+
+    setUltravoxStatus(nextStatus) {
+      if (disposed) return;
+      const prevStatus = ultravoxStatus;
+      if (
+        prevStatus === 'speaking' &&
+        (nextStatus === 'listening' || nextStatus === 'idle' || nextStatus === 'thinking')
+      ) {
+        finishUtterance();
+      }
+      ultravoxStatus = nextStatus;
+    },
+
+    setActiveCharacter(nextCharacter, { graceful = false, drainMs = 0 } = {}) {
+      if (disposed) return;
+      const target = nextCharacter === 'sarah' ? 'sarah' : 'liam';
+      if (displaySwitchTimer !== null) {
+        clearTimeout(displaySwitchTimer);
+        displaySwitchTimer = null;
+      }
+      if (target === pcmCharacter && target === displayCharacter) return;
+
+      if (graceful) {
+        if (target !== pcmCharacter) {
+          const prevPcm = pcmCharacter;
+          finishUtterance();
+          try { workletNode.port.postMessage({ type: 'reset' }); } catch {}
+          pcmCharacter = target;
+          onTimelineEvent?.('pcm_target_changed', {
+            from: prevPcm,
+            to: target,
+            graceful: true,
+            drainMs,
+          });
+        }
+        if (drainMs > 0 && displayCharacter !== target) {
+          displaySwitchTimer = setTimeout(() => {
+            displaySwitchTimer = null;
+            if (disposed) return;
+            const prevDisplay = displayCharacter;
+            displayCharacter = target;
+            onTimelineEvent?.('display_switched', {
+              from: prevDisplay,
+              to: target,
+              syncMode,
+            });
+            onDisplaySwitched?.(prevDisplay, target);
+            emitState();
+          }, drainMs);
+          emitState();
+          return;
+        }
+        if (displayCharacter !== target) {
+          const prevDisplay = displayCharacter;
+          displayCharacter = target;
+          onTimelineEvent?.('display_switched', {
+            from: prevDisplay,
+            to: target,
+            syncMode,
+          });
+          onDisplaySwitched?.(prevDisplay, target);
+        }
+        emitState();
+        return;
+      }
+
+      if (target !== pcmCharacter) {
+        const prevPcm = pcmCharacter;
+        interrupt(pcmCharacter);
+        pcmCharacter = target;
+        onTimelineEvent?.('pcm_target_changed', {
+          from: prevPcm,
+          to: target,
+          graceful: false,
+          drainMs: 0,
+        });
+      }
+      if (displayCharacter !== target) {
+        const prevDisplay = displayCharacter;
+        displayCharacter = target;
+        onTimelineEvent?.('display_switched', {
+          from: prevDisplay,
+          to: target,
+          syncMode,
+        });
+        onDisplaySwitched?.(prevDisplay, target);
+      }
+      emitState();
+    },
+
+    interrupt,
+
+    getState: getSnapshot,
+
+    async dispose() {
+      if (disposed) return;
+      disposed = true;
+      if (displaySwitchTimer !== null) {
+        clearTimeout(displaySwitchTimer);
+        displaySwitchTimer = null;
+      }
+      interrupt(pcmCharacter);
+      if (audioEl) {
+        audioEl.muted = false;
+        audioEl = null;
+      }
+      if (currentSourceNode) {
+        try { currentSourceNode.disconnect(workletNode); } catch {}
+        currentSourceNode = null;
+      }
+      try { workletNode.disconnect(); } catch {}
+      try { silentGain.disconnect(); } catch {}
+
+      for (const character of ['liam', 'sarah']) {
+        await stopSlotResources(slotStates[character], null);
+        const videoEl = videos?.[character];
+        if (videoEl) {
+          videoEl.muted = true;
+          videoEl.srcObject = null;
+        }
+      }
+    },
+  };
+}
