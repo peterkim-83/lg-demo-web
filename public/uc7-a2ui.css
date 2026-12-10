@@ -923,8 +923,8 @@ body.uc7-active #view-uc7 {
   cursor: zoom-in;
 }
 
-#view-uc7 a2ui-surface a2ui-image img,
-#view-uc7 a2ui-surface img {
+#view-uc7 a2ui-surface a2ui-basic-image img,
+#view-uc7 a2ui-surface a2ui-image img {
   width: 112px;
   height: 112px;
   object-fit: contain;

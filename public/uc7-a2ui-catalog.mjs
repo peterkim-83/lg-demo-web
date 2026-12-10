@@ -548,8 +548,12 @@ class LgProductCard extends A2uiLitElement {
       .thumb img {
         width: 100%;
         height: 100%;
+        max-width: 100%;
+        max-height: 100%;
         object-fit: contain;
         display: block;
+        border: none;
+        padding: 0;
       }
       .body {
         min-width: 0;
@@ -740,6 +744,10 @@ class LgComparisonMatrix extends A2uiLitElement {
         font-size: 13px;
         line-height: 19px;
       }
+      thead th {
+        padding: 18px 14px 14px;
+        vertical-align: top;
+      }
       tr:last-child td {
         border-bottom: none;
       }
@@ -763,10 +771,12 @@ class LgComparisonMatrix extends A2uiLitElement {
         border-radius: 8px;
         border: 1px solid #E2E8F0;
         padding: 4px;
+        margin-top: 2px;
         background: #FFFFFF;
         display: flex;
         align-items: center;
         justify-content: center;
+        overflow: hidden;
         cursor: zoom-in;
         transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
       }
@@ -779,7 +789,12 @@ class LgComparisonMatrix extends A2uiLitElement {
       .m-thumb img {
         width: 100%;
         height: 100%;
+        max-width: 100%;
+        max-height: 100%;
         object-fit: contain;
+        display: block;
+        border: none;
+        padding: 0;
       }
       .m-name {
         font-size: 13px;
@@ -1064,20 +1079,28 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
         word-break: break-word;
       }
       .mini-thumb {
-        width: 56px;
-        height: 56px;
+        width: 64px;
+        height: 64px;
         border-radius: 8px;
         border: 1px solid #E7E5E4;
         background: #FFFFFF;
         padding: 4px;
+        display: flex;
+        align-items: center;
+        justify-content: center;
+        overflow: hidden;
         cursor: zoom-in;
         flex-shrink: 0;
       }
       .mini-thumb img {
         width: 100%;
         height: 100%;
+        max-width: 100%;
+        max-height: 100%;
         object-fit: contain;
         display: block;
+        border: none;
+        padding: 0;
       }
       .spec-boxes {
         display: grid;

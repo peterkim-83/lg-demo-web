@@ -611,6 +611,8 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   assert.match(catalogSrc, /count-4/);
   assert.match(catalogSrc, /min-width:\s*fit-content/);
   assert.match(css, /\.uc7-header-controls\s*\{[\s\S]*?flex-shrink:\s*1/);
+  assert.doesNotMatch(css, /#view-uc7\s+a2ui-surface\s+img\b/);
+  assert.match(css, /#view-uc7\s+a2ui-surface\s+a2ui-basic-image\s+img\b/);
   const presetSrc = await readFile(new URL('../public/uc7-a2ui-presets.mjs', import.meta.url), 'utf8');
   assert.match(presetSrc, /Max Price \(USD\) · \$/);
 });
