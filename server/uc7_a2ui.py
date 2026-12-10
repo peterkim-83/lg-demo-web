@@ -73,6 +73,7 @@ BASIC_COMPONENT_NAMES = frozenset({
 LG_CUSTOM_COMPONENT_NAMES = frozenset({
     "SectionHeader", "KpiStrip", "SpecTable", "BadgeGroup",
     "ProductCard", "ComparisonMatrix", "InteractivePromptGrid",
+    "CrosswalkSplitCard", "ClearanceFitDiagram", "TcoBarChart", "ComplianceCallout",
 })
 
 ALL_COMPONENT_NAMES = BASIC_COMPONENT_NAMES | LG_CUSTOM_COMPONENT_NAMES
@@ -2609,6 +2610,18 @@ def validate_a2ui_v1_messages(messages: Any) -> tuple[bool, list[str]]:
                     errors.append("ProductCard requires 'sku' and 'name' strings")
                 if ctype == "ComparisonMatrix" and (not isinstance(comp.get("models"), list) or not isinstance(comp.get("rows"), list)):
                     errors.append("ComparisonMatrix requires 'models' and 'rows' lists")
+                if ctype == "CrosswalkSplitCard" and (
+                    not isinstance(comp.get("competitor"), dict)
+                    or not isinstance(comp.get("lgProduct"), dict)
+                    or not isinstance(comp.get("deltas"), list)
+                ):
+                    errors.append("CrosswalkSplitCard requires 'competitor', 'lgProduct', and 'deltas'")
+                if ctype == "ClearanceFitDiagram" and (not isinstance(comp.get("sku"), str) or not isinstance(comp.get("fitStatus"), str)):
+                    errors.append("ClearanceFitDiagram requires 'sku' and 'fitStatus' strings")
+                if ctype == "TcoBarChart" and not isinstance(comp.get("series"), list):
+                    errors.append("TcoBarChart requires 'series' list")
+                if ctype == "ComplianceCallout" and not isinstance(comp.get("title"), str):
+                    errors.append("ComplianceCallout requires 'title' string")
                 for key in ("child", "trigger", "content"):
                     ref = comp.get(key)
                     if isinstance(ref, str) and ref not in ids:
@@ -2853,13 +2866,19 @@ def build_product_detail_surface(
     rebate_name = rebates[0].get("name") if rebates else "2026 LG ThinQ Extended Warranty"
     rebate_msg = rebates[0].get("promo_message") if rebates else "Eligible for 2-Year ThinQ Limited Extended Warranty through 12/31/2026."
 
+    wt_val = product.get("shipping_weight_lbs")
+    cu_val = product.get("cubic_feet")
+    wt_lbl = f"{float(wt_val):g} lbs" if isinstance(wt_val, (int, float)) and not isinstance(wt_val, bool) and float(wt_val) > 0 else "Weight not listed"
+    cu_lbl = f"{float(cu_val):g} ft³" if isinstance(cu_val, (int, float)) and not isinstance(cu_val, bool) and float(cu_val) > 0 else "Capacity not listed"
+    kwh_val = product.get("energy_kwh_yr")
+    kwh_lbl = f"{int(round(float(kwh_val)))} kWh/yr" if isinstance(kwh_val, (int, float)) and not isinstance(kwh_val, bool) and float(kwh_val) > 0 else "kWh/yr not listed"
     clearance_rows = [
         {"label": "Cabinet Dimensions (W × D × H)", "value": f"{product.get('width_in') or '-'}\" × {product.get('depth_in') or '-'}\" × {product.get('height_in') or '-'}\"", "mono": True},
         {"label": "Width (90° Door Open)", "value": f"{product.get('door_open_width_in') or product.get('width_in') or '-'}\"", "mono": True},
         {"label": "Depth (Door Open)", "value": f"{product.get('door_open_depth_in') or '-'}\"", "mono": True},
         {"label": "Installation Clearance", "value": product.get("clearance_text") or "Standard manufacturer clearance"},
-        {"label": "Freight & Capacity", "value": f"{product.get('shipping_weight_lbs') or 210} lbs · {product.get('cubic_feet') or 28} ft³"},
-        {"label": "Annual Energy Draw", "value": f"{int(product.get('energy_kwh_yr') or 420)} kWh/yr · {'ENERGY STAR®' if product.get('energy_star') else 'Standard'}", "tone": "positive" if product.get("energy_star") else ""},
+        {"label": "Freight & Capacity", "value": f"{wt_lbl} · {cu_lbl}"},
+        {"label": "Annual Energy Draw", "value": f"{kwh_lbl} · {'ENERGY STAR®' if product.get('energy_star') else 'Standard'}", "tone": "positive" if product.get("energy_star") else ""},
     ]
 
     primary_doc = _product_doc_url(product)
@@ -3342,7 +3361,7 @@ def _build_dynamic_narrow_tiles(
     slots: dict[str, Any],
     next_axis: str = "CATEGORY",
 ) -> list[dict[str, Any]]:
-    """Build strictly non-zero SQLite-backed narrowing tiles so clicks never hit dead ends."""
+    """Build strictly non-zero SQLite-backed narrowing tiles prioritized by Decision-1 next_axis."""
     tiles: list[dict[str, Any]] = []
     cats = slots.get("categories") or []
     by_cat = facets.get("by_category") or {}
@@ -3365,62 +3384,74 @@ def _build_dynamic_narrow_tiles(
                 })
         return tiles[:6]
 
+    candidates_by_axis: list[tuple[str, dict[str, Any]]] = []
     if facets.get("quiet_42_count", 0) > 0 and not slots.get("max_noise_dba") and "Dishwashers" in cats:
-        tiles.append({
+        candidates_by_axis.append(("ADA_AND_NOISE", {
             "title": f"Ultra-Quiet <=42 dBA ({facets['quiet_42_count']})",
             "badge": "Acoustics",
             "description": "Filter verified 39-42 dBA TrueSteam dishwashers for open-plan suites.",
             "prompt": "Narrow to ultra-quiet dishwashers under 42 dBA",
-        })
+        }))
     if facets.get("ada_count", 0) > 0 and not slots.get("ada_compliant"):
-        tiles.append({
+        candidates_by_axis.append(("ADA_AND_NOISE", {
             "title": f"ADA Compliant ({facets['ada_count']})",
             "badge": "Accessibility",
             "description": "Filter verified ADA-compliant commercial models in this line.",
             "prompt": "Narrow to ADA compliant models",
-        })
+        }))
     if facets.get("ventless_count", 0) > 0 and not slots.get("venting_type"):
-        tiles.append({
+        candidates_by_axis.append(("FUEL_OR_VENTING", {
             "title": f"Ventless Heat Pump ({facets['ventless_count']})",
             "badge": "No Ducts",
             "description": "Zero exterior exhaust ducting required for urban retrofits.",
             "prompt": "Narrow to ventless heat pump laundry models",
-        })
+        }))
     if facets.get("induction_count", 0) > 0 and not slots.get("fuel_type"):
-        tiles.append({
+        candidates_by_axis.append(("FUEL_OR_VENTING", {
             "title": f"All-Electric Induction ({facets['induction_count']})",
             "badge": "Decarbonization",
             "description": "Rapid induction cooking for all-electric municipal codes.",
             "prompt": "Narrow to 30-inch induction cooking models",
-        })
+        }))
     if facets.get("built_in_count", 0) > 0 and not slots.get("built_in"):
-        tiles.append({
+        candidates_by_axis.append(("WIDTH_CLEARANCE", {
             "title": f"Built-In / Counter-Depth ({facets['built_in_count']})",
             "badge": "Alcove Fit",
             "description": "Flush-fit cabinet and zero-clearance hinge models.",
             "prompt": "Narrow to built-in counter-depth models",
-        })
+        }))
     if facets.get("compact_24_count", 0) > 0 and not slots.get("width_in"):
-        tiles.append({
+        candidates_by_axis.append(("WIDTH_CLEARANCE", {
             "title": f"24-Inch Compact Fit ({facets['compact_24_count']})",
             "badge": "24\" Width",
             "description": "Micro-unit and studio closet footprints.",
             "prompt": "Narrow to 24-inch compact width",
-        })
+        }))
     if facets.get("under_1500_count", 0) > 0 and (not slots.get("max_price_usd") or float(slots["max_price_usd"]) > 1500):
-        tiles.append({
+        candidates_by_axis.append(("BUDGET_AND_VOLUME", {
             "title": f"Under $1,500 USD ({facets['under_1500_count']})",
             "badge": "Value Tier",
             "description": "Budget-optimized active SKUs under $1,500 list.",
             "prompt": "Narrow to models under $1,500",
-        })
+        }))
+
+    # Prioritize tiles matching Decision-1's next_narrowing_axis
+    prioritized = [t for ax, t in candidates_by_axis if ax == next_axis]
+    remainder = [t for ax, t in candidates_by_axis if ax != next_axis]
+    tiles.extend(prioritized)
+    tiles.extend(remainder)
+
     if next_axis == "COMPETITOR_CROSSWALK" or not tiles:
-        tiles.append({
+        compare_tile = {
             "title": "Compare Top Matches Side-by-Side",
             "badge": "Matrix",
             "description": "Open technical, clearance, and kWh/yr comparison matrix.",
             "actionName": "compare_models",
-        })
+        }
+        if next_axis == "COMPETITOR_CROSSWALK":
+            tiles.insert(0, compare_tile)
+        else:
+            tiles.append(compare_tile)
     return tiles[:6]
 
 
@@ -3532,12 +3563,13 @@ def build_narrow_preview_surface(
     clarifying_question: str = "",
     competitor: dict[str, Any] | None = None,
     exact_count: int = 0,
+    next_axis: str = "CATEGORY",
     surface_id: str = DEFAULT_SURFACE_ID,
 ) -> list[dict[str, Any]]:
     """Build Mixed-Initiative Guided Narrowing surface: active slot badges + top previews + non-zero facet chips."""
     top = products[:3]
     badges = _build_active_slot_badges(active_slots)
-    tiles = _build_dynamic_narrow_tiles(facets, active_slots, next_axis="ADA_AND_NOISE")
+    tiles = _build_dynamic_narrow_tiles(facets, active_slots, next_axis=next_axis)
     match_label = f"{exact_count or len(top)} Matches · Narrow Further"
 
     root_children = ["nrwHdr"]
@@ -3948,14 +3980,110 @@ RULES:
 - When crm_context is provided (e.g., accountName, industry, billingCity, billingState), tailor the eyebrow, executive summary, and framing to that customer account without inventing unverified product specs."""
 
 
+_CATEGORY_KWH_BASELINE: dict[str, float] = {
+    "Dishwashers": 270.0,
+    "Refrigeration": 420.0,
+    "Washers & Dryers": 310.0,
+    "Cooking": 360.0,
+}
+
+
+def _category_kwh_baseline(category: str | None) -> float:
+    return _CATEGORY_KWH_BASELINE.get(str(category or "").strip(), 420.0)
+
+
+def _pos_float(val: Any) -> float | None:
+    if isinstance(val, bool) or not isinstance(val, (int, float)):
+        return None
+    f = float(val)
+    return f if f > 0 else None
+
+
+def _iter_spec_pairs(specs_raw: Any) -> list[tuple[str, str]]:
+    pairs: list[tuple[str, str]] = []
+    if isinstance(specs_raw, str):
+        try:
+            specs_raw = json.loads(specs_raw)
+        except ValueError:
+            return pairs
+    if isinstance(specs_raw, dict):
+        for k, v in specs_raw.items():
+            if isinstance(v, (list, dict)):
+                pairs.extend(_iter_spec_pairs(v))
+            else:
+                ks = _clean_str(k).lower()
+                vs = _clean_str(v)
+                if ks and vs:
+                    pairs.append((ks, vs))
+        return pairs
+    if isinstance(specs_raw, list):
+        for entry in specs_raw:
+            if not isinstance(entry, dict):
+                continue
+            nested = entry.get("specs")
+            if isinstance(nested, list):
+                pairs.extend(_iter_spec_pairs(nested))
+                continue
+            ks = _clean_str(entry.get("spec") or entry.get("name") or entry.get("label") or entry.get("key")).lower()
+            vs = _clean_str(entry.get("value") or entry.get("val"))
+            if ks and vs:
+                pairs.append((ks, vs))
+    return pairs
+
+
+def _extract_competitor_spec_metric(record: dict[str, Any], metric: str) -> float | None:
+    """Extract numeric spec directly or fallback cleanly to specs/specs_json for competitor_refs."""
+    if not isinstance(record, dict):
+        return None
+    direct = _pos_float(record.get(metric))
+    if direct is not None:
+        return direct
+
+    specs_src = record.get("specs") if record.get("specs") is not None else record.get("specs_json")
+    pairs = _iter_spec_pairs(specs_src)
+    if not pairs:
+        return None
+
+    if metric == "noise_dba":
+        keys = ("dba", "decibel", "sound", "noise")
+        lo, hi = 25.0, 75.0
+    elif metric == "cubic_feet":
+        keys = ("total capacity", "capacity", "cu. ft", "cu ft", "cubic")
+        lo, hi = 1.0, 40.0
+    elif metric == "energy_kwh_yr":
+        keys = ("kwh", "energy consumption", "annual energy")
+        lo, hi = 50.0, 2000.0
+    else:
+        return None
+
+    best_exact: float | None = None
+    best_fallback: float | None = None
+    for lbl, val_str in pairs:
+        if not any(k in lbl for k in keys):
+            continue
+        m = re.search(r"(\d+(?:\.\d+)?)", val_str)
+        if not m:
+            continue
+        num = float(m.group(1))
+        if not (lo <= num <= hi):
+            continue
+        if metric == "cubic_feet" and "total" in lbl:
+            return num
+        if metric == "noise_dba" and "dba" in lbl:
+            return num
+        if best_fallback is None:
+            best_fallback = num
+    return best_exact if best_exact is not None else best_fallback
+
+
 def _compute_competitor_delta(lg_item: dict[str, Any], competitor: dict[str, Any] | None) -> dict[str, Any] | None:
-    """Pre-compute exact numeric comparison deltas so LLMs never miscalculate price or dBA direction."""
+    """Pre-compute exact numeric comparison deltas so LLMs never miscalculate price, noise, energy, or capacity direction."""
     if not isinstance(competitor, dict) or not competitor:
         return None
     delta: dict[str, Any] = {}
     lg_p = _effective_price(lg_item)
-    comp_p = competitor.get("msrp_usd") or competitor.get("effective_price_usd") or competitor.get("retail_low_usd")
-    if isinstance(comp_p, (int, float)) and comp_p > 0 and lg_p > 0:
+    comp_p = competitor.get("msrp_usd") or competitor.get("map_usd") or competitor.get("effective_price_usd") or competitor.get("retail_low_usd")
+    if isinstance(comp_p, (int, float)) and not isinstance(comp_p, bool) and comp_p > 0 and lg_p > 0:
         diff_p = round(lg_p - float(comp_p), 2)
         delta["price_diff_usd"] = diff_p
         if diff_p < 0:
@@ -3965,23 +4093,761 @@ def _compute_competitor_delta(lg_item: dict[str, Any], competitor: dict[str, Any
         else:
             delta["price_comparison"] = "Same list price"
 
-    lg_dba = lg_item.get("noise_dba")
-    comp_dba = competitor.get("noise_dba")
-    if isinstance(lg_dba, (int, float)) and isinstance(comp_dba, (int, float)):
-        diff_dba = round(float(lg_dba) - float(comp_dba), 1)
+    lg_dba = _extract_competitor_spec_metric(lg_item, "noise_dba")
+    comp_dba = _extract_competitor_spec_metric(competitor, "noise_dba")
+    if lg_dba is not None and comp_dba is not None:
+        diff_dba = round(lg_dba - comp_dba, 1)
         delta["noise_diff_dba"] = diff_dba
         if diff_dba < 0:
-            delta["noise_comparison"] = f"{abs(diff_dba):g} dBA quieter than {competitor.get('sku', 'reference')} ({comp_dba} dBA)"
+            delta["noise_comparison"] = f"{abs(diff_dba):g} dBA quieter than {competitor.get('sku', 'reference')} ({comp_dba:g} dBA)"
         elif diff_dba > 0:
-            delta["noise_comparison"] = f"{abs(diff_dba):g} dBA louder than {competitor.get('sku', 'reference')} ({comp_dba} dBA)"
+            delta["noise_comparison"] = f"{abs(diff_dba):g} dBA louder than {competitor.get('sku', 'reference')} ({comp_dba:g} dBA)"
         else:
-            delta["noise_comparison"] = f"Same {lg_dba} dBA noise rating"
+            delta["noise_comparison"] = f"Same {lg_dba:g} dBA noise rating"
 
-    lg_w = lg_item.get("width_in")
-    comp_w = competitor.get("width_in")
-    if isinstance(lg_w, (int, float)) and isinstance(comp_w, (int, float)):
-        delta["width_diff_in"] = round(float(lg_w) - float(comp_w), 2)
+    lg_kwh = _extract_competitor_spec_metric(lg_item, "energy_kwh_yr")
+    comp_kwh = _extract_competitor_spec_metric(competitor, "energy_kwh_yr")
+    if lg_kwh is not None and comp_kwh is not None:
+        diff_kwh = round(lg_kwh - comp_kwh, 1)
+        delta["energy_diff_kwh"] = diff_kwh
+        if diff_kwh < 0:
+            delta["energy_comparison"] = f"{abs(diff_kwh):g} kWh/yr less energy than {competitor.get('sku', 'reference')}"
+        elif diff_kwh > 0:
+            delta["energy_comparison"] = f"{abs(diff_kwh):g} kWh/yr more energy than {competitor.get('sku', 'reference')}"
+        else:
+            delta["energy_comparison"] = f"Same {int(round(lg_kwh))} kWh/yr rating"
+
+    lg_cuft = _extract_competitor_spec_metric(lg_item, "cubic_feet")
+    comp_cuft = _extract_competitor_spec_metric(competitor, "cubic_feet")
+    if lg_cuft is not None and comp_cuft is not None:
+        diff_cu = round(lg_cuft - comp_cuft, 2)
+        delta["capacity_diff_cuft"] = diff_cu
+        if diff_cu > 0:
+            delta["capacity_comparison"] = f"+{diff_cu:g} ft³ more capacity ({lg_cuft:g} vs {comp_cuft:g} ft³)"
+        elif diff_cu < 0:
+            delta["capacity_comparison"] = f"{diff_cu:g} ft³ capacity ({lg_cuft:g} vs {comp_cuft:g} ft³)"
+        else:
+            delta["capacity_comparison"] = f"Same {lg_cuft:g} ft³ capacity"
+
+    lg_w = _pos_float(lg_item.get("width_in"))
+    comp_w = _pos_float(competitor.get("width_in"))
+    if lg_w is not None and comp_w is not None:
+        delta["width_diff_in"] = round(lg_w - comp_w, 2)
     return delta or None
+
+
+_BLUEPRINT_SURFACE_TYPES = {
+    "PRODUCT_DISCOVERY": "Product Discovery",
+    "CROSSWALK_SPLIT": "Competitor Crosswalk",
+    "CLEARANCE_BLUEPRINT": "Clearance Blueprint",
+    "COMPARISON_MATRIX": "Comparison Matrix",
+    "TCO_SIMULATOR": "TCO & Volume Analysis",
+    "DEEP_INSPECTOR": "Spec Inspector",
+}
+
+_CLEARANCE_HINT_RE = re.compile(
+    r"\b(?:clearance|alcove|door[\s-]?swing|90[\s-]*(?:deg|degree)|cut[\s-]?out|counter[\s-]?depth|zero[\s-]?clearance|depth|hinge|fit\s+in|hallway|opening)\b",
+    re.IGNORECASE,
+)
+_TCO_HINT_RE = re.compile(
+    r"\b(?:tco|total\s+cost|5[\s-]?year|five[\s-]?year|energy\s+cost|kwh|electricity|payback|volume\s+tier|fleet\s+cost|operating\s+cost)\b",
+    re.IGNORECASE,
+)
+
+
+def _fmt_measure(val: Any, suffix: str = "\"") -> str:
+    return f"{float(val):g}{suffix}" if isinstance(val, (int, float)) and float(val) > 0 else "Not listed"
+
+
+def _build_crosswalk_split_component(
+    competitor: dict[str, Any],
+    top_lg: dict[str, Any],
+    comp_id: str = "crosswalkSplit",
+) -> dict[str, Any]:
+    """Build symmetrical Competitor vs LG Upgrade split card with specs_json extraction and missing-axis guards."""
+    delta = _compute_competitor_delta(top_lg, competitor) or {}
+    comp_brand = _clean_str(competitor.get("brand_name")) or "Competitor"
+    comp_price = competitor.get("msrp_usd") or competitor.get("map_usd") or competitor.get("effective_price_usd") or competitor.get("retail_low_usd")
+    lg_price = _effective_price(top_lg)
+
+    comp_cuft = _extract_competitor_spec_metric(competitor, "cubic_feet")
+    lg_cuft = _extract_competitor_spec_metric(top_lg, "cubic_feet")
+    comp_dba = _extract_competitor_spec_metric(competitor, "noise_dba")
+    lg_dba = _extract_competitor_spec_metric(top_lg, "noise_dba")
+    comp_kwh = _extract_competitor_spec_metric(competitor, "energy_kwh_yr")
+    lg_kwh = _extract_competitor_spec_metric(top_lg, "energy_kwh_yr")
+
+    candidate_axes: list[tuple[str, str, str, bool]] = [
+        ("Width", _fmt_measure(competitor.get("width_in")), _fmt_measure(top_lg.get("width_in")), bool(_pos_float(competitor.get("width_in")) or _pos_float(top_lg.get("width_in")))),
+        ("Depth", _fmt_measure(competitor.get("depth_in")), _fmt_measure(top_lg.get("depth_in")), bool(_pos_float(competitor.get("depth_in")) or _pos_float(top_lg.get("depth_in")))),
+        ("Noise", f"{comp_dba:g} dBA" if comp_dba is not None else "Not listed", f"{lg_dba:g} dBA" if lg_dba is not None else "Not listed", comp_dba is not None or lg_dba is not None),
+        ("Capacity", f"{comp_cuft:g} ft³" if comp_cuft is not None else "Not listed", f"{lg_cuft:g} ft³" if lg_cuft is not None else "Not listed", comp_cuft is not None or lg_cuft is not None),
+        ("Energy", f"{int(round(comp_kwh))} kWh/yr" if comp_kwh is not None else "Not listed", f"{int(round(lg_kwh))} kWh/yr" if lg_kwh is not None else "Not listed", comp_kwh is not None or lg_kwh is not None),
+        ("Height", _fmt_measure(competitor.get("height_in")), _fmt_measure(top_lg.get("height_in")), bool(_pos_float(competitor.get("height_in")) or _pos_float(top_lg.get("height_in")))),
+        ("ENERGY STAR", "Certified" if competitor.get("energy_star") else "Standard", "Certified" if top_lg.get("energy_star") else "Standard", True),
+    ]
+    chosen_axes = [ax for ax in candidate_axes if ax[3]][:4]
+    if len(chosen_axes) < 4:
+        for ax in candidate_axes:
+            if ax not in chosen_axes:
+                chosen_axes.append(ax)
+                if len(chosen_axes) >= 4:
+                    break
+    comp_specs = [{"label": lbl, "value": cv} for lbl, cv, _lv, _p in chosen_axes]
+    lg_specs = [{"label": lbl, "value": lv} for lbl, _cv, lv, _p in chosen_axes]
+
+    deltas: list[dict[str, Any]] = []
+    if "price_diff_usd" in delta:
+        diff_p = float(delta["price_diff_usd"])
+        pct_diff = min(100, max(12, int(round(abs(diff_p) / max(float(comp_price or 1), 1.0) * 300))))
+        deltas.append({
+            "label": "List Price Delta",
+            "deltaText": f"-${abs(diff_p):,.0f} / u" if diff_p < 0 else (f"+${diff_p:,.0f} / u" if diff_p > 0 else "$0 Diff"),
+            "caption": delta.get("price_comparison") or "",
+            "pct": pct_diff if diff_p <= 0 else min(90, pct_diff),
+            "tone": "positive" if diff_p <= 0 else "accent",
+        })
+    if "noise_diff_dba" in delta:
+        diff_n = float(delta["noise_diff_dba"])
+        deltas.append({
+            "label": "Acoustic Delta",
+            "deltaText": f"-{abs(diff_n):g} dBA" if diff_n < 0 else (f"+{diff_n:g} dBA" if diff_n > 0 else "Equal dBA"),
+            "caption": delta.get("noise_comparison") or "",
+            "pct": min(95, max(25, int(round(abs(diff_n) * 14)))) if diff_n != 0 else 50,
+            "tone": "positive" if diff_n <= 0 else "neutral",
+        })
+    if "energy_diff_kwh" in delta:
+        diff_e = float(delta["energy_diff_kwh"])
+        deltas.append({
+            "label": "Annual Energy Delta",
+            "deltaText": f"-{abs(diff_e):g} kWh/yr" if diff_e < 0 else (f"+{diff_e:g} kWh/yr" if diff_e > 0 else "Equal kWh"),
+            "caption": delta.get("energy_comparison") or "",
+            "pct": min(95, max(25, int(round(abs(diff_e) / 2.0)))) if diff_e != 0 else 50,
+            "tone": "positive" if diff_e <= 0 else "neutral",
+        })
+    if "capacity_diff_cuft" in delta:
+        diff_c = float(delta["capacity_diff_cuft"])
+        deltas.append({
+            "label": "Capacity Delta",
+            "deltaText": f"+{diff_c:g} ft³" if diff_c > 0 else (f"{diff_c:g} ft³" if diff_c < 0 else "Equal ft³"),
+            "caption": delta.get("capacity_comparison") or "",
+            "pct": min(95, max(30, int(round(abs(diff_c) * 15)))) if diff_c != 0 else 50,
+            "tone": "positive" if diff_c >= 0 else "neutral",
+        })
+    if "width_diff_in" in delta:
+        diff_w = float(delta["width_diff_in"])
+        deltas.append({
+            "label": "Alcove Width Fit",
+            "deltaText": "Exact Fit" if abs(diff_w) <= 0.5 else f"{diff_w:+g} in",
+            "caption": f"LG {_fmt_measure(top_lg.get('width_in'))} vs {comp_brand} {_fmt_measure(competitor.get('width_in'))}",
+            "pct": 94 if abs(diff_w) <= 0.5 else 65,
+            "tone": "indigo" if abs(diff_w) <= 0.5 else "neutral",
+        })
+    if not deltas:
+        deltas.append({
+            "label": "Commercial Catalog Match",
+            "deltaText": "Verified Drop-In",
+            "caption": f"{top_lg['sku']} matched for {comp_brand} {competitor['sku']}",
+            "pct": 85,
+            "tone": "indigo",
+        })
+    deltas = deltas[:4]
+
+    raw_comp_name = _clean_str(competitor.get("name"))
+    clean_comp_name = raw_comp_name if raw_comp_name else f"{comp_brand} Reference"
+
+    return {
+        "id": comp_id,
+        "component": "CrosswalkSplitCard",
+        "title": f"Competitor Crosswalk: {comp_brand} {competitor['sku']} -> LG {top_lg['sku']}",
+        "subtitle": "Server-grounded SQLite spec & USD list comparison",
+        "badge": "Upgrade Matched" if any(d.get("tone") == "positive" for d in deltas) else "Verified Match",
+        "competitor": {
+            "sku": competitor["sku"],
+            "brand": comp_brand,
+            "name": clean_comp_name,
+            "priceLabel": f"${float(comp_price):,.0f} MSRP" if isinstance(comp_price, (int, float)) and not isinstance(comp_price, bool) and comp_price > 0 else "MSRP Not Listed",
+            "specs": comp_specs,
+        },
+        "lgProduct": {
+            "sku": top_lg["sku"],
+            "name": top_lg["name"],
+            "imageUrl": _product_image_url(top_lg),
+            "priceLabel": f"${lg_price:,.0f} List",
+            "streetLowLabel": _street_low_label(top_lg),
+            "specs": lg_specs,
+        },
+        "deltas": deltas,
+        "actions": [
+            {"label": f"Configure Quote ({top_lg['sku']})", "variant": "primary", "actionName": "select_product", "context": {"sku": top_lg["sku"]}},
+            {"label": "Inspect Clearances", "variant": "default", "actionName": "inspect_product", "context": {"sku": top_lg["sku"]}},
+        ],
+    }
+
+
+def _build_clearance_diagram_component(
+    product: dict[str, Any],
+    target_width_in: float | None = None,
+    comp_id: str = "clearanceDiagram",
+) -> dict[str, Any]:
+    """Build architectural top-down alcove & 90-degree door-swing clearance SVG data from SQLite."""
+    width_in = float(product["width_in"]) if isinstance(product.get("width_in"), (int, float)) and float(product["width_in"]) > 0 else None
+    depth_in = float(product["depth_in"]) if isinstance(product.get("depth_in"), (int, float)) and float(product["depth_in"]) > 0 else None
+    height_in = float(product["height_in"]) if isinstance(product.get("height_in"), (int, float)) and float(product["height_in"]) > 0 else None
+    door_w = float(product["door_open_width_in"]) if isinstance(product.get("door_open_width_in"), (int, float)) and float(product["door_open_width_in"]) > 0 else None
+    door_d = float(product["door_open_depth_in"]) if isinstance(product.get("door_open_depth_in"), (int, float)) and float(product["door_open_depth_in"]) > 0 else None
+    clearance_txt = _clean_str(product.get("clearance_text"))
+
+    opening = float(target_width_in) if isinstance(target_width_in, (int, float)) and target_width_in > 0 else None
+    cat = _clean_str(product.get("category"))
+    if width_in is None:
+        fit_status = "verify"
+        status_label = "VERIFY SPEC PDF"
+        margin_text = (
+            "Cabinet width/height not listed in SQLite — verify standard 24\" built-in cutout in official spec PDF"
+            if cat == "Dishwashers"
+            else "Outer dimensions not listed in SQLite — verify official CAD spec sheet"
+        )
+    elif opening is not None:
+        margin = round(opening - width_in, 2)
+        if margin < 0:
+            fit_status = "exceed"
+            status_label = f"EXCEEDS BY {abs(margin):g}\""
+            margin_text = f"Cabinet ({width_in:g}\") exceeds {opening:g}\" opening by {abs(margin):g}\""
+        elif margin < 0.25:
+            fit_status = "tight"
+            status_label = f"TIGHT · {margin:g}\" MARGIN"
+            margin_text = f"{margin:g}\" total side clearance inside {opening:g}\" alcove"
+        else:
+            fit_status = "pass"
+            status_label = f"PASS · {margin:g}\" MARGIN"
+            margin_text = f"{margin:g}\" total side clearance inside {opening:g}\" alcove"
+    else:
+        opening = round(width_in + 0.25, 2)
+        fit_status = "pass"
+        status_label = f"CABINET {width_in:g}\" W"
+        margin_text = clearance_txt or f"Recommended alcove >= {opening:g}\" W"
+
+    return {
+        "id": comp_id,
+        "component": "ClearanceFitDiagram",
+        "title": f"Architectural Alcove & 90° Clearance Blueprint · {product['sku']}",
+        "subtitle": product["name"],
+        "sku": product["sku"],
+        "targetOpeningIn": opening,
+        "widthIn": width_in,
+        "depthIn": depth_in,
+        "heightIn": height_in,
+        "doorOpenWidthIn": door_w,
+        "doorOpenDepthIn": door_d,
+        "clearanceText": clearance_txt or "Refer to manufacturer installation manual for ventilation gap",
+        "fitStatus": fit_status,
+        "statusLabel": status_label,
+        "marginText": margin_text,
+        "actions": [
+            {"label": "Open Spec PDF ↗", "variant": "default", "url": _product_doc_url(product)},
+            {"label": "Configure B2B Quote", "variant": "primary", "actionName": "select_product", "context": {"sku": product["sku"]}},
+        ],
+    }
+
+
+def _build_tco_chart_component(
+    products: list[dict[str, Any]],
+    units: int = 10,
+    mode: str = "auto",
+    comp_id: str = "tcoChart",
+) -> dict[str, Any]:
+    """Build 5-year Fleet TCO, CapEx-Only fallback (when energy_kwh_yr is absent), or Volume Tier chart."""
+    qty = max(1, min(500, int(units or 10)))
+    top_prods = products[:4]
+    measured_flags = [
+        isinstance(p.get("energy_kwh_yr"), (int, float)) and not isinstance(p.get("energy_kwh_yr"), bool) and float(p["energy_kwh_yr"]) > 0
+        for p in top_prods
+    ]
+    any_measured_kwh = any(measured_flags)
+    has_missing_kwh = not all(measured_flags)
+
+    if len(products) >= 2 and mode != "volume_tiers":
+        if not any_measured_kwh:
+            series: list[dict[str, Any]] = []
+            raw_capex: list[tuple[dict[str, Any], dict[str, Any], float]] = []
+            for p in top_prods:
+                q = calculate_b2b_quote(p, qty)
+                raw_capex.append((p, q, round(q["equipmentNetUsd"], 2)))
+            min_net = min(r[2] for r in raw_capex) if raw_capex else 0.0
+            for p, q, net_usd in raw_capex:
+                is_best = net_usd == min_net
+                series.append({
+                    "label": p["sku"],
+                    "sublabel": f"${q['effectiveUnitPriceUsd']:,.0f}/u Net · {q['discountRatePct']}% Tier",
+                    "badge": "Lowest Fleet Net" if is_best else "",
+                    "primaryValueUsd": net_usd,
+                    "secondaryValueUsd": 0.0,
+                    "totalUsd": net_usd,
+                    "primaryLabel": "Equipment Net (CapEx)",
+                    "secondaryLabel": "",
+                    "highlight": is_best,
+                })
+            return {
+                "id": comp_id,
+                "component": "TcoBarChart",
+                "title": f"Fleet Equipment Net Comparison ({qty} Units · CapEx Only)",
+                "subtitle": f"{raw_capex[0][1]['discountRatePct']}% commercial tier · Annual kWh/yr not published in SQLite for this category",
+                "mode": "capex_only",
+                "units": qty,
+                "discountRatePct": raw_capex[0][1]["discountRatePct"] if raw_capex else 0,
+                "series": series,
+                "footnote": "Annual kWh/yr is not published in Skulytics SQLite for this category; showing verified Equipment Net CapEx only (no fabricated energy estimate).",
+            }
+
+        series = []
+        raw_rows: list[tuple[dict[str, Any], dict[str, Any], float, bool, float]] = []
+        for p, kwh_measured in zip(top_prods, measured_flags):
+            q = calculate_b2b_quote(p, qty)
+            used_kwh = float(p["energy_kwh_yr"]) if kwh_measured else _category_kwh_baseline(p.get("category"))
+            energy_5yr = round(used_kwh * KWH_RATE_USD * qty * 5.0, 2)
+            tco_5yr = round(q["equipmentNetUsd"] + energy_5yr, 2)
+            raw_rows.append((p, q, tco_5yr, kwh_measured, used_kwh))
+        min_tco = min(r[2] for r in raw_rows) if raw_rows else 0.0
+        for p, q, tco_5yr, kwh_measured, used_kwh in raw_rows:
+            energy_5yr = round(used_kwh * KWH_RATE_USD * qty * 5.0, 2)
+            is_best = tco_5yr == min_tco
+            kwh_lbl = f"{int(round(used_kwh))} kWh/yr" if kwh_measured else f"Est. {int(round(used_kwh))} kWh/yr*"
+            series.append({
+                "label": p["sku"],
+                "sublabel": f"{kwh_lbl} · {q['discountRatePct']}% Tier",
+                "badge": "Lowest 5-Yr TCO" if is_best else "",
+                "primaryValueUsd": round(q["equipmentNetUsd"], 2),
+                "secondaryValueUsd": energy_5yr,
+                "totalUsd": tco_5yr,
+                "primaryLabel": "Equipment Net",
+                "secondaryLabel": "5-Yr Energy",
+                "highlight": is_best,
+            })
+        return {
+            "id": comp_id,
+            "component": "TcoBarChart",
+            "title": f"5-Year Fleet TCO Comparison ({qty} Units)",
+            "subtitle": f"Equipment Net ({raw_rows[0][1]['discountRatePct']}% commercial tier) + 5-Year Electricity @ $0.16/kWh",
+            "mode": "fleet_tco",
+            "units": qty,
+            "discountRatePct": raw_rows[0][1]["discountRatePct"] if raw_rows else 0,
+            "series": series,
+            "footnote": (
+                "*Items marked Est. lack published kWh/yr in SQLite and use the category baseline; verify EnergyGuide label."
+                if has_missing_kwh
+                else "All kWh/yr and USD figures sourced directly from SQLite LG Master Catalog."
+            ),
+        }
+
+    base_prod = products[0]
+    tiers = [(1, "1–4 Units"), (5, "5–9 Units"), (10, "10–19 Units"), (20, "20–49 Units"), (50, "50+ Units")]
+    active_tier_min = 50 if qty >= 50 else 20 if qty >= 20 else 10 if qty >= 10 else 5 if qty >= 5 else 1
+    series = []
+    for tier_qty, tier_lbl in tiers:
+        q = calculate_b2b_quote(base_prod, tier_qty)
+        is_active = tier_qty == active_tier_min
+        series.append({
+            "label": tier_lbl,
+            "sublabel": f"{q['discountRatePct']}% Commercial Tier",
+            "badge": f"Active ({qty}u)" if is_active else "",
+            "primaryValueUsd": q["effectiveUnitPriceUsd"],
+            "secondaryValueUsd": 0.0,
+            "totalUsd": q["effectiveUnitPriceUsd"],
+            "primaryLabel": "Net Unit Price",
+            "secondaryLabel": "",
+            "highlight": is_active,
+        })
+    return {
+        "id": comp_id,
+        "component": "TcoBarChart",
+        "title": f"Commercial Volume Tier Pricing Curve · {base_prod['sku']}",
+        "subtitle": f"Net USD unit price across B2B order tiers (Active project quantity: {qty} units)",
+        "mode": "volume_tiers",
+        "units": qty,
+        "discountRatePct": 18 if qty >= 50 else 15 if qty >= 20 else 10 if qty >= 10 else 5 if qty >= 5 else 0,
+        "series": series,
+        "footnote": "Excludes freight, installation, and 8.25% estimated sales tax. Volume discount applies automatically at tier thresholds.",
+    }
+
+
+def _build_compliance_callout_component(
+    items: list[dict[str, Any]],
+    criteria: dict[str, Any],
+    fallback_note: str = "",
+    comp_id: str = "complianceCallout",
+) -> dict[str, Any] | None:
+    """Build structured architectural / compliance / missing-spec callout when warranted."""
+    pills: list[dict[str, str]] = []
+    notes: list[str] = []
+    tone = "info"
+
+    if criteria.get("partial_oos_terms"):
+        tone = "warning"
+        pills.append({"text": "Catalog Scope Notice", "tone": "crimson"})
+        notes.append("TVs, HVAC, and non-kitchen/laundry lines are excluded from this commercial appliance catalog.")
+
+    if fallback_note.strip():
+        cleaned = fallback_note.strip().strip("()")
+        if cleaned and cleaned not in notes:
+            notes.append(cleaned)
+
+    rebate_names = []
+    for p in items[:3]:
+        for r in (p.get("rebates") or [])[:1]:
+            if isinstance(r, dict) and r.get("name") and r["name"] not in rebate_names:
+                rebate_names.append(str(r["name"]))
+    if rebate_names:
+        if tone == "info":
+            tone = "positive"
+        pills.append({"text": "2026 Rebate Eligible", "tone": "emerald"})
+        notes.append(f"Active promotion: {rebate_names[0]} (valid through 12/31/2026).")
+
+    if any(p.get("ada_compliant") for p in items[:3]) and criteria.get("ada_compliant"):
+        pills.append({"text": "ADA Compliant", "tone": "emerald"})
+    if any(p.get("energy_star") for p in items[:3]) and criteria.get("energy_star"):
+        pills.append({"text": "ENERGY STAR®", "tone": "indigo"})
+
+    if not notes and not pills:
+        return None
+
+    title = (
+        "Catalog Scope & Substitution Notice"
+        if criteria.get("partial_oos_terms")
+        else ("2026 Commercial Warranty & Compliance Verified" if rebate_names else "Catalog Grounding & Spec Advisory")
+    )
+    return {
+        "id": comp_id,
+        "component": "ComplianceCallout",
+        "title": title,
+        "message": " ".join(notes)[:260] if notes else "All displayed SKUs, dimensions, and USD list prices are verified from SQLite.",
+        "badge": pills[0]["text"] if pills else "Verified",
+        "tone": tone,
+        "pills": pills[:4],
+    }
+
+
+def _resolve_ui_blueprint(
+    criteria: dict[str, Any],
+    diag: dict[str, Any],
+    competitor: dict[str, Any] | None,
+    decision_trace: dict[str, Any] | None,
+    user_message: str,
+) -> dict[str, Any]:
+    """Combine Decision-1 template/widget signals with hard SQLite grounding to select the UI blueprint."""
+    items = diag.get("items") or []
+    ans = (decision_trace or {}).get("answers") or {}
+    dec_tpl_obj = ans.get("ui_template") or {}
+    dec_tpl = str(dec_tpl_obj.get("choice") or "")
+    dec_tpl_conf = float(dec_tpl_obj.get("confidence") or 0.0)
+    dec_wgt_obj = ans.get("visual_widget") or {}
+    dec_wgt = str(dec_wgt_obj.get("choice") or "NONE")
+    dec_wgt_conf = float(dec_wgt_obj.get("confidence") or 0.0)
+    dec_intent = str((ans.get("turn_intent") or {}).get("choice") or "")
+    dec_intent_conf = float((ans.get("turn_intent") or {}).get("confidence") or 0.0)
+
+    has_clearance_cue = bool(_CLEARANCE_HINT_RE.search(user_message or ""))
+    has_tco_cue = bool(_TCO_HINT_RE.search(user_message or ""))
+
+    template = "PRODUCT_DISCOVERY"
+    widget = "NONE"
+    source = "deterministic"
+
+    if competitor is not None and items:
+        template = "CROSSWALK_SPLIT"
+        widget = "DELTA_GAUGE"
+        source = "decision-1" if dec_tpl == "CROSSWALK_SPLIT" else "deterministic"
+    elif criteria.get("intent") == "compare" and len(items) >= 2:
+        template = "COMPARISON_MATRIX"
+        source = "decision-1" if dec_tpl == "COMPARISON_MATRIX" else "deterministic"
+    elif dec_tpl == "COMPARISON_MATRIX" and dec_tpl_conf >= 0.60 and len(items) >= 2:
+        template = "COMPARISON_MATRIX"
+        source = "decision-1"
+    elif criteria.get("intent") == "inspect" and items:
+        template = "DEEP_INSPECTOR"
+        widget = "CLEARANCE_SVG" if ((dec_wgt == "CLEARANCE_SVG" and dec_wgt_conf >= 0.55) or has_clearance_cue) else "NONE"
+    elif (dec_tpl == "CLEARANCE_BLUEPRINT" and dec_tpl_conf >= 0.55 and items) or (has_clearance_cue and len(items) == 1):
+        template = "CLEARANCE_BLUEPRINT"
+        widget = "CLEARANCE_SVG"
+        source = "decision-1" if dec_tpl == "CLEARANCE_BLUEPRINT" else "deterministic"
+    elif (dec_tpl == "TCO_SIMULATOR" and dec_tpl_conf >= 0.55 and items) or (has_tco_cue and items):
+        template = "TCO_SIMULATOR"
+        widget = "TCO_CHART"
+        source = "decision-1" if dec_tpl == "TCO_SIMULATOR" else "deterministic"
+    elif dec_tpl == "DEEP_INSPECTOR" and dec_tpl_conf >= 0.65 and len(items) == 1:
+        template = "DEEP_INSPECTOR"
+        widget = "CLEARANCE_SVG" if ((dec_wgt == "CLEARANCE_SVG" and dec_wgt_conf >= 0.55) or has_clearance_cue) else "NONE"
+        source = "decision-1"
+    elif dec_intent == "INSPECT" and dec_intent_conf >= 0.85 and len(items) == 1:
+        template = "DEEP_INSPECTOR"
+        widget = "CLEARANCE_SVG" if ((dec_wgt == "CLEARANCE_SVG" and dec_wgt_conf >= 0.55) or has_clearance_cue) else "NONE"
+        source = "decision-1"
+    else:
+        template = "PRODUCT_DISCOVERY"
+        if dec_wgt in ("CLEARANCE_SVG", "TCO_CHART", "REBATE_CALLOUT") and dec_wgt_conf >= 0.55:
+            widget = dec_wgt
+            source = "decision-1"
+        elif has_clearance_cue and items:
+            widget = "CLEARANCE_SVG"
+        elif criteria.get("units_explicit") and items:
+            widget = "TCO_CHART"
+        elif dec_tpl == "PRODUCT_DISCOVERY":
+            source = "decision-1"
+
+    stage = (
+        "compare" if template == "COMPARISON_MATRIX"
+        else "inspect" if template == "DEEP_INSPECTOR"
+        else "discover"
+    )
+    return {
+        "template": template,
+        "widget": widget,
+        "stage": stage,
+        "surfaceType": _BLUEPRINT_SURFACE_TYPES.get(template, "Product Discovery"),
+        "source": source,
+    }
+
+
+def build_blueprint_surface(
+    blueprint: dict[str, Any],
+    items: list[dict[str, Any]],
+    competitor: dict[str, Any] | None,
+    criteria: dict[str, Any],
+    session_state: dict[str, Any],
+    commentary: dict[str, Any] | None = None,
+    streaming_commentary: bool = False,
+    fallback_note: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Build SQLite-grounded A2UI v1.0 surface for the selected Decision-1 blueprint, optionally hydrated with LLM commentary."""
+    top = items[:5]
+    template = blueprint.get("template") or "PRODUCT_DISCOVERY"
+    widget = blueprint.get("widget") or "NONE"
+    stage = blueprint.get("stage") or "discover"
+    patch = commentary if isinstance(commentary, dict) else {}
+
+    if template == "DEEP_INSPECTOR" and top:
+        msgs = build_product_detail_surface(top[0], surface_id=surface_id)
+        uc_comps = msgs[2]["updateComponents"]["components"]
+        root_c = next((c for c in uc_comps if c.get("id") == "root"), None)
+        if patch:
+            for comp in uc_comps:
+                if comp.get("id") == "inspHdr":
+                    if _clean_str(patch.get("subtitle")):
+                        comp["subtitle"] = _clean_str(patch["subtitle"])[:180]
+                    if _clean_str(patch.get("eyebrow")):
+                        comp["eyebrow"] = _clean_str(patch["eyebrow"])[:80]
+        insp_callout = _build_compliance_callout_component(top, criteria, fallback_note=fallback_note, comp_id="inspComplianceCallout")
+        if insp_callout is not None and isinstance(root_c, dict) and isinstance(root_c.get("children"), list):
+            uc_comps.append(insp_callout)
+            hdr_pos = root_c["children"].index("inspHdr") + 1 if "inspHdr" in root_c["children"] else 0
+            root_c["children"].insert(hdr_pos, "inspComplianceCallout")
+        if widget == "CLEARANCE_SVG" and (_pos_float(top[0].get("width_in")) or _pos_float(top[0].get("depth_in"))):
+            clearance_comp = _build_clearance_diagram_component(top[0], target_width_in=criteria.get("width_in"), comp_id="inspClearanceDiagram")
+            uc_comps.append(clearance_comp)
+            if isinstance(root_c, dict) and isinstance(root_c.get("children"), list):
+                hero_pos = root_c["children"].index("heroCard") + 1 if "heroCard" in root_c["children"] else 1
+                root_c["children"].insert(hero_pos, "inspClearanceDiagram")
+        return msgs
+
+    crm_ctx = session_state.get("crmContext") if isinstance(session_state.get("crmContext"), dict) else {}
+    default_eyebrow = (
+        f"{crm_ctx['accountName']} · {crm_ctx.get('billingCity') or crm_ctx.get('industry') or 'CRM Account'}".upper()
+        if crm_ctx.get("accountName")
+        else (
+            f"COMPETITOR CROSSWALK · {competitor.get('brand_name', 'COMPETITOR').upper()}"
+            if competitor
+            else f"LG NORTH AMERICA B2B · {blueprint.get('surfaceType', 'DISCOVERY').upper()}"
+        )
+    )
+    default_title = (
+        f"Equivalent LG Models for {competitor['sku']}"
+        if competitor
+        else f"Clearance & Fit Blueprint ({top[0]['sku']})" if template == "CLEARANCE_BLUEPRINT" and top
+        else f"5-Year Fleet TCO & Volume Analysis ({len(top)} Models)" if template == "TCO_SIMULATOR"
+        else f"Verified Side-by-Side Comparison ({min(3, len(top))} Models)" if template == "COMPARISON_MATRIX"
+        else f"LG Commercial B2B Matches ({len(top)} Verified Models)"
+    )
+    default_sub = (
+        "Streaming executive brief & tailored takeaways..."
+        if streaming_commentary
+        else (
+            f"Grounded from SQLite LG Master Catalog ({len(top)} verified models)."
+            + (f" {fallback_note.strip()}" if fallback_note.strip() else "")
+        )
+    )
+    hdr_comp = {
+        "id": "hdr",
+        "component": "SectionHeader",
+        "eyebrow": _clean_str(patch.get("eyebrow"))[:90] or default_eyebrow,
+        "title": _clean_str(patch.get("title"))[:120] or default_title,
+        "subtitle": _clean_str(patch.get("subtitle"))[:200] or default_sub,
+        "badge": "Streaming Brief..." if streaming_commentary else f"{len(top)} Verified",
+        "badgeTone": "indigo" if streaming_commentary else ("crimson" if competitor else "emerald"),
+    }
+
+    note_by_sku: dict[str, str] = {}
+    allowed_upper = {str(p["sku"]).upper() for p in top if p.get("sku")}
+    for pn in (patch.get("productNotes") or []):
+        if isinstance(pn, dict):
+            s_u = _clean_str(pn.get("sku")).upper()
+            n_t = _clean_str(pn.get("note"))
+            if s_u in allowed_upper and n_t:
+                note_by_sku[s_u] = n_t[:160]
+
+    units = int(session_state.get("units") or criteria.get("units") or 10)
+    units_explicit = bool(session_state.get("units_explicit") or criteria.get("units_explicit"))
+    effective_units = units if units_explicit else 10
+
+    root_children: list[str] = ["hdr"]
+    components: list[dict[str, Any]] = [hdr_comp]
+
+    callout = _build_compliance_callout_component(top, criteria, fallback_note=fallback_note)
+    if callout is not None and (
+        criteria.get("partial_oos_terms")
+        or fallback_note.strip()
+        or widget == "REBATE_CALLOUT"
+        or template in ("CROSSWALK_SPLIT", "CLEARANCE_BLUEPRINT")
+    ):
+        root_children.append("complianceCallout")
+        components.append(callout)
+
+    if template == "CROSSWALK_SPLIT" and competitor and top:
+        root_children.append("crosswalkSplit")
+        components.append(_build_crosswalk_split_component(competitor, top[0]))
+        if criteria.get("width_in") or _CLEARANCE_HINT_RE.search(str(session_state.get("_lastUserMsg") or "")):
+            root_children.append("clearanceDiagram")
+            components.append(_build_clearance_diagram_component(top[0], target_width_in=criteria.get("width_in")))
+
+    elif template == "CLEARANCE_BLUEPRINT" and top:
+        root_children.append("clearanceDiagram")
+        components.append(_build_clearance_diagram_component(top[0], target_width_in=criteria.get("width_in")))
+
+    elif template == "TCO_SIMULATOR" and top:
+        q0 = calculate_b2b_quote(top[0], effective_units)
+        has_top_kwh = isinstance(top[0].get("energy_kwh_yr"), (int, float)) and not isinstance(top[0].get("energy_kwh_yr"), bool) and float(top[0]["energy_kwh_yr"]) > 0
+        third_kpi = (
+            {"label": "Fleet Annual Energy", "value": f"{int(round(float(top[0]['energy_kwh_yr']) * KWH_RATE_USD * effective_units)):,.0f}/yr" if False else f"${round(float(top[0]['energy_kwh_yr']) * KWH_RATE_USD * effective_units, 2):,.0f}/yr", "caption": f"{int(round(float(top[0]['energy_kwh_yr'])))} kWh/u @ $0.16/kWh"}
+            if has_top_kwh
+            else {"label": "Fleet Net Total", "value": f"${q0['equipmentNetUsd']:,.0f}", "caption": "CapEx only · kWh/yr not published"}
+        )
+        root_children.extend(["tcoKpis", "tcoChart"])
+        components.append({
+            "id": "tcoKpis",
+            "component": "KpiStrip",
+            "items": [
+                {"label": "Active Volume Tier", "value": f"{q0['discountRatePct']}% Off", "delta": f"{effective_units} Units", "tone": "accent", "caption": "Commercial volume tier"},
+                {"label": f"Lead Model ({top[0]['sku']})", "value": f"${q0['effectiveUnitPriceUsd']:,.0f}/u", "delta": "Net Unit", "tone": "positive", "caption": f"List ${q0['unitMsrpUsd']:,.0f} USD"},
+                third_kpi,
+            ],
+        })
+        components.append(_build_tco_chart_component(top, units=effective_units))
+
+    elif template == "COMPARISON_MATRIX" and len(top) >= 2:
+        cmp_msgs = build_compare_surface(top, surface_id=surface_id)
+        cmp_comps = [c for c in cmp_msgs[2]["updateComponents"]["components"] if c["id"] not in ("root", "cmpHdr", "cmpBackBtn", "cmpBackTxt")]
+        for c in cmp_comps:
+            if c["id"] == "cmpMatrix":
+                root_children.append("cmpMatrix")
+                components.append(c)
+
+    if template == "PRODUCT_DISCOVERY":
+        if widget == "TCO_CHART" and top:
+            root_children.append("tcoChart")
+            components.append(_build_tco_chart_component(top, units=effective_units))
+        elif widget == "CLEARANCE_SVG" and top:
+            root_children.append("clearanceDiagram")
+            components.append(_build_clearance_diagram_component(top[0], target_width_in=criteria.get("width_in")))
+
+    if template != "COMPARISON_MATRIX":
+        for idx, p in enumerate(top):
+            pid = f"prodCard_{idx}"
+            root_children.append(pid)
+            components.append(_build_product_card_component(p, pid, extra_note=note_by_sku.get(str(p["sku"]).upper(), "")))
+
+    fallback_sku = top[0]["sku"] if top else "LRFLC2716S"
+    step_items: list[dict[str, Any]] = []
+    for st in (patch.get("nextSteps") or [])[:3]:
+        if not isinstance(st, dict) or not _clean_str(st.get("title")):
+            continue
+        act = st.get("actionName") if st.get("actionName") in ("compare_models", "select_product", "inspect_product", "open_booking", "apply_filters") else "compare_models"
+        raw_sku = _clean_str(st.get("sku")).upper()
+        bound_sku = raw_sku if raw_sku in allowed_upper else fallback_sku
+        step_items.append({
+            "title": _clean_str(st.get("title"))[:52],
+            "description": _clean_str(st.get("description"))[:120],
+            "badge": _clean_str(st.get("badge"))[:20] or "Action",
+            "actionName": act,
+            "context": {"sku": bound_sku} if act in ("select_product", "inspect_product", "open_booking") else {},
+        })
+    if not step_items:
+        step_items = [
+            {"title": "Compare Models Side-by-Side", "description": "Inspect dimensions, clearances, and energy draw across matches.", "badge": "Matrix", "actionName": "compare_models", "context": {}},
+            {"title": f"Configure Quote ({fallback_sku})", "description": "Simulate B2B volume tier pricing, install, and freight TCO.", "badge": "USD Quote", "actionName": "select_product", "context": {"sku": fallback_sku}},
+            {"title": f"Inspect CAD & Rebates ({fallback_sku})", "description": "View full image gallery, 90° swing specs, and 2026 warranty terms.", "badge": "Inspect", "actionName": "inspect_product", "context": {"sku": fallback_sku}},
+        ]
+    root_children.append("nextSteps")
+    components.append({
+        "id": "nextSteps",
+        "component": "InteractivePromptGrid",
+        "title": "Recommended Next Steps",
+        "items": step_items,
+    })
+
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": surface_id,
+                "path": "/",
+                "value": {
+                    "stage": stage,
+                    "blueprint": blueprint,
+                    "filters": {
+                        "categories": criteria.get("categories") or [],
+                        "maxBudget": float(criteria.get("max_price_usd") or 4500),
+                        "energyStarOnly": bool(criteria.get("energy_star")),
+                        "adaOnly": bool(criteria.get("ada_compliant")),
+                    },
+                    "products": [{"sku": p["sku"], "name": p["name"]} for p in top],
+                    "competitor": competitor or {},
+                },
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [{"id": "root", "component": "Column", "children": root_children}, *components],
+            },
+        },
+    ]
+
+
+def build_blueprint_commentary_patch(
+    blueprint: dict[str, Any],
+    items: list[dict[str, Any]],
+    competitor: dict[str, Any] | None,
+    criteria: dict[str, Any],
+    session_state: dict[str, Any],
+    commentary: dict[str, Any],
+    fallback_note: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Build an in-place updateComponents patch (no createSurface) to hydrate Phase 2 AI commentary cleanly."""
+    full_msgs = build_blueprint_surface(
+        blueprint=blueprint,
+        items=items,
+        competitor=competitor,
+        criteria=criteria,
+        session_state=session_state,
+        commentary=commentary,
+        streaming_commentary=False,
+        fallback_note=fallback_note,
+        surface_id=surface_id,
+    )
+    return [m for m in full_msgs if "updateComponents" in m]
 
 
 def build_llm_product_context(
@@ -4245,11 +5111,18 @@ def is_rich_llm_surface(
         for c in comps
     )
 
+    has_visual_widget = any(
+        (c.get("component") == "CrosswalkSplitCard" and isinstance(c.get("deltas"), list))
+        or (c.get("component") == "ClearanceFitDiagram" and bool(_clean_str(c.get("sku"))))
+        or (c.get("component") == "TcoBarChart" and isinstance(c.get("series"), list) and len(c["series"]) > 0)
+        for c in comps
+    )
+
     if intent == "compare" and expect_products:
         return has_valid_matrix
 
     if expect_products:
-        if has_product_card or has_valid_matrix or has_valid_table:
+        if has_product_card or has_valid_matrix or has_valid_table or has_visual_widget:
             return True
     else:
         has_prompt_grid = any(
@@ -4258,7 +5131,7 @@ def is_rich_llm_surface(
             and len(c["items"]) > 0
             for c in comps
         )
-        if has_product_card or has_valid_matrix or has_valid_table or has_prompt_grid:
+        if has_product_card or has_valid_matrix or has_valid_table or has_visual_widget or has_prompt_grid:
             return True
 
     has_card = any(c.get("component") == "Card" for c in comps)
@@ -4639,6 +5512,30 @@ async def call_decision_systemone(
                     "OUT_OF_SCOPE": "Requests televisions, HVAC/AC, laptops, monitors, vacuums, or non-appliance items",
                 },
             },
+            "ui_template": {
+                "type": "choice",
+                "instructions": "Select the optimal A2UI visual layout template for this buyer request.",
+                "criteria": {
+                    "PRODUCT_DISCOVERY": "Browse, filter, or shortlist LG commercial appliances",
+                    "CROSSWALK_SPLIT": "Compare or find LG equivalents for a competitor brand or competitor SKU (GE, Samsung, Bosch, Whirlpool, Frigidaire, KitchenAid)",
+                    "CLEARANCE_BLUEPRINT": "Verify alcove opening width, counter-depth, zero-clearance hinge, 90-degree door-swing, or cutout dimensions",
+                    "COMPARISON_MATRIX": "Compare 2-3 specific LG models side-by-side across specs",
+                    "TCO_SIMULATOR": "Analyze 5-year energy TCO, electricity cost, volume tier discounts, or multi-unit fleet cost",
+                    "DEEP_INSPECTOR": "Inspect full photo gallery, finishes, installation manual, or 2026 rebates for one model",
+                    "GUIDED_INTAKE": "Too broad or out-of-scope; guide buyer to narrow category or constraints first",
+                },
+            },
+            "visual_widget": {
+                "type": "choice",
+                "instructions": "Select an auxiliary data visualization widget to attach when helpful.",
+                "criteria": {
+                    "NONE": "Standard product cards or matrix only",
+                    "DELTA_GAUGE": "Competitor price/noise/width delta gauges",
+                    "CLEARANCE_SVG": "Top-down alcove & 90-degree door-swing SVG blueprint",
+                    "TCO_CHART": "5-year fleet TCO or volume tier pricing SVG chart",
+                    "REBATE_CALLOUT": "2026 ThinQ rebate or catalog compliance advisory banner",
+                },
+            },
             "primary_category": {
                 "type": "choice",
                 "instructions": "Identify the primary appliance category implied by the user message and active_slots.",
@@ -4669,19 +5566,6 @@ async def call_decision_systemone(
                     "ADA_AND_NOISE": "ADA accessibility compliance or dBA acoustic limit",
                     "BUDGET_AND_VOLUME": "Per-unit USD price cap or multi-unit fleet volume",
                     "COMPETITOR_CROSSWALK": "Matching or upgrading a competitor brand or SKU",
-                },
-            },
-            "turn_intent": {
-                "type": "choice",
-                "instructions": "Select the user's primary operational intent for this turn.",
-                "criteria": {
-                    "DISCOVER": "Search or filter LG appliances",
-                    "COMPARE": "Compare models side by side",
-                    "INSPECT": "Inspect detailed gallery, clearances, or rebates for a model",
-                    "QUOTE": "Calculate bulk B2B USD quote, volume discount, or freight/TCO",
-                    "BOOK": "Schedule consultation or site survey",
-                    "COMPETITOR_CROSSWALK": "Find LG equivalent or upgrade for a competitor brand/SKU",
-                    "CLARIFY": "Too broad or out-of-scope; guide user first",
                 },
             },
         },
@@ -5264,6 +6148,278 @@ async def call_structured_planner_llm(
             stream_meta["surfaceType"] = plan["surfaceType"].strip()
         stream_meta["composerModel"] = planner_model
     return _clean_str(plan.get("reply")) or "Updated LG B2B workspace.", messages
+
+
+_PATCH_DELIMITER = "---A2UI_PATCH---"
+
+_COMMENTARY_SYSTEM = f"""You are the LG North America Commercial B2B Executive Advisor.
+The A2UI visual components (ProductCard, ComparisonMatrix, CrosswalkSplitCard, ClearanceFitDiagram, TcoBarChart) are ALREADY rendered deterministically from SQLite.
+Your output has TWO parts separated by the exact line {_PATCH_DELIMITER}:
+1. FIRST, write 2-3 concise, truthful B2B executive sentences for the buyer chat bubble (plain English prose, NO JSON, NO markdown headings).
+2. THEN output a line containing ONLY:
+{_PATCH_DELIMITER}
+3. THEN output ONE valid JSON object (no markdown fences) with keys:
+{{"eyebrow":"...","title":"...","subtitle":"...","productNotes":[{{"sku":"...","note":"<=120 char factual highlight"}}],"nextSteps":[{{"title":"...","description":"...","badge":"...","actionName":"compare_models|select_product|inspect_product|open_booking|apply_filters","sku":"...|null"}}]}}
+
+Strict truthfulness rules:
+- Cite ONLY SKUs, prices, dimensions, clearances, weights, dBA ratings, kWh/yr, and rebates present in lg_candidates (and competitor_reference). NEVER invent specs or model numbers.
+- If explicit_units is null, NEVER assume or invent a unit quantity (such as "10 units" or multi-unit totals); quote per-unit prices only.
+- If a requested technical spec (e.g., width, door-swing clearance, weight, kWh/yr, rebate) is null or absent in lg_candidates, state clearly that the catalog entry does not specify that measurement and advise verifying the official spec sheet.
+- When crm_context is provided, tailor eyebrow and framing to that account without inventing product specs."""
+
+
+def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | None]:
+    raw = str(full_text or "").strip()
+    if not raw:
+        return "", None
+    if _PATCH_DELIMITER in raw:
+        prose_part, json_part = raw.split(_PATCH_DELIMITER, 1)
+        prose = prose_part.strip()
+        cleaned_json = _strip_code_fence(json_part.strip())
+        try:
+            patch = json.loads(cleaned_json)
+            return prose, (patch if isinstance(patch, dict) else None)
+        except ValueError:
+            return prose, None
+    # Fallback if model returned JSON directly without delimiter
+    if raw.startswith("{"):
+        try:
+            obj = json.loads(_strip_code_fence(raw))
+            if isinstance(obj, dict):
+                return _clean_str(obj.get("reply") or obj.get("subtitle")), obj
+        except ValueError:
+            pass
+    return raw, None
+
+
+async def stream_commentary_llm(
+    cfg: dict[str, Any],
+    user_message: str,
+    products: list[dict[str, Any]],
+    competitor: dict[str, Any] | None,
+    blueprint: dict[str, Any],
+    session_state: dict[str, Any],
+    criteria: dict[str, Any] | None = None,
+    on_chat_delta: Callable[[str], Awaitable[None]] | None = None,
+    stream_meta: dict[str, Any] | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Stream real-time executive commentary tokens followed by a compact JSON A2UI patch."""
+    dec = cfg.get("decisionLlm") or {}
+    api_key = dec.get("apiKey") or ""
+    endpoint = dec.get("endpoint") or ""
+    model = dec.get("slotModel") or DEFAULT_DECISION_SLOT_MODEL
+    if not api_key or not endpoint or not model or not products:
+        return None, None
+
+    url = endpoint if endpoint.endswith("/chat/completions") else f"{endpoint}/chat/completions"
+    has_explicit_units = bool(session_state.get("units_explicit") or (criteria or {}).get("units_explicit"))
+    payload = {
+        "user_message": user_message,
+        "blueprint": blueprint,
+        "explicit_units": session_state.get("units") if has_explicit_units else None,
+        "active_criteria": criteria or {},
+        "crm_context": session_state.get("crmContext"),
+        "conversation_history": (session_state.get("conversationHistory") or [])[-4:],
+        "lg_candidates": build_llm_product_context(products, competitor=competitor),
+        "competitor_reference": competitor,
+    }
+    body = {
+        "model": model,
+        "reasoning_effort": "none",
+        "stream": True,
+        "stream_options": {"include_usage": True},
+        "messages": [
+            {"role": "system", "content": _COMMENTARY_SYSTEM},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ],
+    }
+
+    marker = _PATCH_DELIMITER
+    keep_tail = len(marker) - 1
+    pending = ""
+    found_marker = False
+    full_chunks: list[str] = []
+
+    try:
+        async with httpx.AsyncClient(timeout=max(float(dec.get("timeoutSeconds") or 10), 15.0)) as client:
+            if hasattr(client, "stream"):
+                async with client.stream(
+                    "POST",
+                    url,
+                    headers={"Content-Type": "application/json", "api-key": api_key},
+                    json=body,
+                ) as resp:
+                    if getattr(resp, "status_code", 200) == 400:
+                        err_b = await resp.aread()
+                        err_low = err_b.decode("utf-8", errors="ignore").lower()
+                        if "reasoning" in err_low or "stream_options" in err_low:
+                            drop_keys = set()
+                            if "reasoning" in err_low:
+                                drop_keys.add("reasoning_effort")
+                            if "stream_options" in err_low:
+                                drop_keys.add("stream_options")
+                            body_no_r = {k: v for k, v in body.items() if k not in drop_keys}
+                            async with client.stream(
+                                "POST",
+                                url,
+                                headers={"Content-Type": "application/json", "api-key": api_key},
+                                json=body_no_r,
+                            ) as resp2:
+                                resp2.raise_for_status()
+                                async for line in resp2.aiter_lines():
+                                    if not line or not line.startswith("data:"):
+                                        continue
+                                    p_str = line[5:].strip()
+                                    if not p_str or p_str == "[DONE]":
+                                        continue
+                                    try:
+                                        ev = json.loads(p_str)
+                                    except ValueError:
+                                        continue
+                                    if isinstance(ev.get("usage"), dict) and stream_meta is not None:
+                                        stream_meta["usage"] = ev["usage"]
+                                    delta = (((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
+                                    if not delta:
+                                        continue
+                                    full_chunks.append(delta)
+                                    if not found_marker:
+                                        pending += delta
+                                        if marker in pending:
+                                            before, _after = pending.split(marker, 1)
+                                            if before and on_chat_delta:
+                                                await on_chat_delta(before)
+                                            pending = ""
+                                            found_marker = True
+                                        elif len(pending) > keep_tail:
+                                            emit = pending[:-keep_tail]
+                                            pending = pending[-keep_tail:]
+                                            if emit and on_chat_delta:
+                                                await on_chat_delta(emit)
+                        else:
+                            resp.raise_for_status()
+                    else:
+                        resp.raise_for_status()
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if "text/event-stream" in ctype:
+                            async for line in resp.aiter_lines():
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                p_str = line[5:].strip()
+                                if not p_str or p_str == "[DONE]":
+                                    continue
+                                try:
+                                    ev = json.loads(p_str)
+                                except ValueError:
+                                    continue
+                                if isinstance(ev.get("usage"), dict) and stream_meta is not None:
+                                    stream_meta["usage"] = ev["usage"]
+                                delta = (((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
+                                if not delta:
+                                    continue
+                                full_chunks.append(delta)
+                                if not found_marker:
+                                    pending += delta
+                                    if marker in pending:
+                                        before, _after = pending.split(marker, 1)
+                                        if before and on_chat_delta:
+                                            await on_chat_delta(before)
+                                        pending = ""
+                                        found_marker = True
+                                    elif len(pending) > keep_tail:
+                                        emit = pending[:-keep_tail]
+                                        pending = pending[-keep_tail:]
+                                        if emit and on_chat_delta:
+                                            await on_chat_delta(emit)
+                        else:
+                            raw_b = await resp.aread()
+                            data = json.loads(raw_b.decode("utf-8"))
+                            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                            full_chunks.append(content)
+            else:
+                non_stream_body = {**body, "stream": False}
+                resp = await client.post(
+                    url,
+                    headers={"Content-Type": "application/json", "api-key": api_key},
+                    json=non_stream_body,
+                )
+                resp.raise_for_status()
+                data = resp.json()
+                content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                full_chunks.append(content)
+    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        return None, None
+
+    if not found_marker and pending.strip() and not pending.lstrip().startswith("{"):
+        if on_chat_delta:
+            await on_chat_delta(pending)
+
+    prose, patch = _parse_commentary_response("".join(full_chunks))
+    if not prose and patch is None:
+        return None, None
+    if stream_meta is not None:
+        stream_meta["composerModel"] = model
+        stream_meta["surfaceType"] = blueprint.get("surfaceType")
+    return prose or _clean_str((patch or {}).get("subtitle")) or "Grounded LG B2B workspace updated.", patch
+
+
+async def fetch_commentary_patch_llm(
+    cfg: dict[str, Any],
+    user_message: str,
+    products: list[dict[str, Any]],
+    competitor: dict[str, Any] | None,
+    blueprint: dict[str, Any],
+    session_state: dict[str, Any],
+    criteria: dict[str, Any] | None = None,
+    stream_meta: dict[str, Any] | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Non-streaming wrapper for JSON clients (e.g. Salesforce proxy) using the same blueprint commentary contract."""
+    dec = cfg.get("decisionLlm") or {}
+    api_key = dec.get("apiKey") or ""
+    endpoint = dec.get("endpoint") or ""
+    model = dec.get("slotModel") or DEFAULT_DECISION_SLOT_MODEL
+    if not api_key or not endpoint or not model or not products:
+        return None, None
+
+    url = endpoint if endpoint.endswith("/chat/completions") else f"{endpoint}/chat/completions"
+    has_explicit_units = bool(session_state.get("units_explicit") or (criteria or {}).get("units_explicit"))
+    payload = {
+        "user_message": user_message,
+        "blueprint": blueprint,
+        "explicit_units": session_state.get("units") if has_explicit_units else None,
+        "active_criteria": criteria or {},
+        "crm_context": session_state.get("crmContext"),
+        "conversation_history": (session_state.get("conversationHistory") or [])[-4:],
+        "lg_candidates": build_llm_product_context(products, competitor=competitor),
+        "competitor_reference": competitor,
+    }
+    body = {
+        "model": model,
+        "reasoning_effort": "none",
+        "messages": [
+            {"role": "system", "content": _COMMENTARY_SYSTEM},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ],
+    }
+    try:
+        async with httpx.AsyncClient(timeout=max(float(dec.get("timeoutSeconds") or 10), 15.0)) as client:
+            resp = await client.post(url, headers={"Content-Type": "application/json", "api-key": api_key}, json=body)
+            if resp.status_code == 400:
+                b2 = {k: v for k, v in body.items() if k != "reasoning_effort"}
+                resp = await client.post(url, headers={"Content-Type": "application/json", "api-key": api_key}, json=b2)
+            if resp.status_code != 200:
+                return None, None
+            data = resp.json()
+            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        return None, None
+
+    prose, patch = _parse_commentary_response(content)
+    if not prose and patch is None:
+        return None, None
+    if stream_meta is not None:
+        stream_meta["composerModel"] = model
+        stream_meta["surfaceType"] = blueprint.get("surfaceType")
+    return prose or _clean_str((patch or {}).get("subtitle")) or "Grounded LG B2B workspace updated.", patch
 
 
 def _merge_session_slots(
@@ -5868,7 +7024,9 @@ async def _prepare_nl_context(
     cfg: dict[str, Any],
     repo: CatalogRepository,
     session_state: dict[str, Any],
+    on_decision_ready: Callable[[dict[str, Any]], Awaitable[None]] | None = None,
 ) -> dict[str, Any]:
+    t_start = time.perf_counter()
     user_message = _clean_str(req.message)
     if not user_message:
         raise HTTPException(422, "Either message or action is required.", headers=_NO_STORE_HEADERS)
@@ -5881,22 +7039,46 @@ async def _prepare_nl_context(
     has_explicit_sku = bool(extracted.get("lg_sku") or extracted.get("competitor_sku"))
     decision_trace: dict[str, Any] | None = None
     slot_patch: dict[str, Any] | None = None
+    t_dec_done = t_start
+    t_slot_done = t_start
     if (cfg.get("decisionLlm") or {}).get("apiKey"):
         if not has_explicit_sku and not extracted.get("out_of_scope_match"):
-            decision_trace, slot_patch = await asyncio.gather(
-                call_decision_systemone(cfg, user_message, session_state, base_facets),
-                call_slot_extractor_llm(cfg, user_message, session_state),
-            )
+            dec_task = asyncio.create_task(call_decision_systemone(cfg, user_message, session_state, base_facets))
+            slot_task = asyncio.create_task(call_slot_extractor_llm(cfg, user_message, session_state))
+            decision_trace = await dec_task
+            t_dec_done = time.perf_counter()
+            if decision_trace and on_decision_ready:
+                await on_decision_ready(decision_trace)
+            slot_patch = await slot_task
+            t_slot_done = time.perf_counter()
         else:
             decision_trace = await call_decision_systemone(cfg, user_message, session_state, base_facets)
+            t_dec_done = time.perf_counter()
+            t_slot_done = t_dec_done
+            if decision_trace and on_decision_ready:
+                await on_decision_ready(decision_trace)
 
     criteria = _merge_session_slots(session_state, extracted, slot_patch)
     dec_answers = (decision_trace or {}).get("answers") or {}
-    dec_intent = dec_answers.get("turn_intent") or {}
+
+    # Consume Decision-1 primary_category when neither Tier 0 nor slot extractor inferred a category
+    dec_cat = dec_answers.get("primary_category") or {}
     if (
-        dec_intent.get("choice") == "INSPECT"
-        and float(dec_intent.get("confidence") or 0.0) >= 0.85
-        and criteria.get("intent") == "package_quote"
+        not criteria.get("categories")
+        and not has_explicit_sku
+        and dec_cat.get("choice") in ALLOWED_CATEGORIES
+        and float(dec_cat.get("confidence") or 0.0) >= 0.68
+    ):
+        criteria["categories"] = [dec_cat["choice"]]
+        session_state["activeSlots"]["categories"] = criteria["categories"]
+
+    dec_intent = dec_answers.get("turn_intent") or {}
+    dec_tpl = dec_answers.get("ui_template") or {}
+    if (
+        (dec_intent.get("choice") == "INSPECT" and float(dec_intent.get("confidence") or 0.0) >= 0.85)
+        or (dec_tpl.get("choice") == "DEEP_INSPECTOR" and float(dec_tpl.get("confidence") or 0.0) >= 0.85)
+    ) and (
+        criteria.get("intent") == "package_quote"
         and not criteria.get("units_explicit")
         and not any(k in user_message.lower() for k in ("quote", "estimate", "discount", "tco", "budget"))
     ):
@@ -6036,6 +7218,8 @@ async def _prepare_nl_context(
 
     turn_mode, next_axis = _decide_turn_mode(criteria, diag, competitor, decision_trace, slot_patch)
     clarifying_question = (slot_patch or {}).get("clarifying_question") or ""
+    blueprint = _resolve_ui_blueprint(criteria, diag, competitor, decision_trace, user_message)
+    t_sql_done = time.perf_counter()
 
     session_state["candidateSkus"] = [p["sku"] for p in items]
     if criteria.get("units_explicit"):
@@ -6044,6 +7228,13 @@ async def _prepare_nl_context(
     session_state["_turnMode"] = turn_mode
     session_state["_lastDecisionTrace"] = decision_trace
     session_state["_lastFacets"] = diag["facets"]
+    session_state["_lastUserMsg"] = user_message
+
+    timings_ms = {
+        "decision_ms": round((t_dec_done - t_start) * 1000, 1),
+        "slot_ms": round((t_slot_done - t_start) * 1000, 1),
+        "sqlite_ms": round((t_sql_done - t_slot_done) * 1000, 1),
+    }
 
     return {
         "user_message": user_message,
@@ -6055,6 +7246,8 @@ async def _prepare_nl_context(
         "diag": diag,
         "turn_mode": turn_mode,
         "next_axis": next_axis,
+        "blueprint": blueprint,
+        "timings_ms": timings_ms,
         "decision_trace": decision_trace,
         "clarifying_question": clarifying_question,
         "requested_sku_verified": requested_sku_verified,
@@ -6113,12 +7306,14 @@ def _finalize_nl_turn(
         }
 
     if llm_messages is not None:
+        bp = nl_ctx.get("blueprint") or {}
         stage = (
             "clarify" if turn_mode == "AMBIGUOUS"
             else "narrow" if turn_mode == "NARROW_WITH_PREVIEW"
             else "tradeoff" if turn_mode == "RELAXED_TRADEOFF"
             else "quote" if criteria["intent"] == "package_quote"
             else "book" if criteria["intent"] == "booking"
+            else bp.get("stage") if bp.get("stage")
             else "compare" if criteria["intent"] == "compare"
             else "inspect" if criteria["intent"] == "inspect"
             else "discover"
@@ -6133,6 +7328,8 @@ def _finalize_nl_turn(
             "data_source": f"{data_source} · {composer_model or cfg['llm']['model']}",
             "fast_path": False,
             "decision_trace": decision_trace,
+            "blueprint": nl_ctx.get("blueprint"),
+            "timings_ms": nl_ctx.get("timings_ms"),
             "reply": reply_txt,
             "a2ui_messages": llm_messages,
         }
@@ -6188,7 +7385,7 @@ def _finalize_nl_turn(
             "session_id": session_id,
             "stage": "narrow",
             "data_source": f"{data_source} · Guided Narrowing",
-            "fast_path": False,
+            "fast_path": True,
             "decision_trace": decision_trace,
             "reply": reply_txt,
             "a2ui_messages": build_narrow_preview_surface(
@@ -6198,6 +7395,7 @@ def _finalize_nl_turn(
                 clarifying_question=clarifying_question,
                 competitor=competitor,
                 exact_count=int(diag.get("exact_count") or len(items)),
+                next_axis=next_axis,
             ),
         }
 
@@ -6264,6 +7462,27 @@ def _finalize_nl_turn(
             "decision_trace": decision_trace,
             "reply": reply_txt,
             "a2ui_messages": build_compare_surface(items),
+        }
+
+    bp = nl_ctx.get("blueprint")
+    if bp and items:
+        bp_stage = bp.get("stage") or "discover"
+        reply_txt = f"Found {len(items)} LG North America B2B models ({bp.get('surfaceType', 'Product Discovery')}).{fallback_note}"
+        session_state["stage"] = bp_stage
+        _record_history(session_state, user_message, bp_stage, reply_txt)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": bp_stage,
+            "data_source": data_source,
+            "fast_path": False,
+            "decision_trace": decision_trace,
+            "blueprint": bp,
+            "timings_ms": nl_ctx.get("timings_ms"),
+            "reply": reply_txt,
+            "a2ui_messages": build_blueprint_surface(
+                bp, items, competitor, criteria, session_state, streaming_commentary=False, fallback_note=fallback_note
+            ),
         }
 
     reply_txt = f"Found {len(items)} LG North America B2B models matching your criteria.{fallback_note}"
@@ -6358,7 +7577,7 @@ async def _handle_turn_logic(req: Uc7TurnRequest, cfg: dict[str, Any]) -> dict[s
         return res
 
     nl_ctx = await _prepare_nl_context(req, cfg, repo, session_state)
-    if _is_deterministic_turn(nl_ctx):
+    if _is_deterministic_turn(nl_ctx) or nl_ctx.get("turn_mode") == "NARROW_WITH_PREVIEW":
         res = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
         res["surfaceType"] = STAGE_SURFACE_TYPES.get(res["stage"], "Workspace")
         return res
@@ -6367,16 +7586,40 @@ async def _handle_turn_logic(req: Uc7TurnRequest, cfg: dict[str, Any]) -> dict[s
     llm_reply: str | None = None
     llm_messages: list[dict[str, Any]] | None = None
     if (cfg.get("decisionLlm") or {}).get("apiKey") and nl_ctx.get("items"):
-        llm_reply, llm_messages = await call_structured_planner_llm(
+        bp = nl_ctx["blueprint"]
+        comm_reply, comm_patch = await fetch_commentary_patch_llm(
             cfg=cfg,
             user_message=nl_ctx["user_message"],
             products=nl_ctx["items"],
             competitor=nl_ctx["competitor"],
+            blueprint=bp,
             session_state=session_state,
             criteria=nl_ctx["criteria"],
             stream_meta=stream_meta,
         )
-    if llm_messages is None:
+        if comm_reply or comm_patch is not None:
+            llm_reply = comm_reply
+            llm_messages = build_blueprint_surface(
+                blueprint=bp,
+                items=nl_ctx["items"],
+                competitor=nl_ctx["competitor"],
+                criteria=nl_ctx["criteria"],
+                session_state=session_state,
+                commentary=comm_patch or {"subtitle": comm_reply},
+                streaming_commentary=False,
+                fallback_note=nl_ctx["fallback_note"],
+            )
+        else:
+            llm_reply, llm_messages = await call_structured_planner_llm(
+                cfg=cfg,
+                user_message=nl_ctx["user_message"],
+                products=nl_ctx["items"],
+                competitor=nl_ctx["competitor"],
+                session_state=session_state,
+                criteria=nl_ctx["criteria"],
+                stream_meta=stream_meta,
+            )
+    if llm_messages is None and (cfg.get("llm") or {}).get("apiKey"):
         llm_reply, llm_messages = await call_azure_responses_llm(
             cfg=cfg,
             user_message=nl_ctx["user_message"],
@@ -6397,7 +7640,7 @@ async def _handle_turn_logic(req: Uc7TurnRequest, cfg: dict[str, Any]) -> dict[s
         llm_messages,
         composer_model=stream_meta.get("composerModel"),
     )
-    res["surfaceType"] = _resolve_surface_type(res.get("stage", ""), stream_meta.get("surfaceType"))
+    res["surfaceType"] = _resolve_surface_type(res.get("stage", ""), stream_meta.get("surfaceType") or (nl_ctx.get("blueprint") or {}).get("surfaceType"))
     return res
 
 
@@ -6486,16 +7729,18 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
         result = await _handle_turn_logic(body, cfg)
         return JSONResponse(result, status_code=200, headers=_NO_STORE_HEADERS)
 
-    # Validate inputs before entering StreamingResponse so 422 is returned cleanly if invalid
+    # Lightweight synchronous validation before entering StreamingResponse so 422 returns cleanly
+    if body.action is None and not _clean_str(body.message):
+        raise HTTPException(422, "Either message or action is required.", headers=_NO_STORE_HEADERS)
+
     sqlite_path = cfg["sqlitePath"]
     session_id, session_state = _load_or_init_session(body, sqlite_path)
     repo = CatalogRepository(sqlite_path)
-    nl_ctx = None if body.action is not None else await _prepare_nl_context(body, cfg, repo, session_state)
 
     async def event_stream():
+        t_turn_start = time.perf_counter()
         if body.action is not None:
             yield _sse_event("status", {"stage": "action", "message": f"Applying {body.action.name}..."})
-            await asyncio.sleep(0)
             result = _execute_action_fast_path(body, cfg, repo, session_id, session_state)
             yield _sse_event("status", {"stage": result["stage"], "message": f"Source: {result['data_source']}"})
             surface_type = STAGE_SURFACE_TYPES.get(result.get("stage", ""), "Workspace")
@@ -6507,77 +7752,180 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "fast_path": result["fast_path"],
                 "reply": result["reply"],
             })
-            waves = build_progressive_a2ui_waves(result["a2ui_messages"])
-            for idx, msg in enumerate(waves):
+            for msg in result["a2ui_messages"]:
                 yield _sse_event("a2ui_message", msg)
-                if idx < len(waves) - 1:
-                    await asyncio.sleep(0.03)
-            yield _sse_event("done", {"session_id": result["session_id"], "count": len(waves)})
+            yield _sse_event("done", {"session_id": result["session_id"], "count": len(result["a2ui_messages"])})
             return
 
-        if _is_deterministic_turn(nl_ctx):
+        # Open SSE stream at t=0ms before awaiting Decision-1 / SQLite
+        yield _sse_event("status", {"stage": "routing", "message": "Routing intent with Decision-1 & querying SQLite..."})
+
+        prep_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+
+        async def _on_decision(trace: dict[str, Any]) -> None:
+            ans = trace.get("answers") or {}
+            tpl = (ans.get("ui_template") or {}).get("choice") or (ans.get("turn_intent") or {}).get("choice") or "DISCOVER"
+            wgt = (ans.get("visual_widget") or {}).get("choice") or "NONE"
+            await prep_queue.put({
+                "stage": "routing",
+                "message": f"Decision-1 selected {tpl} (widget: {wgt}) · Resolving SQLite matches...",
+                "decision_trace": trace,
+            })
+
+        prep_task = asyncio.create_task(_prepare_nl_context(body, cfg, repo, session_state, on_decision_ready=_on_decision))
+        try:
+            while not prep_task.done():
+                try:
+                    st_ev = await asyncio.wait_for(prep_queue.get(), timeout=0.05)
+                    yield _sse_event("status", st_ev)
+                except asyncio.TimeoutError:
+                    pass
+            while not prep_queue.empty():
+                yield _sse_event("status", prep_queue.get_nowait())
+            nl_ctx = await prep_task
+        finally:
+            if not prep_task.done():
+                prep_task.cancel()
+
+        if _is_deterministic_turn(nl_ctx) or nl_ctx.get("turn_mode") == "NARROW_WITH_PREVIEW":
             result = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
             surface_type = STAGE_SURFACE_TYPES.get(result["stage"], "Workspace")
-            yield _sse_event("status", {"stage": result["stage"], "message": f"Source: {result['data_source']}"})
+            yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": f"Source: {result['data_source']}"})
             yield _sse_event("reply", {
                 "session_id": result["session_id"],
                 "stage": result["stage"],
                 "surfaceType": surface_type,
                 "data_source": result["data_source"],
-                "fast_path": True,
+                "fast_path": result.get("fast_path", True),
                 "decision_trace": result.get("decision_trace"),
+                "timings_ms": nl_ctx.get("timings_ms"),
                 "reply": result["reply"],
             })
-            waves = build_progressive_a2ui_waves(result["a2ui_messages"])
-            for msg in waves:
+            for msg in result["a2ui_messages"]:
                 yield _sse_event("a2ui_message", msg)
-            yield _sse_event("done", {"session_id": result["session_id"], "count": len(waves)})
+            yield _sse_event("done", {"session_id": result["session_id"], "count": len(result["a2ui_messages"])})
             return
 
         stream_meta: dict[str, Any] = {}
         if (cfg.get("decisionLlm") or {}).get("apiKey") and nl_ctx.get("items"):
-            planner_name = (cfg.get("decisionLlm") or {}).get("slotModel") or DEFAULT_DECISION_SLOT_MODEL
-            yield _sse_event("status", {
-                "stage": "planning",
-                "message": f"Matched {len(nl_ctx['items'])} LG models ({nl_ctx['data_source']} · mode: {nl_ctx.get('turn_mode', 'DISCOVER')}) · Grounding A2UI with {planner_name}...",
-            })
-            planner_reply, planner_messages = await call_structured_planner_llm(
-                cfg=cfg,
-                user_message=nl_ctx["user_message"],
-                products=nl_ctx["items"],
+            bp = nl_ctx["blueprint"]
+            bp_stage = bp["stage"]
+            bp_surface_type = bp["surfaceType"]
+            phase1_msgs = build_blueprint_surface(
+                blueprint=bp,
+                items=nl_ctx["items"],
                 competitor=nl_ctx["competitor"],
-                session_state=session_state,
                 criteria=nl_ctx["criteria"],
-                stream_meta=stream_meta,
+                session_state=session_state,
+                streaming_commentary=True,
+                fallback_note=nl_ctx["fallback_note"],
             )
-            if planner_messages is not None:
+            yield _sse_event("status", {
+                "stage": bp_stage,
+                "surfaceType": bp_surface_type,
+                "message": f"Grounded {len(nl_ctx['items'])} LG models ({bp['template']}) · Streaming executive brief...",
+            })
+            yield _sse_event("stream_block", {
+                "kind": "blueprint",
+                "template": bp["template"],
+                "widget": bp["widget"],
+                "stage": bp_stage,
+                "surfaceType": bp_surface_type,
+                "timings_ms": nl_ctx.get("timings_ms"),
+            })
+            emitted_count = 0
+            for msg in phase1_msgs:
+                emitted_count += 1
+                yield _sse_event("a2ui_message", msg)
+
+            delta_queue: asyncio.Queue[str] = asyncio.Queue()
+
+            async def _push_chat_delta(delta: str) -> None:
+                if delta:
+                    await delta_queue.put(delta)
+
+            t_comm_start = time.perf_counter()
+            comm_task = asyncio.create_task(
+                stream_commentary_llm(
+                    cfg=cfg,
+                    user_message=nl_ctx["user_message"],
+                    products=nl_ctx["items"],
+                    competitor=nl_ctx["competitor"],
+                    blueprint=bp,
+                    session_state=session_state,
+                    criteria=nl_ctx["criteria"],
+                    on_chat_delta=_push_chat_delta,
+                    stream_meta=stream_meta,
+                )
+            )
+            try:
+                while not comm_task.done():
+                    try:
+                        delta = await asyncio.wait_for(delta_queue.get(), timeout=0.05)
+                        yield _sse_event("chat_delta", {"delta": delta})
+                    except asyncio.TimeoutError:
+                        pass
+                while not delta_queue.empty():
+                    yield _sse_event("chat_delta", {"delta": delta_queue.get_nowait()})
+                comm_reply, comm_patch = await comm_task
+            finally:
+                if not comm_task.done():
+                    comm_task.cancel()
+
+            t_comm_end = time.perf_counter()
+            timings = {
+                **(nl_ctx.get("timings_ms") or {}),
+                "commentary_ms": round((t_comm_end - t_comm_start) * 1000, 1),
+                "total_ms": round((t_comm_end - t_turn_start) * 1000, 1),
+            }
+            nl_ctx["timings_ms"] = timings
+
+            if comm_reply or comm_patch is not None:
+                full_msgs = build_blueprint_surface(
+                    blueprint=bp,
+                    items=nl_ctx["items"],
+                    competitor=nl_ctx["competitor"],
+                    criteria=nl_ctx["criteria"],
+                    session_state=session_state,
+                    commentary=comm_patch or {"subtitle": comm_reply},
+                    streaming_commentary=False,
+                    fallback_note=nl_ctx["fallback_note"],
+                )
+                patch_msgs = [m for m in full_msgs if "updateComponents" in m]
+                for pmsg in patch_msgs:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", pmsg)
                 result = _finalize_nl_turn(
                     cfg,
                     session_id,
                     session_state,
                     nl_ctx,
-                    planner_reply,
-                    planner_messages,
+                    comm_reply,
+                    full_msgs,
                     composer_model=stream_meta.get("composerModel"),
                 )
-                surface_type = _resolve_surface_type(result.get("stage", ""), stream_meta.get("surfaceType"))
-                yield _sse_event("status", {"stage": result["stage"], "message": f"Source: {result['data_source']}"})
-                yield _sse_event("reply", {
-                    "session_id": result["session_id"],
-                    "stage": result["stage"],
-                    "surfaceType": surface_type,
-                    "data_source": result["data_source"],
-                    "fast_path": result["fast_path"],
-                    "decision_trace": result.get("decision_trace"),
-                    "reply": result["reply"],
-                })
-                waves = build_progressive_a2ui_waves(result["a2ui_messages"])
-                for idx, msg in enumerate(waves):
-                    yield _sse_event("a2ui_message", msg)
-                    if idx < len(waves) - 1:
-                        await asyncio.sleep(0.03)
-                yield _sse_event("done", {"session_id": result["session_id"], "count": len(waves)})
-                return
+            else:
+                result = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
+                patch_msgs = [m for m in result["a2ui_messages"] if "updateComponents" in m]
+                for pmsg in patch_msgs:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", pmsg)
+
+            surface_type = _resolve_surface_type(result.get("stage", ""), stream_meta.get("surfaceType") or bp_surface_type)
+            yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": f"Source: {result['data_source']}"})
+            yield _sse_event("reply", {
+                "session_id": result["session_id"],
+                "stage": result["stage"],
+                "surfaceType": surface_type,
+                "data_source": result["data_source"],
+                "fast_path": result["fast_path"],
+                "decision_trace": result.get("decision_trace"),
+                "blueprint": bp,
+                "timings_ms": timings,
+                "reply": result["reply"],
+            })
+            yield _sse_event("done", {"session_id": result["session_id"], "count": emitted_count})
+            return
 
         model_name = (cfg.get("llm") or {}).get("model") or DEFAULT_MODEL
         yield _sse_event("status", {
@@ -6671,10 +8019,8 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             yield _sse_event("done", {"session_id": result["session_id"], "count": streamed_msg_count})
         else:
             waves = build_progressive_a2ui_waves(result["a2ui_messages"])
-            for idx, msg in enumerate(waves):
+            for msg in waves:
                 yield _sse_event("a2ui_message", msg)
-                if idx < len(waves) - 1:
-                    await asyncio.sleep(0.05)
             yield _sse_event("done", {"session_id": result["session_id"], "count": len(waves)})
 
     return StreamingResponse(event_stream(), media_type="text/event-stream", headers=_SSE_HEADERS)

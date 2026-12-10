@@ -396,6 +396,35 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     showStreamBanner(text, meta, false);
   }
 
+  function createStreamingChatBubble() {
+    if (!dom.chatFeed) return null;
+    const item = document.createElement('div');
+    item.className = 'uc7-msg uc7-msg-assistant is-streaming-chat';
+    const bubble = document.createElement('div');
+    bubble.className = 'uc7-msg-bubble';
+    const body = document.createElement('p');
+    bubble.appendChild(body);
+    item.appendChild(bubble);
+    dom.chatFeed.appendChild(item);
+    dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+    return { item, body };
+  }
+
+  function finalizeStreamingChatBubble(ref, text, badge = '') {
+    if (!ref) return;
+    ref.item.classList.remove('is-streaming-chat');
+    if (text) {
+      ref.body.textContent = text;
+    }
+    if (badge && !ref.item.querySelector('.uc7-msg-badge')) {
+      const tag = document.createElement('span');
+      tag.className = 'uc7-msg-badge';
+      tag.textContent = badge;
+      ref.item.insertBefore(tag, ref.item.firstChild);
+    }
+    if (dom.chatFeed) dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+  }
+
   function appendChatMessage(role, text, badge = '') {
     if (!dom.chatFeed) return;
     const item = document.createElement('div');
@@ -494,7 +523,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     const active = processor.model?.getSurface(UC7_SURFACE_ID);
     if (active) {
       state.activeSurface = active;
-      surfaceEl.surface = active;
+      if (surfaceEl.surface !== active) {
+        surfaceEl.surface = active;
+      }
     }
     renderInspector();
   }
@@ -576,23 +607,11 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
 
     try {
       if (state.mode === 'preset') {
-        showStreamBanner('Composing adaptive A2UI blocks...', '0 blocks', true);
         const res = action ? localEngine.handleAction(action) : localEngine.handlePrompt(message);
         updateTurnType(res.stage, res.surfaceType);
-        const waves = splitA2uiMessagesIntoWaves(res.a2ui_messages);
-        for (let i = 0; i < waves.length; i += 1) {
-          applyA2uiMessages(waves[i]);
-          const lastComp = Array.from(state.latestComponentsMap.values()).pop();
-          if (lastComp) {
-            appendStreamLogLine(`[wave ${i + 1}/${waves.length}] ${lastComp.component}(id="${lastComp.id}")`);
-          }
-          showStreamBanner(
-            `Streaming ${state.surfaceType}...`,
-            `${state.latestComponentsMap.size} blocks`,
-            i < waves.length - 1
-          );
-          if (i < waves.length - 1) await sleepMs(135);
-        }
+        applyA2uiMessages(res.a2ui_messages);
+        if (dom.streamSkeleton) dom.streamSkeleton.hidden = true;
+        appendStreamLogLine(`[local] ${res.stage} (${res.surfaceType || res.stage}) · ${state.latestComponentsMap.size} blocks`);
         appendChatMessage('assistant', res.reply, res.dataSource);
         setStatus(`Local Preset · ${res.dataSource}`);
         finishStreamBanner(`${state.surfaceType} · ${res.dataSource}`, `${state.latestComponentsMap.size} blocks`);
@@ -603,10 +622,11 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         }
         const reasoningEffort = dom.reasoningSelect?.value || 'low';
         setStatus(`Streaming from OCI FastAPI (reasoning=${reasoningEffort})...`);
-        showStreamBanner('Querying SQLite LG Master...', 'SSE', true);
+        showStreamBanner('Routing intent with Decision-1 & querying SQLite...', 'SSE', true);
         appendStreamLogLine(`> POST /uc7/a2ui/turn (reasoning_effort=${reasoningEffort})`);
         let streamedReply = null;
         let replyRendered = false;
+        let streamingBubble = null;
         const allowLive = Boolean(dom.liveSkulyticsToggle?.checked);
         const result = await liveClient.sendTurn({
           sessionId: state.sessionId,
@@ -628,11 +648,25 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               showStreamBanner(label, chars > 0 ? `${chars} chars` : 'streaming', true);
             } else if (ev.event === 'stream_block') {
               if (ev.data?.surfaceType && ev.data.surfaceType !== 'Concierge') {
-                updateTurnType(state.stage, ev.data.surfaceType);
+                updateTurnType(ev.data.stage || state.stage, ev.data.surfaceType);
               }
-              if (ev.data?.component) {
+              if (ev.data?.kind === 'blueprint') {
+                const t = ev.data.timings_ms || {};
+                appendStreamLogLine(
+                  `[Decision-1] blueprint=${ev.data.template} widget=${ev.data.widget || 'NONE'}`
+                  + (t.decision_ms ? ` (decision=${t.decision_ms}ms, sqlite=${t.sqlite_ms}ms)` : '')
+                );
+              } else if (ev.data?.component) {
                 const blockLabel = ev.data.id || (ev.data.blockIndex ? `#${ev.data.blockIndex}` : 'block');
                 appendStreamLogLine(`+ ${ev.data.component}(${blockLabel})`);
+              }
+            } else if (ev.event === 'chat_delta' && typeof ev.data?.delta === 'string') {
+              if (!streamingBubble) {
+                streamingBubble = createStreamingChatBubble();
+              }
+              if (streamingBubble) {
+                streamingBubble.body.textContent += ev.data.delta;
+                if (dom.chatFeed) dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
               }
             } else if (ev.event === 'reply') {
               streamedReply = ev.data;
@@ -641,14 +675,25 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
                 const line = formatDecisionTraceLine(ev.data.decision_trace);
                 if (line) appendStreamLogLine(line);
               }
+              if (ev.data?.timings_ms) {
+                const tm = ev.data.timings_ms;
+                appendStreamLogLine(
+                  `[timings] decision=${tm.decision_ms ?? '-'}ms · slot=${tm.slot_ms ?? '-'}ms · sqlite=${tm.sqlite_ms ?? '-'}ms · commentary=${tm.commentary_ms ?? '-'}ms · total=${tm.total_ms ?? '-'}ms`
+                );
+              }
               if (ev.data?.stage || ev.data?.surfaceType) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
               if (ev.data?.reply && !replyRendered) {
                 replyRendered = true;
-                appendChatMessage('assistant', ev.data.reply, ev.data.data_source || 'OCI FastAPI');
+                if (streamingBubble) {
+                  finalizeStreamingChatBubble(streamingBubble, ev.data.reply, ev.data.data_source || 'OCI FastAPI');
+                } else {
+                  appendChatMessage('assistant', ev.data.reply, ev.data.data_source || 'OCI FastAPI');
+                }
               }
             } else if (ev.event === 'a2ui_message') {
+              if (dom.streamSkeleton) dom.streamSkeleton.hidden = true;
               applyA2uiMessages([ev.data]);
               showStreamBanner(
                 `Streaming ${state.surfaceType}...`,
@@ -664,7 +709,13 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
           if (line) appendStreamLogLine(line);
         }
         if (meta?.reply && !replyRendered) {
-          appendChatMessage('assistant', meta.reply, meta.data_source || 'OCI FastAPI');
+          if (streamingBubble) {
+            finalizeStreamingChatBubble(streamingBubble, meta.reply, meta.data_source || 'OCI FastAPI');
+          } else {
+            appendChatMessage('assistant', meta.reply, meta.data_source || 'OCI FastAPI');
+          }
+        } else if (streamingBubble) {
+          finalizeStreamingChatBubble(streamingBubble, streamingBubble.body.textContent, meta?.data_source || 'OCI FastAPI');
         }
         setStatus(`Live OCI FastAPI · ${meta?.data_source || 'Completed'}`);
         finishStreamBanner(

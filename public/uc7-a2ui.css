@@ -4,11 +4,11 @@
 body.uc7-active #main-content {
   padding: 0;
   overflow: hidden;
-  background: #F8FAFC;
+  background: #F8F7F4;
 }
 
 body.uc7-active #sidebar {
-  border-right-color: #E2E8F0;
+  border-right-color: #E7E5E4;
 }
 
 body.uc7-active #view-uc7 {
@@ -19,25 +19,30 @@ body.uc7-active #view-uc7 {
 
 #view-uc7 {
   color-scheme: light;
-  --uc7-surface: #F8FAFC;
+  --uc7-font-display: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+  --uc7-font-body: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+  --uc7-font-mono: 'JetBrains Mono', ui-monospace, monospace;
+  --uc7-surface: #F8F7F4;
   --uc7-card: #FFFFFF;
-  --uc7-muted: #F1F5F9;
-  --uc7-outline: #E2E8F0;
-  --uc7-outline-strong: #CBD5E1;
+  --uc7-muted: #F3F1EC;
+  --uc7-outline: #E7E5E4;
+  --uc7-outline-strong: #D6D3D1;
   --uc7-primary: #A50034;
-  --uc7-primary-hover: #881337;
+  --uc7-primary-hover: #7A0024;
   --uc7-primary-soft: #FFECED;
-  --uc7-ai: #4F46E5;
+  --uc7-ai: #1D4ED8;
   --uc7-ai-soft: #EEF2FF;
-  --uc7-success: #04845C;
+  --uc7-success: #047857;
   --uc7-success-soft: #ECFDF5;
   --uc7-ink: #0F172A;
   --uc7-ink-muted: #475569;
   --uc7-ink-subtle: #64748B;
+  --uc7-shadow-sm: 0 1px 2px rgba(15, 23, 42, 0.04), 0 1px 1px rgba(15, 23, 42, 0.02);
   --uc7-chat-width: clamp(390px, 27vw, 470px);
   --uc7-canvas-max-width: 1280px;
-  --uc7-canvas-pad-x: 28px;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  --uc7-canvas-pad-x: 30px;
+  font-family: var(--uc7-font-body);
+  font-variant-numeric: tabular-nums;
   color: var(--uc7-ink);
   background: var(--uc7-surface);
   position: relative;
@@ -125,10 +130,11 @@ body.uc7-active #view-uc7 {
 }
 
 #view-uc7 .uc7-admin-bar h1 {
-  font-size: 15px;
-  font-weight: 600;
+  font-family: var(--uc7-font-display);
+  font-size: 15.5px;
+  font-weight: 700;
   line-height: 20px;
-  letter-spacing: -0.2px;
+  letter-spacing: -0.02em;
   color: var(--uc7-ink);
   margin: 0;
 }
@@ -338,22 +344,37 @@ body.uc7-active #view-uc7 {
 }
 
 #view-uc7 .uc7-msg-bubble {
-  border-radius: 12px;
-  padding: 11px 13px;
+  border-radius: 14px;
+  padding: 12px 14px;
   font-size: 13px;
-  line-height: 19px;
+  line-height: 19.5px;
   color: var(--uc7-ink);
   border: 1px solid var(--uc7-outline);
+  box-shadow: var(--uc7-shadow-sm);
   max-width: 94%;
 }
 
 #view-uc7 .uc7-msg-user .uc7-msg-bubble {
   background: var(--uc7-muted);
+  border-top-right-radius: 4px;
 }
 
 #view-uc7 .uc7-msg-assistant .uc7-msg-bubble {
-  background: var(--uc7-surface);
+  background: var(--uc7-card);
+  border-top-left-radius: 4px;
   max-width: 100%;
+}
+
+#view-uc7 .uc7-msg-assistant.is-streaming-chat .uc7-msg-bubble p::after {
+  content: '';
+  display: inline-block;
+  width: 7px;
+  height: 13px;
+  margin-left: 3px;
+  vertical-align: -2px;
+  border-radius: 2px;
+  background: var(--uc7-ai);
+  animation: uc7Pulse 0.85s ease-in-out infinite;
 }
 
 #view-uc7 .uc7-msg-badge {
@@ -436,23 +457,25 @@ body.uc7-active #view-uc7 {
   min-width: 0;
   min-height: 38px;
   max-height: 160px;
-  padding: 8px 12px;
-  border: 1px solid var(--uc7-outline);
-  border-radius: 12px;
-  background: var(--uc7-card);
-  font-family: 'Inter', sans-serif;
+  padding: 8px 14px;
+  border: 1px solid var(--uc7-outline-strong);
+  border-radius: 18px;
+  background: var(--uc7-surface);
+  font-family: var(--uc7-font-body);
   font-size: 13px;
   line-height: 20px;
   color: var(--uc7-ink);
   resize: none;
   overflow-y: hidden;
   box-sizing: border-box;
+  transition: border-color 150ms ease-out, background-color 150ms ease-out;
 }
 
 #view-uc7 .uc7-chat-input:focus {
   outline: none;
+  background: var(--uc7-card);
   border-color: var(--uc7-primary);
-  box-shadow: 0 0 0 1px var(--uc7-primary);
+  box-shadow: 0 0 0 2px rgba(165, 0, 52, 0.12);
 }
 
 #view-uc7 .uc7-send-btn {
@@ -803,23 +826,23 @@ body.uc7-active #view-uc7 {
   width: 100%;
   color-scheme: light;
   color: #0F172A;
-  font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+  font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
   font-variant-numeric: tabular-nums;
-  --a2ui-color-background: #F8FAFC;
+  --a2ui-color-background: #F8F7F4;
   --a2ui-color-on-background: #0F172A;
   --a2ui-color-surface: #FFFFFF;
-  --a2ui-color-on-surface: #0F172A;
+  --a2ui-color-on-surface: #0f172a;
   --a2ui-color-primary: #A50034;
   --a2ui-color-primary-light: #BE123C;
-  --a2ui-color-primary-dark: #881337;
-  --a2ui-color-primary-hover: #881337;
+  --a2ui-color-primary-dark: #7A0024;
+  --a2ui-color-primary-hover: #7A0024;
   --a2ui-color-on-primary: #FFFFFF;
   --a2ui-color-secondary: #FFFFFF;
-  --a2ui-color-secondary-light: #F8FAFC;
-  --a2ui-color-secondary-dark: #F1F5F9;
-  --a2ui-color-secondary-hover: #F1F5F9;
+  --a2ui-color-secondary-light: #F8F7F4;
+  --a2ui-color-secondary-dark: #F3F1EC;
+  --a2ui-color-secondary-hover: #F3F1EC;
   --a2ui-color-on-secondary: #0F172A;
-  --a2ui-color-border: #CBD5E1;
+  --a2ui-color-border: #D6D3D1;
   --a2ui-color-input: #FFFFFF;
   --a2ui-color-on-input: #0F172A;
   --a2ui-text-color-text: #0F172A;
@@ -835,12 +858,12 @@ body.uc7-active #view-uc7 {
   --a2ui-font-size-xs: 11.5px;
   --a2ui-border-radius: 8px;
   --a2ui-card-background: #FFFFFF;
-  --a2ui-card-border: 1px solid #E2E8F0;
+  --a2ui-card-border: 1px solid #E7E5E4;
   --a2ui-card-border-radius: 12px;
   --a2ui-card-padding: 18px 20px;
   --a2ui-card-margin: 0;
-  --a2ui-card-box-shadow: none;
-  --a2ui-textfield-border: 1px solid #CBD5E1;
+  --a2ui-card-box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+  --a2ui-textfield-border: 1px solid #D6D3D1;
   --a2ui-textfield-border-radius: 8px;
   --a2ui-textfield-padding: 9px 12px;
   --a2ui-textfield-label-font-size: 12px;
@@ -849,10 +872,10 @@ body.uc7-active #view-uc7 {
   --a2ui-button-border-radius: 8px;
   --a2ui-button-margin: 0;
   --a2ui-button-background: #FFFFFF;
-  --a2ui-button-border: 1px solid #CBD5E1;
+  --a2ui-button-border: 1px solid #D6D3D1;
   --a2ui-button-font-weight: 600;
   --a2ui-slider-margin: 0;
-  --a2ui-tabs-border: 1px solid #E2E8F0;
+  --a2ui-tabs-border: 1px solid #E7E5E4;
   --a2ui-tabs-header-color: #475569;
   --a2ui-choicepicker-gap: 6px;
 }

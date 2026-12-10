@@ -531,3 +531,81 @@ test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream
   assert.equal(resetRes.surfaceType, 'Concierge');
   assert.equal(engine.getState().units, 10);
 });
+
+test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and export renderers', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const catalogs = [lgB2bCatalog, basicCatalog];
+  const { UC7_CUSTOM_COMPONENT_NAMES } = await import('../public/uc7-a2ui-catalog.mjs');
+
+  for (const name of ['CrosswalkSplitCard', 'ClearanceFitDiagram', 'TcoBarChart', 'ComplianceCallout']) {
+    assert.ok(UC7_CUSTOM_COMPONENT_NAMES.includes(name), `Missing custom component ${name}`);
+    assert.ok(lgB2bCatalog.components.has(name), `Catalog missing ${name}`);
+  }
+
+  // 1) Crosswalk scenario -> CrosswalkSplitCard + ComplianceCallout
+  const cwRes = createUc7LocalEngine().handlePrompt('Find LG upgrade for GE GNE27JYMFS');
+  assert.equal(cwRes.surfaceType, 'Competitor Crosswalk');
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, cwRes.a2ui_messages, 'phase2:crosswalk');
+  const cwComps = cwRes.a2ui_messages[2].updateComponents.components;
+  assert.ok(cwComps.some((c) => c.component === 'CrosswalkSplitCard'));
+  assert.ok(cwComps.some((c) => c.component === 'ComplianceCallout'));
+
+  // 2) Clearance scenario -> ClearanceFitDiagram
+  const clrRes = createUc7LocalEngine().handlePrompt('Show 36-inch counter-depth zero-clearance refrigerators');
+  assert.equal(clrRes.surfaceType, 'Clearance Blueprint');
+  assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, clrRes.a2ui_messages, 'phase2:clearance');
+  assert.ok(clrRes.a2ui_messages[2].updateComponents.components.some((c) => c.component === 'ClearanceFitDiagram'));
+
+  // 3) TCO scenario -> TcoBarChart + in-place Phase 2 updateComponents patch (no second createSurface)
+  const tcoRes = createUc7LocalEngine().handlePrompt('Analyze 5-year TCO for 20 ENERGY STAR refrigerators');
+  assert.equal(tcoRes.surfaceType, 'TCO & Volume Analysis');
+  const procErrs = [];
+  const proc = new MessageProcessor(catalogs, undefined, {
+    version: '1.0',
+    validationConfig: STRICT_VALIDATION,
+    reportErrorsOnly: true,
+    errorHandler: (e) => procErrs.push(e)
+  });
+  proc.processMessages(tcoRes.a2ui_messages);
+  assert.equal(procErrs.length, 0);
+  const tcoComps = tcoRes.a2ui_messages[2].updateComponents.components;
+  assert.ok(tcoComps.some((c) => c.component === 'TcoBarChart'));
+
+  const patchedComps = tcoComps.map((c) => (
+    c.id === 'hdrSec' ? { ...c, title: 'Hydrated 20-Unit TCO Title', badge: '20 Units Verified' } : c
+  ));
+  proc.processMessages([{ version: '1.0', updateComponents: { surfaceId: UC7_SURFACE_ID, components: patchedComps } }]);
+  assert.equal(procErrs.length, 0);
+  const liveSurf = proc.model.getSurface(UC7_SURFACE_ID);
+  assert.equal(liveSurf.componentsModel.get('hdrSec').properties.title, 'Hydrated 20-Unit TCO Title');
+
+  // 4) Exporters render all 4 new visual components cleanly
+  for (const [label, res] of [['crosswalk', cwRes], ['clearance', clrRes], ['tco', tcoRes]]) {
+    const snap = {
+      components: res.a2ui_messages[2].updateComponents.components,
+      dataModel: res.a2ui_messages[1].updateDataModel.value,
+      stage: res.stage,
+      title: `Export ${label}`
+    };
+    const emailHtml = compileA2uiSurfaceToEmailHtml(snap);
+    const plain = compileA2uiSurfaceToPlainText(snap);
+    assert.ok(emailHtml.length > 200, `${label} email export empty`);
+    assert.ok(plain.length > 80, `${label} plain export empty`);
+  }
+
+  // 5) Stitch fonts & streaming chat cursor CSS + OCI audit missing-dim guard in catalog
+  const [html, css, catalogSrc] = await Promise.all([
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
+  ]);
+  assert.match(html, /Plus\+Jakarta\+Sans/);
+  assert.match(html, /IBM\+Plex\+Sans/);
+  assert.match(html, /JetBrains\+Mono/);
+  assert.match(css, /is-streaming-chat/);
+  assert.match(css, /#F8F7F4/i);
+  assert.match(catalogSrc, /hasOuterDims/);
+  assert.match(catalogSrc, /hasDoorSwing/);
+  assert.match(catalogSrc, /CAD Outer Dimensions Not Listed in SQLite/);
+  assert.match(catalogSrc, /DOOR-SWING CLEARANCE NOT LISTED IN SQLITE/);
+});

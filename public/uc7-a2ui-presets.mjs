@@ -1501,6 +1501,205 @@ export function buildUc7OutOfScopeSurface(userMessage = '', facets = probeLocalF
   ];
 }
 
+function buildLocalCrosswalkSplitComponent(comp, topLg) {
+  const compPrice = Number(comp?.msrp_usd || 0);
+  const lgPrice = effectiveUnitPrice(topLg);
+  const diffP = compPrice > 0 ? Math.round(lgPrice - compPrice) : 0;
+  const lgW = Number(topLg?.width_in || 0);
+  const compW = Number(comp?.width_in || 0);
+  const diffW = (lgW > 0 && compW > 0) ? +(lgW - compW).toFixed(2) : null;
+  const lgDba = Number(topLg?.noise_dba || 0);
+  const compDba = Number(comp?.noise_dba || 0);
+
+  const deltas = [];
+  if (compPrice > 0) {
+    deltas.push({
+      label: 'List Price Delta',
+      deltaText: diffP < 0 ? `-$${Math.abs(diffP).toLocaleString('en-US')} / u` : (diffP > 0 ? `+$${diffP.toLocaleString('en-US')} / u` : '$0 Diff'),
+      caption: diffP <= 0 ? `Lower commercial list vs ${comp.brand_name}` : `Upgrade tier vs ${comp.brand_name} baseline`,
+      pct: Math.min(100, Math.max(18, Math.round((Math.abs(diffP) / Math.max(compPrice, 1)) * 300))),
+      tone: diffP <= 0 ? 'positive' : 'accent'
+    });
+  }
+  if (lgDba > 0 && compDba > 0) {
+    const diffN = +(lgDba - compDba).toFixed(1);
+    deltas.push({
+      label: 'Acoustic Delta',
+      deltaText: diffN < 0 ? `-${Math.abs(diffN)} dBA` : (diffN > 0 ? `+${diffN} dBA` : 'Equal dBA'),
+      caption: `${lgDba} dBA LG vs ${compDba} dBA ${comp.sku}`,
+      pct: diffN !== 0 ? Math.min(95, Math.max(25, Math.round(Math.abs(diffN) * 14))) : 50,
+      tone: diffN <= 0 ? 'positive' : 'neutral'
+    });
+  }
+  if (diffW !== null) {
+    deltas.push({
+      label: 'Alcove Width Fit',
+      deltaText: Math.abs(diffW) <= 0.5 ? 'Exact Fit' : `${diffW > 0 ? '+' : ''}${diffW} in`,
+      caption: `LG ${lgW}" W vs ${comp.brand_name} ${compW}" W`,
+      pct: Math.abs(diffW) <= 0.5 ? 94 : 65,
+      tone: Math.abs(diffW) <= 0.5 ? 'indigo' : 'neutral'
+    });
+  }
+  if (!deltas.length) {
+    deltas.push({
+      label: 'Commercial Match',
+      deltaText: 'Verified Drop-In',
+      caption: `${topLg.sku} matched to ${comp.brand_name} ${comp.sku}`,
+      pct: 86,
+      tone: 'indigo'
+    });
+  }
+
+  return {
+    id: 'crosswalkSplit',
+    component: 'CrosswalkSplitCard',
+    title: `Competitor Crosswalk: ${comp.brand_name} ${comp.sku} -> LG ${topLg.sku}`,
+    subtitle: 'Curated North America commercial spec & USD list comparison',
+    badge: deltas.some((d) => d.tone === 'positive') ? 'Upgrade Matched' : 'Verified Match',
+    competitor: {
+      sku: comp.sku,
+      brand: comp.brand_name,
+      name: comp.name || `${comp.brand_name} Reference`,
+      priceLabel: compPrice > 0 ? `$${compPrice.toLocaleString('en-US')} MSRP` : 'MSRP Not Listed',
+      specs: [
+        { label: 'Width', value: compW > 0 ? `${compW}"` : 'Not listed' },
+        { label: 'Depth', value: comp.depth_in ? `${comp.depth_in}"` : 'Not listed' },
+        { label: 'Noise', value: compDba > 0 ? `${compDba} dBA` : 'Not listed' },
+        { label: 'ENERGY STAR', value: comp.energy_star ? 'Certified' : 'Standard' }
+      ]
+    },
+    lgProduct: {
+      sku: topLg.sku,
+      name: topLg.name,
+      imageUrl: topLg.primary_image,
+      priceLabel: `$${lgPrice.toLocaleString('en-US')} List`,
+      streetLowLabel: topLg.retail_low_usd ? `${topLg.retail_source} Low $${Number(topLg.retail_low_usd).toLocaleString('en-US')}` : '',
+      specs: [
+        { label: 'Width', value: lgW > 0 ? `${lgW}"` : 'Not listed' },
+        { label: 'Depth', value: topLg.depth_in ? `${topLg.depth_in}"` : 'Not listed' },
+        { label: 'Noise', value: lgDba > 0 ? `${lgDba} dBA` : 'Not listed' },
+        { label: 'ENERGY STAR', value: topLg.energy_star ? 'Certified' : 'Standard' }
+      ]
+    },
+    deltas,
+    actions: [
+      { label: `Configure Quote (${topLg.sku})`, variant: 'primary', actionName: 'select_product', context: { sku: topLg.sku } },
+      { label: 'Inspect Clearances', variant: 'default', actionName: 'inspect_product', context: { sku: topLg.sku } }
+    ]
+  };
+}
+
+function buildLocalClearanceDiagramComponent(product, targetWidthIn = null) {
+  const w = Number(product?.width_in || 0) || null;
+  const d = Number(product?.depth_in || 0) || null;
+  const h = Number(product?.height_in || 0) || null;
+  const doorW = Number(product?.door_open_width_in || 0) || null;
+  const doorD = Number(product?.door_open_depth_in || 0) || null;
+  const opening = Number(targetWidthIn || 0) || (w ? +(w + 0.25).toFixed(2) : null);
+
+  let fitStatus = 'verify';
+  let statusLabel = 'VERIFY SPEC PDF';
+  let marginText = 'Width not listed — verify official CAD spec sheet';
+  if (w && opening) {
+    const margin = +(opening - w).toFixed(2);
+    if (margin < 0) {
+      fitStatus = 'exceed';
+      statusLabel = `EXCEEDS BY ${Math.abs(margin)}"`;
+      marginText = `Cabinet (${w}") exceeds ${opening}" opening by ${Math.abs(margin)}"`;
+    } else if (margin < 0.25) {
+      fitStatus = 'tight';
+      statusLabel = `TIGHT · ${margin}" MARGIN`;
+      marginText = `${margin}" total side clearance inside ${opening}" alcove`;
+    } else {
+      fitStatus = 'pass';
+      statusLabel = `PASS · ${margin}" MARGIN`;
+      marginText = `${margin}" total side clearance inside ${opening}" alcove`;
+    }
+  }
+
+  return {
+    id: 'clearanceDiagram',
+    component: 'ClearanceFitDiagram',
+    title: `Architectural Alcove & 90° Clearance Blueprint · ${product.sku}`,
+    subtitle: product.name,
+    sku: product.sku,
+    targetOpeningIn: opening,
+    widthIn: w,
+    depthIn: d,
+    heightIn: h,
+    doorOpenWidthIn: doorW,
+    doorOpenDepthIn: doorD,
+    clearanceText: product.clearance_text || 'Refer to official installation guide for ventilation spacing.',
+    fitStatus,
+    statusLabel,
+    marginText,
+    actions: [
+      { label: 'Spec PDF ↗', variant: 'default', url: product.doc_url },
+      { label: 'Configure B2B Quote', variant: 'primary', actionName: 'select_product', context: { sku: product.sku } }
+    ]
+  };
+}
+
+function buildLocalTcoChartComponent(products, units = 20) {
+  const qty = Math.max(1, Math.min(500, Number(units || 20)));
+  const top = products.slice(0, 4);
+  if (top.length >= 2) {
+    const rows = top.map((p) => {
+      const q = calculateUc7B2bQuote(p, { units: qty });
+      const e5yr = Math.round(q.annualEnergyCostUsd * 5);
+      return { p, q, e5yr, total: Math.round(q.equipmentNetUsd + e5yr) };
+    });
+    const minTot = Math.min(...rows.map((r) => r.total));
+    return {
+      id: 'tcoChart',
+      component: 'TcoBarChart',
+      title: `5-Year Fleet TCO Comparison (${qty} Units)`,
+      subtitle: `Equipment Net (${rows[0].q.discountRatePct}% tier) + 5-Year Electricity @ $0.16/kWh`,
+      mode: 'fleet_tco',
+      units: qty,
+      discountRatePct: rows[0].q.discountRatePct,
+      series: rows.map((r) => ({
+        label: r.p.sku,
+        sublabel: `${r.p.energy_kwh_yr || 420} kWh/yr · ${r.q.discountRatePct}% Tier`,
+        badge: r.total === minTot ? 'Lowest 5-Yr TCO' : '',
+        primaryValueUsd: Math.round(r.q.equipmentNetUsd),
+        secondaryValueUsd: r.e5yr,
+        totalUsd: r.total,
+        primaryLabel: 'Equipment Net',
+        secondaryLabel: '5-Yr Energy',
+        highlight: r.total === minTot
+      })),
+      footnote: 'Sourced from verified LG North America B2B list prices and kWh/yr ratings.'
+    };
+  }
+  const p0 = top[0];
+  const tiers = [[1, '1–4 Units'], [5, '5–9 Units'], [10, '10–19 Units'], [20, '20–49 Units'], [50, '50+ Units']];
+  const activeMin = qty >= 50 ? 50 : qty >= 20 ? 20 : qty >= 10 ? 10 : qty >= 5 ? 5 : 1;
+  return {
+    id: 'tcoChart',
+    component: 'TcoBarChart',
+    title: `Commercial Volume Tier Pricing Curve · ${p0.sku}`,
+    subtitle: `Net USD unit price across B2B order tiers (${qty} units selected)`,
+    mode: 'volume_tiers',
+    units: qty,
+    series: tiers.map(([tQty, lbl]) => {
+      const q = calculateUc7B2bQuote(p0, { units: tQty });
+      return {
+        label: lbl,
+        sublabel: `${q.discountRatePct}% Tier`,
+        badge: tQty === activeMin ? `Active (${qty}u)` : '',
+        primaryValueUsd: q.effectiveUnitPriceUsd,
+        secondaryValueUsd: 0,
+        totalUsd: q.effectiveUnitPriceUsd,
+        primaryLabel: 'Net Unit Price',
+        secondaryLabel: '',
+        highlight: tQty === activeMin
+      };
+    }),
+    footnote: 'Excludes installation, extended warranty, and 8.25% estimated sales tax.'
+  };
+}
+
 export function buildUc7DiscoverySurface(products, criteria = {}, competitor = null, surfaceId = UC7_SURFACE_ID) {
   const sliced = products.slice(0, 5);
   const dataModel = {
@@ -1518,8 +1717,13 @@ export function buildUc7DiscoverySurface(products, criteria = {}, competitor = n
   const title = competitor
     ? `Equivalent & Upgrade LG Models for ${competitor.sku}`
     : 'LG North America B2B Product Matches';
+  const compNameClean = competitor?.name
+    ? (String(competitor.name).toLowerCase().startsWith(String(competitor.brand_name || '').toLowerCase())
+      ? competitor.name
+      : `${competitor.brand_name} ${competitor.name}`)
+    : `${competitor?.brand_name || ''} Reference`;
   const subtitle = competitor
-    ? `Reference: ${competitor.brand_name} ${competitor.name} (${competitor.width_in}" W · MSRP $${Number(competitor.msrp_usd).toLocaleString('en-US')} USD)`
+    ? `Reference: ${compNameClean} (${competitor.width_in}" W · MSRP $${Number(competitor.msrp_usd).toLocaleString('en-US')} USD)`
     : 'Verified commercial alcove clearances, lowest US street benchmarks, and 2026 ThinQ warranty eligibility.';
 
   const cardIds = [];
@@ -1555,8 +1759,32 @@ export function buildUc7DiscoverySurface(products, criteria = {}, competitor = n
     });
   });
 
+  const extraVisualBlocks = [];
+  const extraVisualIds = [];
+  if (competitor && sliced.length) {
+    extraVisualIds.push('complianceCallout', 'crosswalkSplit');
+    extraVisualBlocks.push({
+      id: 'complianceCallout',
+      component: 'ComplianceCallout',
+      title: '2026 Commercial Crosswalk & Compliance Verified',
+      message: `Equivalent LG commercial candidates matched to ${competitor.brand_name} ${competitor.sku} using verified dimensions and USD list pricing.`,
+      badge: 'Crosswalk Verified',
+      tone: 'positive',
+      pills: [{ text: `${competitor.brand_name} Baseline`, tone: 'indigo' }, { text: '2026 ThinQ Warranty', tone: 'emerald' }]
+    });
+    extraVisualBlocks.push(buildLocalCrosswalkSplitComponent(competitor, sliced[0]));
+  }
+  if (criteria.showClearanceDiagram && sliced.length) {
+    extraVisualIds.push('clearanceDiagram');
+    extraVisualBlocks.push(buildLocalClearanceDiagramComponent(sliced[0], criteria.widthIn || null));
+  }
+  if (criteria.showTcoChart && sliced.length) {
+    extraVisualIds.push('tcoChart');
+    extraVisualBlocks.push(buildLocalTcoChartComponent(sliced, criteria.units || 20));
+  }
+
   const components = [
-    { id: 'root', component: 'Column', children: ['hdrSec', 'filterCard', ...cardIds, 'nextSteps'] },
+    { id: 'root', component: 'Column', children: ['hdrSec', ...extraVisualIds, 'filterCard', ...cardIds, 'nextSteps'] },
     {
       id: 'hdrSec',
       component: 'SectionHeader',
@@ -1566,6 +1794,7 @@ export function buildUc7DiscoverySurface(products, criteria = {}, competitor = n
       badge: `${sliced.length} Matches`,
       badgeTone: 'crimson'
     },
+    ...extraVisualBlocks,
     { id: 'filterCard', component: 'Card', child: 'filterCol' },
     { id: 'filterCol', component: 'Column', children: ['catPicker', 'filterControlsRow'] },
     {
@@ -2192,7 +2421,8 @@ export function createUc7LocalEngine() {
       const priceMatch = text.match(/(?:under|below|max|<=?|\$)\s*\$?\s*([0-9][0-9,]*)/i);
       const widthMatch = text.match(/(\d{2}(?:\.\d+)?)\s*(?:-?\s*inch|in\b|")/i);
       const dbaMatch = text.match(/(\d{2})\s*dba\b/i);
-      const unitMatch = text.match(/(\d{1,4})\s*(?:-?\s*unit|units|rooms|apartments|suites)/i);
+      const unitMatch = text.match(/(\d{1,4})\s*(?:-?\s*unit|units|rooms|apartments|suites)/i)
+        || text.match(/\b(\d{1,4})\s+(?:[a-z0-9-]+\s+){0,3}?(?:refrigerators?|fridges?|ranges?|cooktops?|ovens?|dishwashers?|washers?|dryers?)\b/i);
 
       const brandMatch = COMPETITOR_BRANDS.find(([alias]) => new RegExp(`\\b${alias}\\b`, 'i').test(lower));
       const competitorBrand = brandMatch ? brandMatch[1] : '';
@@ -2200,6 +2430,8 @@ export function createUc7LocalEngine() {
       const fuelType = lower.includes('induction') || lower.includes('all-electric') ? 'induction' : (lower.includes('dual fuel') ? 'dual fuel' : '');
       const ventingType = (lower.includes('ventless') || lower.includes('heat pump') || lower.includes('no exterior dryer duct') || lower.includes('no duct')) ? 'ventless' : '';
       const maxNoiseDba = dbaMatch ? Number(dbaMatch[1]) : ((lower.includes('ultra-quiet') || lower.includes('whisper quiet')) && categories.includes('Dishwashers') ? 42 : undefined);
+      const hasClearanceCue = /\b(clearance|alcove|door[\s-]?swing|90[\s-]*(?:deg|degree)|cut[\s-]?out|counter[\s-]?depth|zero[\s-]?clearance|depth|hinge)\b/i.test(lower);
+      const hasTcoCue = /\b(tco|total cost|5[\s-]?year|energy cost|kwh|volume tier|fleet cost)\b/i.test(lower);
 
       const hasInScopeSignal = Boolean(categories.length || lgSkus.length || compSku || competitorBrand || fuelType || ventingType);
       if (!hasInScopeSignal && OUT_OF_SCOPE_TOKENS.some((t) => lower.includes(t))) {
@@ -2244,9 +2476,10 @@ export function createUc7LocalEngine() {
         recordHistory(text, 'discover');
         return {
           stage: 'discover',
+          surfaceType: 'Competitor Crosswalk',
           dataSource: `Local ${comp.brand_name} Ref + LG Master`,
           reply: `Matched ${comp.brand_name} ${comp.sku} (${comp.width_in}" W) to ${matches.length} equivalent/upgrade LG models.`,
-          a2ui_messages: buildUc7DiscoverySurface(matches, { categories: [comp.category] }, comp)
+          a2ui_messages: buildUc7DiscoverySurface(matches, { categories: [comp.category], showClearanceDiagram: hasClearanceCue, widthIn: comp.width_in }, comp)
         };
       }
 
@@ -2359,11 +2592,19 @@ export function createUc7LocalEngine() {
       state.stage = 'discover';
       state.candidateSkus = items.map((p) => p.sku);
       recordHistory(text, 'discover');
+      const discoverCriteria = {
+        ...mergedSlots,
+        units: mergedSlots.units,
+        showClearanceDiagram: hasClearanceCue,
+        showTcoChart: hasTcoCue || Boolean(unitMatch)
+      };
+      const surfType = hasTcoCue ? 'TCO & Volume Analysis' : (hasClearanceCue ? 'Clearance Blueprint' : 'Product Discovery');
       return {
         stage: 'discover',
+        surfaceType: surfType,
         dataSource: 'Local NA LG Catalog',
         reply: `Showing ${items.length} verified LG North America B2B models matching your criteria.`,
-        a2ui_messages: buildUc7DiscoverySurface(items, mergedSlots)
+        a2ui_messages: buildUc7DiscoverySurface(items, discoverCriteria)
       };
     },
     handleAction(action) {

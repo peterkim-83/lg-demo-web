@@ -1924,3 +1924,339 @@ def test_apply_specs_prioritized_dimensions_rejects_rack_height_and_door_open_de
     assert dw["width_in"] == 23.75
     assert dw["depth_in"] == 24.625
     assert dw["height_in"] == 33.625
+
+
+def test_decision1_six_questions_drive_visual_blueprints_and_validation(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    products, comp_refs = uc7._builtin_dataset()
+    fridges = [p for p in products if p["category"] == "Refrigeration"]
+    comp = next(iter(comp_refs.values()))
+
+    # 1. Crosswalk, Clearance, TCO, Compliance validation acceptance & rejection
+    cw_msgs = uc7.build_blueprint_surface(
+        {"template": "CROSSWALK_SPLIT", "widget": "DELTA_GAUGE", "stage": "discover", "surfaceType": "Competitor Crosswalk"},
+        fridges, comp, {"categories": ["Refrigeration"], "width_in": 36.0}, uc7._new_session_state(),
+    )
+    ok_cw, err_cw = uc7.validate_a2ui_v1_messages(cw_msgs)
+    assert ok_cw, err_cw
+    assert uc7.is_rich_llm_surface(cw_msgs, expect_products=True) is True
+    assert any(c["component"] == "CrosswalkSplitCard" for c in cw_msgs[2]["updateComponents"]["components"])
+
+    clr_msgs = uc7.build_blueprint_surface(
+        {"template": "CLEARANCE_BLUEPRINT", "widget": "CLEARANCE_SVG", "stage": "discover", "surfaceType": "Clearance Blueprint"},
+        [fridges[0]], None, {"categories": ["Refrigeration"], "width_in": 36.0}, uc7._new_session_state(),
+    )
+    ok_clr, err_clr = uc7.validate_a2ui_v1_messages(clr_msgs)
+    assert ok_clr, err_clr
+    clr_comp = next(c for c in clr_msgs[2]["updateComponents"]["components"] if c["component"] == "ClearanceFitDiagram")
+    assert clr_comp["fitStatus"] in ("pass", "tight", "exceed", "verify")
+
+    tco_msgs = uc7.build_blueprint_surface(
+        {"template": "TCO_SIMULATOR", "widget": "TCO_CHART", "stage": "discover", "surfaceType": "TCO & Volume Analysis"},
+        fridges[:3], None, {"categories": ["Refrigeration"], "units": 20, "units_explicit": True}, {"units": 20, "units_explicit": True},
+    )
+    ok_tco, err_tco = uc7.validate_a2ui_v1_messages(tco_msgs)
+    assert ok_tco, err_tco
+    tco_comp = next(c for c in tco_msgs[2]["updateComponents"]["components"] if c["component"] == "TcoBarChart")
+    assert len(tco_comp["series"]) >= 2
+
+    # Reject malformed new custom components
+    bad_msgs = [{
+        "version": "1.0",
+        "updateComponents": {
+            "surfaceId": "lg-b2b-workspace",
+            "components": [
+                {"id": "root", "component": "Column", "children": ["bad1"]},
+                {"id": "bad1", "component": "ClearanceFitDiagram", "sku": "LRFLC2716S"},
+            ],
+        },
+    }]
+    ok_bad, errs_bad = uc7.validate_a2ui_v1_messages(bad_msgs)
+    assert ok_bad is False
+    assert any("fitStatus" in e for e in errs_bad)
+
+    # 2. Verify Decision-1 call payload sends 6 active routing questions including ui_template & visual_widget
+    captured_sysone = []
+
+    class _SysClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            captured_sysone.append(json)
+            return httpx.Response(
+                200,
+                json={
+                    "answers": {
+                        "scope_status": {"choice": "IN_SCOPE", "confidence": 0.99},
+                        "ui_template": {"choice": "TCO_SIMULATOR", "confidence": 0.95},
+                        "visual_widget": {"choice": "TCO_CHART", "confidence": 0.92},
+                        "primary_category": {"choice": "Refrigeration", "confidence": 0.96},
+                        "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.98},
+                        "next_narrowing_axis": {"choice": "BUDGET_AND_VOLUME", "confidence": 0.89},
+                    }
+                },
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _SysClient)
+    trace = asyncio.run(uc7.call_decision_systemone(
+        {"decisionLlm": {"apiKey": "k", "systemOneEndpoint": "https://frproject.services.ai.azure.com/providers/microsoft/v1/systemone", "model": "Decision-1"}},
+        "Analyze 5-year TCO for 20 refrigerators",
+        uc7._new_session_state(),
+        {"by_category": {"Refrigeration": 47}},
+    ))
+    assert set(captured_sysone[0]["questions"].keys()) == {
+        "scope_status", "ui_template", "visual_widget", "primary_category", "needs_clarification", "next_narrowing_axis"
+    }
+    bp = uc7._resolve_ui_blueprint({"intent": "recommend"}, {"items": fridges[:3]}, None, trace, "Analyze 5-year TCO for 20 units")
+    assert bp["template"] == "TCO_SIMULATOR"
+    assert bp["widget"] == "TCO_CHART"
+    assert bp["source"] == "decision-1"
+
+
+def test_uc7_turn_true_two_phase_sse_ordering_and_inplace_patch(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({
+            "llm": {"apiKey": ""},
+            "decisionLlm": {
+                "endpoint": "https://frproject.openai.azure.com/openai/v1",
+                "model": "Decision-1",
+                "slotModel": "gpt-5.4-mini",
+                "apiKey": "dec-key",
+            },
+            "sqlitePath": str(db_path),
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+
+    products, _ = uc7._builtin_dataset()
+    lead_sku = next(p["sku"] for p in products if p["category"] == "Refrigeration")
+
+    patch_json = json.dumps({
+        "eyebrow": "ARCHITECTURAL FLEET BRIEF",
+        "title": "20-Unit 5-Year Refrigeration TCO Verified",
+        "subtitle": "Executive commentary hydrated via in-place patch.",
+        "productNotes": [{"sku": lead_sku, "note": "Lowest 5-year energy draw in 36-inch lineup."}],
+        "nextSteps": [{"title": "Open 20-Unit Quote", "description": "Configure freight & install", "badge": "Quote", "actionName": "select_product", "sku": lead_sku}],
+    })
+    # Deliberately split right inside the ---A2UI_PATCH--- delimiter across chunks
+    stream_chunks = [
+        "For a 20-unit fleet, ",
+        "the 15% volume tier applies immediately.\n---A2UI_",
+        "PATCH---\n",
+        patch_json[:40],
+        patch_json[40:],
+    ]
+
+    class _FakeCommStreamResp:
+        def __init__(self):
+            self.status_code = 200
+            self.headers = {"content-type": "text/event-stream"}
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            for c in stream_chunks:
+                yield f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}"
+            yield "data: [DONE]"
+
+    class _FakeStreamCtx:
+        async def __aenter__(self):
+            return _FakeCommStreamResp()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _TwoPhaseAsyncClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/systemone"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "answers": {
+                            "scope_status": {"choice": "IN_SCOPE", "confidence": 0.99},
+                            "ui_template": {"choice": "TCO_SIMULATOR", "confidence": 0.96},
+                            "visual_widget": {"choice": "TCO_CHART", "confidence": 0.94},
+                            "primary_category": {"choice": "Refrigeration", "confidence": 0.95},
+                            "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.97},
+                            "next_narrowing_axis": {"choice": "BUDGET_AND_VOLUME", "confidence": 0.90},
+                        }
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{
+                        "message": {
+                            "content": __import__("json").dumps({
+                                "intent": "recommend",
+                                "categories": ["Refrigeration"],
+                                "width_in": None,
+                                "max_price_usd": None,
+                                "ada_compliant": None,
+                                "energy_star": True,
+                                "built_in": None,
+                                "fuel_type": None,
+                                "venting_type": None,
+                                "max_noise_dba": None,
+                                "competitor_brand": None,
+                                "units": 20,
+                                "reference_index": None,
+                                "reset_slots": False,
+                                "clarifying_question": None,
+                            })
+                        }
+                    }]
+                },
+                request=httpx.Request("POST", url),
+            )
+
+        def stream(self, method, url, headers=None, json=None):
+            assert method == "POST"
+            assert json.get("stream") is True
+            return _FakeStreamCtx()
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _TwoPhaseAsyncClient)
+
+    req = uc7.Uc7TurnRequest(message="Analyze 5-year TCO for 20 ENERGY STAR refrigerators", stream=True)
+    sse_resp = asyncio.run(uc7.uc7_turn(req, _DummyRequest("text/event-stream"), _user={}))
+
+    async def _collect_events():
+        events = []
+        async for chunk in sse_resp.body_iterator:
+            for block in chunk.strip().split("\n\n"):
+                lines = block.splitlines()
+                ev_name = next((l[6:].strip() for l in lines if l.startswith("event:")), "")
+                data_raw = next((l[5:].strip() for l in lines if l.startswith("data:")), "{}")
+                events.append((ev_name, json.loads(data_raw)))
+        return events
+
+    events = asyncio.run(_collect_events())
+    names = [e[0] for e in events]
+    assert names[0] == "status"
+    assert events[0][1]["stage"] == "routing"
+
+    first_blueprint_idx = names.index("stream_block")
+    first_a2ui_idx = names.index("a2ui_message")
+    first_delta_idx = names.index("chat_delta")
+    reply_idx = names.index("reply")
+    assert first_blueprint_idx < first_a2ui_idx < first_delta_idx < reply_idx
+
+    # chat_delta tokens must NEVER leak ---A2UI_PATCH--- or JSON
+    delta_text = "".join(e[1]["delta"] for e in events if e[0] == "chat_delta")
+    assert "---A2UI_PATCH---" not in delta_text
+    assert "{" not in delta_text
+    assert "20-unit fleet" in delta_text
+
+    # Only ONE createSurface across the entire turn; Phase 2 is an in-place updateComponents patch
+    a2ui_payloads = [e[1] for e in events if e[0] == "a2ui_message"]
+    create_count = sum(1 for m in a2ui_payloads if "createSurface" in m)
+    assert create_count == 1
+    assert any(
+        "updateComponents" in m
+        and any(c.get("component") == "TcoBarChart" for c in m["updateComponents"]["components"])
+        for m in a2ui_payloads
+    )
+    last_uc = [m["updateComponents"] for m in a2ui_payloads if "updateComponents" in m][-1]
+    hdr = next(c for c in last_uc["components"] if c["id"] == "hdr")
+    assert hdr["title"] == "20-Unit 5-Year Refrigeration TCO Verified"
+    reply_ev = next(e[1] for e in events if e[0] == "reply")
+    assert reply_ev["blueprint"]["template"] == "TCO_SIMULATOR"
+    assert "total_ms" in reply_ev["timings_ms"]
+
+
+def test_oci_audit_missing_field_guards_capex_specs_json_and_deep_inspector():
+    uc7 = _load_uc7_module()
+    products, _ = uc7._builtin_dataset()
+
+    # 1. Cooking models without energy_kwh_yr -> automatic CapEx-Only TcoBarChart (no 420 kWh/yr fabrication)
+    cook_a = {**products[0], "sku": "CK-A", "category": "Cooking", "msrp_usd": 2499.0, "effective_price_usd": 2499.0, "energy_kwh_yr": None}
+    cook_b = {**products[1], "sku": "CK-B", "category": "Cooking", "msrp_usd": 2899.0, "effective_price_usd": 2899.0, "energy_kwh_yr": None}
+    capex_chart = uc7._build_tco_chart_component([cook_a, cook_b], units=25)
+    assert capex_chart["mode"] == "capex_only"
+    assert all(s["secondaryValueUsd"] == 0.0 for s in capex_chart["series"])
+    assert "420" not in json.dumps(capex_chart)
+    tco_surf = uc7.build_blueprint_surface(
+        {"template": "TCO_SIMULATOR", "widget": "TCO_CHART", "stage": "discover", "surfaceType": "TCO & Volume Analysis"},
+        [cook_a, cook_b],
+        None,
+        {"categories": ["Cooking"], "units": 25, "units_explicit": True},
+        {"units": 25, "units_explicit": True},
+    )
+    ok_capex, err_capex = uc7.validate_a2ui_v1_messages(tco_surf)
+    assert ok_capex, err_capex
+    kpis = next(c for c in tco_surf[2]["updateComponents"]["components"] if c["id"] == "tcoKpis")
+    assert any(it["label"] == "Fleet Net Total" for it in kpis["items"])
+
+    # 2. Competitor ref lacking top-level columns -> specs_json fallback extracts capacity/energy & omits empty Noise
+    fridge_lg = {**next(p for p in products if p["category"] == "Refrigeration"), "noise_dba": None, "cubic_feet": 26.5, "energy_kwh_yr": 610}
+    comp_specs_only = {
+        "sku": "GNE27JYMFS",
+        "brand_name": "GE",
+        "name": "GE Profile 27 cu. ft. French Door",
+        "msrp_usd": 2599.0,
+        "width_in": 35.75,
+        "depth_in": 35.875,
+        "height_in": 69.875,
+        "energy_star": True,
+        "specs_json": json.dumps([
+            {"spec": "Total Capacity", "value": "27.0 cu. ft."},
+            {"spec": "Annual Energy Consumption", "value": "680 kWh"},
+        ]),
+    }
+    cw_card = uc7._build_crosswalk_split_component(comp_specs_only, fridge_lg)
+    assert all(sp["label"] != "Noise" for sp in cw_card["competitor"]["specs"])
+    assert any(d["label"] == "Annual Energy Delta" for d in cw_card["deltas"])
+    assert any(d["label"] == "Capacity Delta" for d in cw_card["deltas"])
+
+    # 3. DEEP_INSPECTOR + CLEARANCE_SVG composite + primary_category 0.68 threshold + prompt 5 pattern
+    insp_bp = uc7._resolve_ui_blueprint(
+        {"intent": "inspect"},
+        {"items": [fridge_lg]},
+        None,
+        {
+            "answers": {
+                "ui_template": {"choice": "DEEP_INSPECTOR", "confidence": 0.999},
+                "visual_widget": {"choice": "CLEARANCE_SVG", "confidence": 0.718},
+                "primary_category": {"choice": "Refrigeration", "confidence": 0.701},
+            }
+        },
+        f"Show full specs, clearances, and 2026 rebates for {fridge_lg['sku']}",
+    )
+    assert insp_bp["template"] == "DEEP_INSPECTOR"
+    assert insp_bp["widget"] == "CLEARANCE_SVG"
+    insp_surf = uc7.build_blueprint_surface(insp_bp, [fridge_lg], None, {"intent": "inspect"}, uc7._new_session_state())
+    ok_insp, err_insp = uc7.validate_a2ui_v1_messages(insp_surf)
+    assert ok_insp, err_insp
+    insp_comps = insp_surf[2]["updateComponents"]["components"]
+    assert any(c["id"] == "inspClearanceDiagram" and c["component"] == "ClearanceFitDiagram" for c in insp_comps)
+    assert any(c["id"] == "inspComplianceCallout" and c["component"] == "ComplianceCallout" for c in insp_comps)

@@ -17,18 +17,22 @@ export const UC7_CUSTOM_COMPONENT_NAMES = Object.freeze([
   'BadgeGroup',
   'ProductCard',
   'ComparisonMatrix',
-  'InteractivePromptGrid'
+  'InteractivePromptGrid',
+  'CrosswalkSplitCard',
+  'ClearanceFitDiagram',
+  'TcoBarChart',
+  'ComplianceCallout'
 ]);
 
 const SHARED_STYLES = litCss`
   :host {
     display: block;
     box-sizing: border-box;
-    font-family: 'Inter', -apple-system, BlinkMacSystemFont, sans-serif;
+    font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     font-variant-numeric: tabular-nums;
     color: #0F172A;
     color-scheme: light;
-    animation: lgBlockEnter 260ms cubic-bezier(0.2, 0, 0, 1);
+    animation: lgBlockEnter 220ms cubic-bezier(0.2, 0, 0, 1);
   }
   *, *::before, *::after {
     box-sizing: border-box;
@@ -36,17 +40,16 @@ const SHARED_STYLES = litCss`
   @keyframes lgBlockEnter {
     from {
       opacity: 0;
-      transform: translateY(10px) scale(0.992);
-      filter: blur(2px);
+      transform: translateY(8px);
     }
     to {
       opacity: 1;
-      transform: translateY(0) scale(1);
-      filter: blur(0);
+      transform: translateY(0);
     }
   }
   .mono {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
+    font-variant-numeric: tabular-nums;
   }
   .badge {
     display: inline-flex;
@@ -57,8 +60,8 @@ const SHARED_STYLES = litCss`
     font-size: 11px;
     font-weight: 600;
     line-height: 16px;
-    border: 1px solid #E2E8F0;
-    background: #F1F5F9;
+    border: 1px solid #E7E5E4;
+    background: #F4F3F0;
     color: #334155;
     white-space: nowrap;
   }
@@ -75,7 +78,12 @@ const SHARED_STYLES = litCss`
   .badge.indigo {
     background: #EEF2FF;
     border-color: #C7D2FE;
-    color: #4338CA;
+    color: #1D4ED8;
+  }
+  .badge.warning {
+    background: #FFFBEB;
+    border-color: #FDE68A;
+    color: #B45309;
   }
   .btn {
     display: inline-flex;
@@ -83,21 +91,21 @@ const SHARED_STYLES = litCss`
     justify-content: center;
     gap: 6px;
     height: 34px;
-    padding: 0 13px;
+    padding: 0 14px;
     border-radius: 8px;
-    font-family: 'Inter', sans-serif;
+    font-family: 'IBM Plex Sans', -apple-system, sans-serif;
     font-size: 12.5px;
     font-weight: 600;
     cursor: pointer;
-    border: 1px solid #CBD5E1;
+    border: 1px solid #D6D3D1;
     background: #FFFFFF;
     color: #0F172A;
     transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
     white-space: nowrap;
   }
   .btn:hover {
-    background: #F8FAFC;
-    border-color: #94A3B8;
+    background: #F8F7F4;
+    border-color: #A8A29E;
   }
   .btn.primary {
     background: #A50034;
@@ -105,8 +113,8 @@ const SHARED_STYLES = litCss`
     color: #FFFFFF;
   }
   .btn.primary:hover {
-    background: #881337;
-    border-color: #881337;
+    background: #7A0024;
+    border-color: #7A0024;
   }
   .btn.ghost {
     border-color: transparent;
@@ -115,7 +123,7 @@ const SHARED_STYLES = litCss`
     padding: 0 8px;
   }
   .btn.ghost:hover {
-    background: #F1F5F9;
+    background: #F4F3F0;
     color: #0F172A;
   }
 `;
@@ -166,9 +174,10 @@ class LgSectionHeader extends A2uiLitElement {
     litCss`
       .wrap {
         background: #FFFFFF;
-        border: 1px solid #E2E8F0;
+        border: 1px solid #E7E5E4;
         border-radius: 12px;
-        padding: 18px 20px;
+        padding: 20px 22px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
@@ -179,19 +188,21 @@ class LgSectionHeader extends A2uiLitElement {
         flex: 1;
       }
       .eyebrow {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
         font-size: 11px;
-        font-weight: 700;
+        font-weight: 600;
         letter-spacing: 0.45px;
         text-transform: uppercase;
-        color: #A50034;
-        margin-bottom: 4px;
+        color: #1D4ED8;
+        margin-bottom: 5px;
       }
       h2 {
         margin: 0;
-        font-size: 19px;
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+        font-size: 20px;
         font-weight: 700;
-        line-height: 25px;
-        letter-spacing: -0.35px;
+        line-height: 26px;
+        letter-spacing: -0.02em;
         color: #0F172A;
       }
       .sub {
@@ -235,9 +246,10 @@ class LgKpiStrip extends A2uiLitElement {
       }
       .kpi {
         background: #FFFFFF;
-        border: 1px solid #E2E8F0;
+        border: 1px solid #E7E5E4;
         border-radius: 12px;
         padding: 16px 18px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         display: flex;
         flex-direction: column;
         justify-content: space-between;
@@ -257,10 +269,12 @@ class LgKpiStrip extends A2uiLitElement {
         gap: 8px;
       }
       .val {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-variant-numeric: tabular-nums;
         font-size: 22px;
         font-weight: 700;
         line-height: 28px;
-        letter-spacing: -0.4px;
+        letter-spacing: -0.03em;
         color: #0F172A;
       }
       .val.positive { color: #047857; }
@@ -484,23 +498,25 @@ class LgProductCard extends A2uiLitElement {
     litCss`
       .card {
         background: #FFFFFF;
-        border: 1px solid #E2E8F0;
+        border: 1px solid #E7E5E4;
         border-radius: 12px;
         padding: 18px 20px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         display: grid;
         grid-template-columns: 124px minmax(0, 1fr);
         gap: 18px;
         align-items: start;
-        transition: border-color 150ms ease-out;
+        transition: border-color 150ms ease-out, box-shadow 150ms ease-out;
       }
       .card:hover {
-        border-color: #CBD5E1;
+        border-color: #D6D3D1;
+        box-shadow: 0 4px 12px rgba(15, 23, 42, 0.06);
       }
       .thumb {
         width: 124px;
         height: 124px;
         border-radius: 10px;
-        border: 1px solid #E2E8F0;
+        border: 1px solid #E7E5E4;
         background: #FFFFFF;
         padding: 8px;
         display: flex;
@@ -538,9 +554,11 @@ class LgProductCard extends A2uiLitElement {
       }
       h3 {
         margin: 0;
-        font-size: 15.5px;
-        font-weight: 600;
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+        font-size: 16px;
+        font-weight: 700;
         line-height: 22px;
+        letter-spacing: -0.015em;
         color: #0F172A;
       }
       .price-bar {
@@ -550,7 +568,9 @@ class LgProductCard extends A2uiLitElement {
         gap: 10px;
       }
       .price-main {
-        font-size: 16px;
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-variant-numeric: tabular-nums;
+        font-size: 16.5px;
         font-weight: 700;
         color: #0F172A;
       }
@@ -559,8 +579,8 @@ class LgProductCard extends A2uiLitElement {
         grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
         gap: 6px 14px;
         padding: 10px 12px;
-        background: #F8FAFC;
-        border: 1px solid #E2E8F0;
+        background: #FAF9F6;
+        border: 1px solid #E7E5E4;
         border-radius: 8px;
       }
       .spec-cell {
@@ -882,19 +902,21 @@ class LgInteractivePromptGrid extends A2uiLitElement {
       .tile {
         text-align: left;
         background: #FFFFFF;
-        border: 1px solid #E2E8F0;
+        border: 1px solid #E7E5E4;
         border-radius: 12px;
         padding: 14px 16px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         cursor: pointer;
         display: flex;
         flex-direction: column;
         gap: 6px;
-        font-family: 'Inter', sans-serif;
-        transition: border-color 150ms ease-out, background-color 150ms ease-out;
+        font-family: 'IBM Plex Sans', -apple-system, sans-serif;
+        transition: border-color 150ms ease-out, background-color 150ms ease-out, box-shadow 150ms ease-out;
       }
       .tile:hover {
         border-color: #A50034;
-        background: #FFFDFD;
+        background: #FFFDFC;
+        box-shadow: 0 4px 12px rgba(165, 0, 52, 0.06);
       }
       .tile-top {
         display: flex;
@@ -903,8 +925,9 @@ class LgInteractivePromptGrid extends A2uiLitElement {
         gap: 8px;
       }
       .tile-title {
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
         font-size: 13.5px;
-        font-weight: 600;
+        font-weight: 700;
         color: #0F172A;
       }
       .tile-desc {
@@ -939,6 +962,783 @@ class LgInteractivePromptGrid extends A2uiLitElement {
           `)}
         </div>
       </div>
+    `;
+  }
+}
+
+class LgCrosswalkSplitCard extends A2uiLitElement {
+  static tagName = 'lg-a2ui-crosswalk-split';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card {
+        background: #FFFFFF;
+        border: 1px solid #E7E5E4;
+        border-radius: 12px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        overflow: hidden;
+      }
+      .hdr {
+        padding: 16px 20px;
+        border-bottom: 1px solid #E7E5E4;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .hdr h3 {
+        margin: 0;
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+        font-size: 16px;
+        font-weight: 700;
+        letter-spacing: -0.015em;
+        color: #0F172A;
+      }
+      .hdr p {
+        margin: 3px 0 0;
+        font-size: 12.5px;
+        color: #475569;
+      }
+      .split {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .pane {
+        min-width: 0;
+        padding: 18px 20px;
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .pane.baseline {
+        background: #FAF9F6;
+        border-right: 1px solid #E7E5E4;
+      }
+      .pane-top {
+        min-width: 0;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .pane-top > div:first-child {
+        min-width: 0;
+        flex: 1;
+      }
+      .pane-eyebrow {
+        font-size: 10.5px;
+        font-weight: 700;
+        text-transform: uppercase;
+        letter-spacing: 0.45px;
+        color: #64748B;
+      }
+      .pane.upgrade .pane-eyebrow {
+        color: #A50034;
+      }
+      .pane-sku {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 16px;
+        font-weight: 700;
+        color: #0F172A;
+        margin-top: 2px;
+      }
+      .pane-name {
+        font-size: 12.5px;
+        color: #475569;
+        margin-top: 2px;
+      }
+      .mini-thumb {
+        width: 56px;
+        height: 56px;
+        border-radius: 8px;
+        border: 1px solid #E7E5E4;
+        background: #FFFFFF;
+        padding: 4px;
+        cursor: zoom-in;
+        flex-shrink: 0;
+      }
+      .mini-thumb img {
+        width: 100%;
+        height: 100%;
+        object-fit: contain;
+        display: block;
+      }
+      .spec-boxes {
+        display: grid;
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+        gap: 8px;
+      }
+      .spec-box {
+        background: #FFFFFF;
+        border: 1px solid #E7E5E4;
+        border-radius: 8px;
+        padding: 8px 10px;
+      }
+      .pane.upgrade .spec-box {
+        background: #FAF9F6;
+      }
+      .sb-lbl {
+        font-size: 10.5px;
+        color: #64748B;
+        font-weight: 500;
+      }
+      .sb-val {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 13px;
+        font-weight: 600;
+        color: #0F172A;
+        margin-top: 2px;
+      }
+      .deltas {
+        padding: 14px 20px;
+        background: #F4F3F0;
+        border-top: 1px solid #E7E5E4;
+        display: grid;
+        grid-template-columns: repeat(auto-fit, minmax(190px, 1fr));
+        gap: 14px;
+      }
+      .delta-item {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .delta-head {
+        display: flex;
+        justify-content: space-between;
+        align-items: baseline;
+        gap: 8px;
+        font-size: 12px;
+      }
+      .delta-lbl {
+        font-weight: 600;
+        color: #0F172A;
+      }
+      .delta-val {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-weight: 700;
+        color: #1D4ED8;
+      }
+      .delta-val.positive { color: #047857; }
+      .delta-val.accent { color: #A50034; }
+      .bar-track {
+        height: 7px;
+        border-radius: 9999px;
+        background: #E7E5E4;
+        overflow: hidden;
+      }
+      .bar-fill {
+        height: 100%;
+        border-radius: 9999px;
+        background: #1D4ED8;
+      }
+      .bar-fill.positive { background: #047857; }
+      .bar-fill.accent { background: #A50034; }
+      .delta-cap {
+        font-size: 11px;
+        color: #475569;
+        line-height: 15px;
+      }
+      .actions {
+        padding: 12px 20px;
+        border-top: 1px solid #E7E5E4;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+        background: #FFFFFF;
+      }
+      @media (max-width: 720px) {
+        .split { grid-template-columns: 1fr; }
+        .pane.baseline { border-right: none; border-bottom: 1px solid #E7E5E4; }
+      }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p || !p.competitor || !p.lgProduct) return '';
+    const comp = p.competitor;
+    const lg = p.lgProduct;
+    const deltas = Array.isArray(p.deltas) ? p.deltas : [];
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+    const zoomPayload = lg.imageUrl
+      ? { src: lg.imageUrl, alt: lg.name || lg.sku || 'LG Model', caption: `${lg.sku || ''} · ${lg.name || ''}` }
+      : null;
+
+    return litHtml`
+      <section class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || 'Symmetrical Competitor Crosswalk'}</h3>
+            ${p.subtitle ? litHtml`<p>${p.subtitle}</p>` : ''}
+          </div>
+          ${p.badge ? litHtml`<span class="badge emerald">${p.badge}</span>` : ''}
+        </div>
+        <div class="split">
+          <div class="pane baseline">
+            <div class="pane-top">
+              <div>
+                <div class="pane-eyebrow">${comp.brand || 'Competitor'} Baseline</div>
+                <div class="pane-sku">${comp.sku || ''}</div>
+                <div class="pane-name">${comp.name || ''}</div>
+              </div>
+              <span class="badge mono">${comp.priceLabel || 'Reference'}</span>
+            </div>
+            <div class="spec-boxes">
+              ${(Array.isArray(comp.specs) ? comp.specs : []).map((sp) => litHtml`
+                <div class="spec-box">
+                  <div class="sb-lbl">${sp?.label || ''}</div>
+                  <div class="sb-val">${sp?.value || '—'}</div>
+                </div>
+              `)}
+            </div>
+          </div>
+          <div class="pane upgrade">
+            <div class="pane-top">
+              <div>
+                <div class="pane-eyebrow">LG Commercial Upgrade</div>
+                <div class="pane-sku">${lg.sku || ''}</div>
+                <div class="pane-name">${lg.name || ''}</div>
+              </div>
+              ${zoomPayload ? litHtml`
+                <div class="mini-thumb" role="button" tabindex="0" title="Click to zoom"
+                  @click=${() => dispatchImageZoom(this, zoomPayload)}
+                  @keydown=${(ev) => handleZoomKey(this, ev, zoomPayload)}>
+                  <img src=${lg.imageUrl} alt=${lg.sku || 'LG'} />
+                </div>
+              ` : ''}
+            </div>
+            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+              ${lg.priceLabel ? litHtml`<span class="badge crimson mono">${lg.priceLabel}</span>` : ''}
+              ${lg.streetLowLabel ? litHtml`<span class="badge emerald">${lg.streetLowLabel}</span>` : ''}
+            </div>
+            <div class="spec-boxes">
+              ${(Array.isArray(lg.specs) ? lg.specs : []).map((sp) => litHtml`
+                <div class="spec-box">
+                  <div class="sb-lbl">${sp?.label || ''}</div>
+                  <div class="sb-val">${sp?.value || '—'}</div>
+                </div>
+              `)}
+            </div>
+          </div>
+        </div>
+        ${deltas.length ? litHtml`
+          <div class="deltas">
+            ${deltas.map((d) => {
+              const tone = d?.tone === 'positive' || d?.tone === 'accent' ? d.tone : '';
+              const pct = Math.max(8, Math.min(100, Number(d?.pct || 50)));
+              return litHtml`
+                <div class="delta-item">
+                  <div class="delta-head">
+                    <span class="delta-lbl">${d?.label || ''}</span>
+                    <span class="delta-val ${tone}">${d?.deltaText || ''}</span>
+                  </div>
+                  <div class="bar-track"><div class="bar-fill ${tone}" style=${`width:${pct}%`}></div></div>
+                  ${d?.caption ? litHtml`<div class="delta-cap">${d.caption}</div>` : ''}
+                </div>
+              `;
+            })}
+          </div>
+        ` : ''}
+        ${actions.length ? litHtml`
+          <div class="actions">
+            ${actions.map((act) => {
+              const cls = act?.variant === 'primary' ? 'primary' : (act?.variant === 'ghost' ? 'ghost' : '');
+              return litHtml`<button type="button" class="btn ${cls}" @click=${() => dispatchCustomAction(this, act)}>${act?.label || 'Action'}</button>`;
+            })}
+          </div>
+        ` : ''}
+      </section>
+    `;
+  }
+}
+
+class LgClearanceFitDiagram extends A2uiLitElement {
+  static tagName = 'lg-a2ui-clearance-diagram';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card {
+        background: #FFFFFF;
+        border: 1px solid #E7E5E4;
+        border-radius: 12px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        overflow: hidden;
+      }
+      .hdr {
+        padding: 16px 20px;
+        border-bottom: 1px solid #E7E5E4;
+        display: flex;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .hdr h3 {
+        margin: 0;
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+        font-size: 16px;
+        font-weight: 700;
+        color: #0F172A;
+      }
+      .hdr p {
+        margin: 3px 0 0;
+        font-size: 12.5px;
+        color: #475569;
+      }
+      .grid-canvas {
+        padding: 20px;
+        background-color: #FAF9F6;
+        background-size: 20px 20px;
+        background-image:
+          linear-gradient(to right, rgba(29, 78, 216, 0.055) 1px, transparent 1px),
+          linear-gradient(to bottom, rgba(29, 78, 216, 0.055) 1px, transparent 1px);
+        display: flex;
+        flex-direction: column;
+        align-items: center;
+        gap: 10px;
+      }
+      .svg-wrap {
+        width: 100%;
+        max-width: 680px;
+      }
+      .svg-wrap svg {
+        width: 100%;
+        height: auto;
+        display: block;
+      }
+      .placeholder-box {
+        width: 100%;
+        max-width: 680px;
+        background: #FFFFFF;
+        border: 1px dashed #94A3B8;
+        border-radius: 10px;
+        padding: 20px 22px;
+        text-align: center;
+      }
+      .placeholder-title {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 12px;
+        font-weight: 700;
+        color: #0F172A;
+        letter-spacing: 0.3px;
+      }
+      .placeholder-sub {
+        margin-top: 6px;
+        font-size: 12.5px;
+        line-height: 18px;
+        color: #475569;
+      }
+      .foot {
+        padding: 12px 20px;
+        border-top: 1px solid #E7E5E4;
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        background: #FFFFFF;
+      }
+      .foot-note {
+        font-size: 12px;
+        color: #475569;
+      }
+      .actions {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+    const w = typeof p.widthIn === 'number' && p.widthIn > 0 ? p.widthIn : null;
+    const d = typeof p.depthIn === 'number' && p.depthIn > 0 ? p.depthIn : null;
+    const h = typeof p.heightIn === 'number' && p.heightIn > 0 ? p.heightIn : null;
+    const openW = typeof p.targetOpeningIn === 'number' && p.targetOpeningIn > 0 ? p.targetOpeningIn : (w ? +(w + 0.25).toFixed(2) : null);
+    const doorD = typeof p.doorOpenDepthIn === 'number' && p.doorOpenDepthIn > 0 ? p.doorOpenDepthIn : null;
+    const doorW = typeof p.doorOpenWidthIn === 'number' && p.doorOpenWidthIn > 0 ? p.doorOpenWidthIn : null;
+    const hasOuterDims = w !== null || d !== null;
+    const hasDoorSwing = doorD !== null || doorW !== null;
+    const fitStatus = p.fitStatus || 'verify';
+    const badgeCls = fitStatus === 'pass' ? 'emerald' : (fitStatus === 'tight' ? 'warning' : (fitStatus === 'exceed' ? 'crimson' : 'indigo'));
+
+    // Proportional CAD plan geometry inside fixed 680px viewBox
+    const alcoveLeft = 140;
+    const alcoveRight = 540;
+    const alcoveSpan = alcoveRight - alcoveLeft; // 400px represents opening
+    let cabWidthPx = 376;
+    if (w && openW) {
+      const ratio = Math.min(1.06, Math.max(0.65, w / openW));
+      cabWidthPx = Math.round(alcoveSpan * ratio);
+    }
+    const cabX = Math.round(340 - cabWidthPx / 2);
+    const cabRight = cabX + cabWidthPx;
+    const marginSide = w && openW ? +((openW - w) / 2).toFixed(2) : null;
+    const marginTxt = marginSide !== null ? `${marginSide >= 0 ? marginSide : marginSide}" side` : 'Verify CAD';
+    const cabDimTxt = `${w ? `${w}" W` : 'W: N/A'} × ${d ? `${d}" D` : 'D: N/A'}${h ? ` × ${h}" H` : ''}`;
+    const alcoveLabel = openW ? `ALCOVE: ${openW}"` : 'ALCOVE: VERIFY SPEC';
+    const depthLabel = d ? `${d}" D` : 'DEPTH N/A';
+    const swingLabel = doorD
+      ? `90° DOOR SWING (${doorD}" OPEN DEPTH)`
+      : `90° DOOR SWING (${doorW}" OPEN WIDTH)`;
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+
+    return litHtml`
+      <section class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || `Clearance Blueprint · ${p.sku || ''}`}</h3>
+            <p>${p.subtitle || p.marginText || ''}</p>
+          </div>
+          <span class="badge mono ${badgeCls}">${p.statusLabel || fitStatus.toUpperCase()}</span>
+        </div>
+        <div class="grid-canvas">
+          ${!hasOuterDims ? litHtml`
+            <div class="placeholder-box">
+              <div class="placeholder-title">CAD Outer Dimensions Not Listed in SQLite</div>
+              <div class="placeholder-sub">${p.marginText || 'Verify standard built-in cutout and manufacturer installation PDF before millwork sign-off.'}</div>
+            </div>
+          ` : hasDoorSwing ? litHtml`
+            <div class="svg-wrap">
+              <svg viewBox="0 0 680 330" xmlns="http://www.w3.org/2000/svg" role="img" aria-label=${`Top-down clearance plan for ${p.sku || 'LG appliance'}`}>
+                <rect x="128" y="42" width="12" height="168" fill="#E7E5E4" stroke="#0F172A" stroke-width="1"></rect>
+                <rect x="128" y="38" width="424" height="12" fill="#E7E5E4" stroke="#0F172A" stroke-width="1"></rect>
+                <rect x="540" y="42" width="12" height="168" fill="#E7E5E4" stroke="#0F172A" stroke-width="1"></rect>
+                <path d="M 140 210 L 140 50 L 540 50 L 540 210" fill="none" stroke="#0F172A" stroke-width="4" stroke-linecap="square"></path>
+                <line x1="140" y1="22" x2="540" y2="22" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="140" y1="14" x2="140" y2="30" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="540" y1="14" x2="540" y2="30" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <rect x="255" y="11" width="170" height="21" rx="4" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1"></rect>
+                <text x="340" y="25" text-anchor="middle" fill="#1D4ED8" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">${alcoveLabel}</text>
+                <rect x=${cabX} y="60" width=${cabWidthPx} height="150" rx="3" fill="#FFFFFF" stroke=${fitStatus === 'exceed' ? '#A50034' : '#0F172A'} stroke-width="2"></rect>
+                <rect x=${cabX + 6} y="66" width=${Math.max(40, cabWidthPx - 12)} height="138" rx="2" fill="#FAF9F6" stroke="#94A3B8" stroke-dasharray="4 3" stroke-width="0.9"></rect>
+                <text x="340" y="128" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">${`LG ${p.sku || ''}`}</text>
+                <text x="340" y="148" text-anchor="middle" fill="#475569" font-family="JetBrains Mono, monospace" font-size="11">${cabDimTxt}</text>
+                <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FFECED' : '#ECFDF5'} stroke=${fitStatus === 'exceed' ? '#FECDD3' : '#A7F3D0'}></rect>
+                <text x="79" y="138" text-anchor="middle" fill=${fitStatus === 'exceed' ? '#A50034' : '#047857'} font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${marginTxt}</text>
+                <rect x=${cabX} y="210" width="9" height="96" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5"></rect>
+                <path d=${`M ${cabX} 306 A 96 96 0 0 0 ${cabX + 96} 210`} fill="none" stroke="#1D4ED8" stroke-dasharray="5 4" stroke-width="1.5"></path>
+                <rect x=${cabRight - 9} y="210" width="9" height="96" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1.5"></rect>
+                <path d=${`M ${cabRight} 306 A 96 96 0 0 1 ${cabRight - 96} 210`} fill="none" stroke="#1D4ED8" stroke-dasharray="5 4" stroke-width="1.5"></path>
+                <text x="340" y="258" text-anchor="middle" fill="#1D4ED8" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">${swingLabel}</text>
+                <text x="340" y="276" text-anchor="middle" fill="#475569" font-family="IBM Plex Sans, sans-serif" font-size="11">${p.marginText || ''}</text>
+                <line x1="570" y1="60" x2="570" y2="210" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="562" y1="60" x2="578" y2="60" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="562" y1="210" x2="578" y2="210" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <rect x="582" y="123" width="84" height="22" rx="4" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1"></rect>
+                <text x="624" y="138" text-anchor="middle" fill="#1D4ED8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${depthLabel}</text>
+              </svg>
+            </div>
+          ` : litHtml`
+            <div class="svg-wrap">
+              <svg viewBox="0 0 680 250" xmlns="http://www.w3.org/2000/svg" role="img" aria-label=${`Top-down cabinet plan for ${p.sku || 'LG appliance'}`}>
+                <rect x="128" y="42" width="12" height="168" fill="#E7E5E4" stroke="#0F172A" stroke-width="1"></rect>
+                <rect x="128" y="38" width="424" height="12" fill="#E7E5E4" stroke="#0F172A" stroke-width="1"></rect>
+                <rect x="540" y="42" width="12" height="168" fill="#E7E5E4" stroke="#0F172A" stroke-width="1"></rect>
+                <path d="M 140 210 L 140 50 L 540 50 L 540 210" fill="none" stroke="#0F172A" stroke-width="4" stroke-linecap="square"></path>
+                <line x1="140" y1="22" x2="540" y2="22" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="140" y1="14" x2="140" y2="30" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="540" y1="14" x2="540" y2="30" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <rect x="255" y="11" width="170" height="21" rx="4" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1"></rect>
+                <text x="340" y="25" text-anchor="middle" fill="#1D4ED8" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">${alcoveLabel}</text>
+                <rect x=${cabX} y="60" width=${cabWidthPx} height="150" rx="3" fill="#FFFFFF" stroke=${fitStatus === 'exceed' ? '#A50034' : '#0F172A'} stroke-width="2"></rect>
+                <rect x=${cabX + 6} y="66" width=${Math.max(40, cabWidthPx - 12)} height="138" rx="2" fill="#FAF9F6" stroke="#94A3B8" stroke-dasharray="4 3" stroke-width="0.9"></rect>
+                <text x="340" y="128" text-anchor="middle" fill="#0F172A" font-family="Plus Jakarta Sans, sans-serif" font-size="13.5" font-weight="700">${`LG ${p.sku || ''}`}</text>
+                <text x="340" y="148" text-anchor="middle" fill="#475569" font-family="JetBrains Mono, monospace" font-size="11">${cabDimTxt}</text>
+                <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FFECED' : '#ECFDF5'} stroke=${fitStatus === 'exceed' ? '#FECDD3' : '#A7F3D0'}></rect>
+                <text x="79" y="138" text-anchor="middle" fill=${fitStatus === 'exceed' ? '#A50034' : '#047857'} font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${marginTxt}</text>
+                <text x="340" y="234" text-anchor="middle" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">DOOR-SWING CLEARANCE NOT LISTED IN SQLITE — VERIFY SPEC PDF</text>
+                <line x1="570" y1="60" x2="570" y2="210" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="562" y1="60" x2="578" y2="60" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <line x1="562" y1="210" x2="578" y2="210" stroke="#1D4ED8" stroke-width="1.5"></line>
+                <rect x="582" y="123" width="84" height="22" rx="4" fill="#FFFFFF" stroke="#1D4ED8" stroke-width="1"></rect>
+                <text x="624" y="138" text-anchor="middle" fill="#1D4ED8" font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${depthLabel}</text>
+              </svg>
+            </div>
+          `}
+        </div>
+        <div class="foot">
+          <span class="foot-note">${p.clearanceText || 'Verify official CAD spec sheet before PO release.'}</span>
+          ${actions.length ? litHtml`
+            <div class="actions">
+              ${actions.map((act) => {
+                const cls = act?.variant === 'primary' ? 'primary' : (act?.variant === 'ghost' ? 'ghost' : '');
+                return litHtml`<button type="button" class="btn ${cls}" @click=${() => dispatchCustomAction(this, act)}>${act?.label || 'Action'}</button>`;
+              })}
+            </div>
+          ` : ''}
+        </div>
+      </section>
+    `;
+  }
+}
+
+class LgTcoBarChart extends A2uiLitElement {
+  static tagName = 'lg-a2ui-tco-chart';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card {
+        background: #FFFFFF;
+        border: 1px solid #E7E5E4;
+        border-radius: 12px;
+        padding: 18px 20px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        display: flex;
+        flex-direction: column;
+        gap: 14px;
+      }
+      .hdr {
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: flex-start;
+        gap: 12px;
+      }
+      .hdr h3 {
+        margin: 0;
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+        font-size: 16px;
+        font-weight: 700;
+        color: #0F172A;
+      }
+      .hdr p {
+        margin: 3px 0 0;
+        font-size: 12.5px;
+        color: #475569;
+      }
+      .legend {
+        display: flex;
+        align-items: center;
+        gap: 14px;
+        font-size: 12px;
+        color: #475569;
+      }
+      .leg-item {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+      }
+      .swatch {
+        width: 11px;
+        height: 11px;
+        border-radius: 3px;
+        display: inline-block;
+      }
+      .swatch.primary { background: #A50034; }
+      .swatch.secondary { background: #1D4ED8; }
+      .bars {
+        display: flex;
+        flex-direction: column;
+        gap: 12px;
+      }
+      .row {
+        display: flex;
+        flex-direction: column;
+        gap: 5px;
+      }
+      .row-top {
+        display: flex;
+        justify-content: space-between;
+        align-items: center;
+        gap: 10px;
+        font-size: 12.5px;
+      }
+      .row-left {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 7px;
+      }
+      .row-lbl {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-weight: 700;
+        color: #0F172A;
+      }
+      .row-sub {
+        font-size: 11.5px;
+        color: #64748B;
+      }
+      .row-total {
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-weight: 700;
+        color: #0F172A;
+      }
+      .track {
+        width: 100%;
+        height: 28px;
+        background: #F4F3F0;
+        border: 1px solid #E7E5E4;
+        border-radius: 8px;
+        overflow: hidden;
+        display: flex;
+      }
+      .seg {
+        height: 100%;
+        display: flex;
+        align-items: center;
+        padding: 0 9px;
+        font-family: 'JetBrains Mono', ui-monospace, monospace;
+        font-size: 11px;
+        font-weight: 600;
+        color: #FFFFFF;
+        white-space: nowrap;
+        overflow: hidden;
+      }
+      .seg.primary { background: #A50034; }
+      .seg.primary.dim { background: #BE3B61; }
+      .seg.secondary { background: #1D4ED8; }
+      .foot {
+        font-size: 11.5px;
+        color: #64748B;
+        border-top: 1px solid #F1F5F9;
+        padding-top: 8px;
+      }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    const series = Array.isArray(p?.series) ? p.series : [];
+    if (!series.length) return '';
+    const maxVal = Math.max(...series.map((s) => Number(s?.totalUsd || 0)), 1);
+    const hasSecondary = series.some((s) => Number(s?.secondaryValueUsd || 0) > 0);
+    const firstPrimaryLbl = series[0]?.primaryLabel || 'Equipment Net';
+    const firstSecondaryLbl = series[0]?.secondaryLabel || '5-Yr Energy';
+
+    return litHtml`
+      <section class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || 'Total Cost of Ownership & Volume Tiers'}</h3>
+            ${p.subtitle ? litHtml`<p>${p.subtitle}</p>` : ''}
+          </div>
+          <div class="legend">
+            <span class="leg-item"><span class="swatch primary"></span>${firstPrimaryLbl}</span>
+            ${hasSecondary ? litHtml`<span class="leg-item"><span class="swatch secondary"></span>${firstSecondaryLbl}</span>` : ''}
+          </div>
+        </div>
+        <div class="bars">
+          ${series.map((s) => {
+            const prim = Math.max(0, Number(s?.primaryValueUsd || 0));
+            const sec = Math.max(0, Number(s?.secondaryValueUsd || 0));
+            const tot = Math.max(prim + sec, Number(s?.totalUsd || 0));
+            const primPct = Math.max(10, Math.round((prim / maxVal) * 100));
+            const secPct = sec > 0 ? Math.max(6, Math.round((sec / maxVal) * 100)) : 0;
+            return litHtml`
+              <div class="row">
+                <div class="row-top">
+                  <div class="row-left">
+                    <span class="row-lbl">${s?.label || ''}</span>
+                    ${s?.badge ? litHtml`<span class="badge emerald">${s.badge}</span>` : ''}
+                    ${s?.sublabel ? litHtml`<span class="row-sub">${s.sublabel}</span>` : ''}
+                  </div>
+                  <span class="row-total">$${Math.round(tot).toLocaleString('en-US')}</span>
+                </div>
+                <div class="track">
+                  <div class="seg primary ${s?.highlight ? '' : 'dim'}" style=${`width:${primPct}%`}>
+                    $${Math.round(prim).toLocaleString('en-US')}
+                  </div>
+                  ${sec > 0 ? litHtml`
+                    <div class="seg secondary" style=${`width:${secPct}%`}>
+                      $${Math.round(sec).toLocaleString('en-US')}
+                    </div>
+                  ` : ''}
+                </div>
+              </div>
+            `;
+          })}
+        </div>
+        ${p.footnote ? litHtml`<div class="foot">${p.footnote}</div>` : ''}
+      </section>
+    `;
+  }
+}
+
+class LgComplianceCallout extends A2uiLitElement {
+  static tagName = 'lg-a2ui-compliance-callout';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .banner {
+        background: #FFFFFF;
+        border: 1px solid #E7E5E4;
+        border-left: 4px solid #1D4ED8;
+        border-radius: 12px;
+        padding: 14px 18px;
+        box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
+        display: flex;
+        flex-wrap: wrap;
+        justify-content: space-between;
+        align-items: center;
+        gap: 12px;
+      }
+      .banner.positive { border-left-color: #047857; }
+      .banner.warning { border-left-color: #D97706; }
+      .banner.crimson { border-left-color: #A50034; }
+      .copy {
+        flex: 1;
+        min-width: 240px;
+      }
+      .top {
+        display: flex;
+        align-items: center;
+        flex-wrap: wrap;
+        gap: 8px;
+      }
+      h3 {
+        margin: 0;
+        font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
+        font-size: 14px;
+        font-weight: 700;
+        color: #0F172A;
+      }
+      p {
+        margin: 4px 0 0;
+        font-size: 12.5px;
+        line-height: 18px;
+        color: #475569;
+      }
+      .pills {
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
+      }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p || !p.title) return '';
+    const tone = ['info', 'positive', 'warning', 'crimson'].includes(p.tone) ? p.tone : 'info';
+    const badgeTone = tone === 'positive' ? 'emerald' : (tone === 'warning' ? 'warning' : (tone === 'crimson' ? 'crimson' : 'indigo'));
+    const pills = Array.isArray(p.pills) ? p.pills : [];
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+
+    return litHtml`
+      <section class="banner ${tone}">
+        <div class="copy">
+          <div class="top">
+            <h3>${p.title}</h3>
+            ${p.badge ? litHtml`<span class="badge ${badgeTone}">${p.badge}</span>` : ''}
+          </div>
+          ${p.message ? litHtml`<p>${p.message}</p>` : ''}
+        </div>
+        ${(pills.length || actions.length) ? litHtml`
+          <div class="pills">
+            ${pills.map((pl) => {
+              const pt = ['crimson', 'emerald', 'indigo', 'warning'].includes(pl?.tone) ? pl.tone : '';
+              return litHtml`<span class="badge ${pt}">${pl?.text || ''}</span>`;
+            })}
+            ${actions.map((act) => {
+              const cls = act?.variant === 'primary' ? 'primary' : (act?.variant === 'ghost' ? 'ghost' : '');
+              return litHtml`<button type="button" class="btn ${cls}" @click=${() => dispatchCustomAction(this, act)}>${act?.label || 'Action'}</button>`;
+            })}
+          </div>
+        ` : ''}
+      </section>
     `;
   }
 }
@@ -1464,6 +2264,68 @@ const CUSTOM_COMPONENT_DEFS = [
     }),
     tagName: LgInteractivePromptGrid.tagName,
     element: LgInteractivePromptGrid
+  },
+  {
+    name: 'CrosswalkSplitCard',
+    schema: z.object({
+      title: z.any().optional(),
+      subtitle: z.any().optional(),
+      badge: z.any().optional(),
+      competitor: z.any(),
+      lgProduct: z.any(),
+      deltas: z.any(),
+      actions: z.any().optional()
+    }),
+    tagName: LgCrosswalkSplitCard.tagName,
+    element: LgCrosswalkSplitCard
+  },
+  {
+    name: 'ClearanceFitDiagram',
+    schema: z.object({
+      title: z.any().optional(),
+      subtitle: z.any().optional(),
+      sku: z.any(),
+      targetOpeningIn: z.any().optional(),
+      widthIn: z.any().optional(),
+      depthIn: z.any().optional(),
+      heightIn: z.any().optional(),
+      doorOpenWidthIn: z.any().optional(),
+      doorOpenDepthIn: z.any().optional(),
+      clearanceText: z.any().optional(),
+      fitStatus: z.any(),
+      statusLabel: z.any().optional(),
+      marginText: z.any().optional(),
+      actions: z.any().optional()
+    }),
+    tagName: LgClearanceFitDiagram.tagName,
+    element: LgClearanceFitDiagram
+  },
+  {
+    name: 'TcoBarChart',
+    schema: z.object({
+      title: z.any().optional(),
+      subtitle: z.any().optional(),
+      mode: z.any().optional(),
+      units: z.any().optional(),
+      discountRatePct: z.any().optional(),
+      series: z.any(),
+      footnote: z.any().optional()
+    }),
+    tagName: LgTcoBarChart.tagName,
+    element: LgTcoBarChart
+  },
+  {
+    name: 'ComplianceCallout',
+    schema: z.object({
+      title: z.any(),
+      message: z.any().optional(),
+      badge: z.any().optional(),
+      tone: z.any().optional(),
+      pills: z.any().optional(),
+      actions: z.any().optional()
+    }),
+    tagName: LgComplianceCallout.tagName,
+    element: LgComplianceCallout
   }
 ];
 

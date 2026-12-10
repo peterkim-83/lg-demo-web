@@ -322,8 +322,64 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
   }
 
   if (type === 'BadgeGroup') {
-    const badges = (Array.isArray(comp.items) ? comp.items : []).map((it) => `<span style="display:inline-block;padding:2px 8px;border:1px solid #e2e8f0;border-radius:999px;font-size:11px;color:#334155;background:#f1f5f9;margin-right:5px;">${escapeHtml(it?.text || '')}</span>`).join('');
+    const badges = (Array.isArray(comp.items) ? comp.items : []).map((it) => `<span style="display:inline-block;padding:2px 8px;border:1px solid #e7e5e4;border-radius:999px;font-size:11px;color:#334155;background:#f4f3f0;margin-right:5px;">${escapeHtml(it?.text || '')}</span>`).join('');
     return badges ? `<div style="margin:4px 0;">${badges}</div>` : '';
+  }
+
+  if (type === 'CrosswalkSplitCard') {
+    const c = comp.competitor || {};
+    const l = comp.lgProduct || {};
+    const deltasHtml = (Array.isArray(comp.deltas) ? comp.deltas : [])
+      .map((d) => `<td style="padding:8px;background:#f4f3f0;border-radius:6px;vertical-align:top;"><div style="font-size:11px;color:#64748b;">${escapeHtml(d.label || '')}</div><div style="font-size:13px;font-weight:700;color:#047857;">${escapeHtml(d.deltaText || '')}</div></td>`)
+      .join('<td style="width:6px;"></td>');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e7e5e4;border-radius:10px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">${escapeHtml(comp.title || 'Competitor Crosswalk')}</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
+      `<td width="49%" style="padding:10px;background:#faf9f6;border:1px solid #e7e5e4;border-radius:8px;vertical-align:top;"><div style="font-size:10px;font-weight:700;color:#64748b;text-transform:uppercase;">${escapeHtml(c.brand || 'Competitor')} Baseline</div><div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:2px;">${escapeHtml(c.sku || '')}</div><div style="font-size:12px;color:#475569;">${escapeHtml(c.priceLabel || '')}</div></td>` +
+      `<td width="2%"></td>` +
+      `<td width="49%" style="padding:10px;background:#ffffff;border:1px solid #e7e5e4;border-radius:8px;vertical-align:top;"><div style="font-size:10px;font-weight:700;color:#a50034;text-transform:uppercase;">LG Commercial Upgrade</div><div style="font-size:14px;font-weight:700;color:#0f172a;margin-top:2px;">${escapeHtml(l.sku || '')}</div><div style="font-size:12px;color:#047857;">${escapeHtml(l.priceLabel || '')}</div></td>` +
+      `</tr></table>` +
+      (deltasHtml ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;"><tr>${deltasHtml}</tr></table>` : '') +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'ClearanceFitDiagram') {
+    const dims = `${comp.widthIn ? `${comp.widthIn}" W` : 'W: N/A'} × ${comp.depthIn ? `${comp.depthIn}" D` : 'D: N/A'}${comp.heightIn ? ` × ${comp.heightIn}" H` : ''}`;
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e7e5e4;border-radius:10px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:700;color:#0f172a;">${escapeHtml(comp.title || `Clearance Blueprint · ${comp.sku || ''}`)}</div>` +
+      `<div style="font-size:12.5px;color:#1d4ed8;font-weight:700;margin-top:4px;">${escapeHtml(comp.statusLabel || '')} · ${escapeHtml(dims)}</div>` +
+      `<div style="font-size:12px;color:#475569;margin-top:4px;">${escapeHtml(comp.marginText || '')}${comp.clearanceText ? ` · ${escapeHtml(comp.clearanceText)}` : ''}</div>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'TcoBarChart') {
+    const rowsHtml = (Array.isArray(comp.series) ? comp.series : [])
+      .map((s) => `<tr><td style="padding:6px 4px;border-bottom:1px solid #f1f5f9;font-size:12px;font-weight:700;color:#0f172a;">${escapeHtml(s.label || '')}${s.badge ? ` (${escapeHtml(s.badge)})` : ''}</td><td align="right" style="padding:6px 4px;border-bottom:1px solid #f1f5f9;font-size:12px;font-weight:700;color:#a50034;">$${Math.round(Number(s.totalUsd || 0)).toLocaleString('en-US')} USD</td></tr>`)
+      .join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e7e5e4;border-radius:10px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:4px;">${escapeHtml(comp.title || 'TCO Analysis')}</div>` +
+      (comp.subtitle ? `<div style="font-size:12px;color:#475569;margin-bottom:8px;">${escapeHtml(comp.subtitle)}</div>` : '') +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rowsHtml}</table>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'ComplianceCallout') {
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e7e5e4;border-left:4px solid #1d4ed8;border-radius:10px;margin-bottom:10px;">` +
+      `<tr><td style="padding:12px 16px;">` +
+      `<div style="font-size:13.5px;font-weight:700;color:#0f172a;">${escapeHtml(comp.title || '')}</div>` +
+      (comp.message ? `<div style="font-size:12px;color:#475569;margin-top:3px;">${escapeHtml(comp.message)}</div>` : '') +
+      `</td></tr></table>`
+    );
   }
 
   return '';
@@ -443,6 +499,30 @@ function renderPlainNode(compId, compMap, dataModel, itemCtx, visited, lines) {
     if (comp.title) lines.push(comp.title);
     for (const m of comp.models || []) lines.push(`- ${m.sku}: ${m.name} (${m.priceLabel || ''})`);
     for (const r of comp.rows || []) lines.push(`  ${r.label}: ${(r.values || []).join(' | ')}`);
+    return;
+  }
+  if (type === 'CrosswalkSplitCard') {
+    const c = comp.competitor || {};
+    const l = comp.lgProduct || {};
+    lines.push(`${comp.title || 'Competitor Crosswalk'}: ${c.brand || ''} ${c.sku || ''} (${c.priceLabel || ''}) -> LG ${l.sku || ''} (${l.priceLabel || ''})`);
+    for (const d of comp.deltas || []) lines.push(`  - ${d.label}: ${d.deltaText} (${d.caption || ''})`);
+    return;
+  }
+  if (type === 'ClearanceFitDiagram') {
+    lines.push(`${comp.title || 'Clearance Blueprint'} [${comp.statusLabel || comp.fitStatus || ''}]`);
+    lines.push(`  - Cabinet: ${comp.widthIn || 'N/A'}" W x ${comp.depthIn || 'N/A'}" D · Opening: ${comp.targetOpeningIn || 'Verify'}"`);
+    if (comp.marginText) lines.push(`  - ${comp.marginText}`);
+    return;
+  }
+  if (type === 'TcoBarChart') {
+    if (comp.title) lines.push(comp.title);
+    for (const s of comp.series || []) {
+      lines.push(`- ${s.label}: $${Math.round(Number(s.totalUsd || 0)).toLocaleString('en-US')} USD (${s.sublabel || ''})`);
+    }
+    return;
+  }
+  if (type === 'ComplianceCallout') {
+    lines.push(`[${comp.badge || 'Notice'}] ${comp.title || ''}${comp.message ? ` — ${comp.message}` : ''}`);
   }
 }
 
@@ -475,7 +555,7 @@ export function buildStandaloneQuickPageHtml({
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
   <style>
-    body { margin: 0; padding: 32px 16px; background: #e2e8f0; font-family: Arial, Helvetica, sans-serif; }
+    body { margin: 0; padding: 32px 16px; background: #F8F7F4; font-family: 'IBM Plex Sans', 'Plus Jakarta Sans', Arial, Helvetica, sans-serif; }
     .quick-page-wrap { max-width: 720px; margin: 0 auto; }
     .quick-page-toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
     .print-btn { background: #0f172a; color: #ffffff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
