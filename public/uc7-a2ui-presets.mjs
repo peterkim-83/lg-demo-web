@@ -1810,7 +1810,7 @@ export function buildUc7DiscoverySurface(products, criteria = {}, competitor = n
     {
       id: 'budgetSlider',
       component: 'Slider',
-      label: 'Max Price (USD): ',
+      label: 'Max Price (USD) · $',
       min: 600,
       max: 5000,
       steps: 22,

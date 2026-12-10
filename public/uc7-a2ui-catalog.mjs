@@ -28,6 +28,9 @@ const SHARED_STYLES = litCss`
   :host {
     display: block;
     box-sizing: border-box;
+    width: 100%;
+    max-width: 100%;
+    min-width: 0;
     font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
     font-variant-numeric: tabular-nums;
     color: #0F172A;
@@ -241,8 +244,16 @@ class LgKpiStrip extends A2uiLitElement {
     litCss`
       .grid {
         display: grid;
-        grid-template-columns: repeat(auto-fit, minmax(175px, 1fr));
+        grid-template-columns: repeat(auto-fit, minmax(150px, 1fr));
         gap: 12px;
+      }
+      .grid.count-4 {
+        grid-template-columns: repeat(4, minmax(0, 1fr));
+      }
+      @media (max-width: 720px) {
+        .grid.count-4 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
       }
       .kpi {
         background: #FFFFFF;
@@ -302,7 +313,7 @@ class LgKpiStrip extends A2uiLitElement {
     const items = Array.isArray(p?.items) ? p.items : [];
     if (!items.length) return '';
     return litHtml`
-      <div class="grid">
+      <div class="grid ${items.length === 4 ? 'count-4' : ''}">
         ${items.map((item) => {
           const tone = item?.tone === 'positive' || item?.tone === 'accent' ? item.tone : '';
           return litHtml`
@@ -597,10 +608,10 @@ class LgProductCard extends A2uiLitElement {
       .s-val {
         font-size: 12.5px;
         font-weight: 600;
+        line-height: 17px;
         color: #0F172A;
-        white-space: nowrap;
-        overflow: hidden;
-        text-overflow: ellipsis;
+        white-space: normal;
+        overflow-wrap: break-word;
       }
       .highlights {
         display: flex;
@@ -972,6 +983,8 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
     SHARED_STYLES,
     litCss`
       .card {
+        width: 100%;
+        max-width: 100%;
         background: #FFFFFF;
         border: 1px solid #E7E5E4;
         border-radius: 12px;
@@ -1005,7 +1018,7 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
       }
       .pane {
         min-width: 0;
-        padding: 18px 20px;
+        padding: 16px 18px;
         display: flex;
         flex-direction: column;
         gap: 12px;
@@ -1041,11 +1054,14 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
         font-weight: 700;
         color: #0F172A;
         margin-top: 2px;
+        overflow-wrap: anywhere;
       }
       .pane-name {
         font-size: 12.5px;
         color: #475569;
         margin-top: 2px;
+        overflow-wrap: anywhere;
+        word-break: break-word;
       }
       .mini-thumb {
         width: 56px;
@@ -1586,9 +1602,9 @@ class LgTcoBarChart extends A2uiLitElement {
         white-space: nowrap;
         overflow: hidden;
       }
-      .seg.primary { background: #A50034; }
+      .seg.primary { background: #A50034; min-width: 0; }
       .seg.primary.dim { background: #BE3B61; }
-      .seg.secondary { background: #1D4ED8; }
+      .seg.secondary { background: #1D4ED8; min-width: fit-content; flex-shrink: 0; padding: 0 7px; }
       .foot {
         font-size: 11.5px;
         color: #64748B;

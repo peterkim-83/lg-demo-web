@@ -4146,7 +4146,7 @@ _BLUEPRINT_SURFACE_TYPES = {
 }
 
 _CLEARANCE_HINT_RE = re.compile(
-    r"\b(?:clearance|alcove|door[\s-]?swing|90[\s-]*(?:deg|degree)|cut[\s-]?out|counter[\s-]?depth|zero[\s-]?clearance|depth|hinge|fit\s+in|hallway|opening)\b",
+    r"\b(?:clearances?|alcove|door[\s-]?swing|90[\s-]*(?:deg|degree)|cut[\s-]?outs?|counter[\s-]?depth|zero[\s-]?clearance|depth|hinge|fit\s+in|hallway|openings?)\b",
     re.IGNORECASE,
 )
 _TCO_HINT_RE = re.compile(
@@ -6151,11 +6151,16 @@ async def call_structured_planner_llm(
 
 
 _PATCH_DELIMITER = "---A2UI_PATCH---"
+_MAX_CHAT_DELTA_CHARS = 700
+_PATCH_BOUNDARY_RE = re.compile(
+    r"(?:\r?\n)?\s*---\s*A2UI[_\s-]?PATCH\s*---|(?:\r?\n\s*(?:```(?:json)?\s*)?|\A\s*(?:```(?:json)?\s*)?)\{\s*\"(?:eyebrow|title|subtitle|productNotes|nextSteps)\"",
+    re.IGNORECASE,
+)
 
 _COMMENTARY_SYSTEM = f"""You are the LG North America Commercial B2B Executive Advisor.
 The A2UI visual components (ProductCard, ComparisonMatrix, CrosswalkSplitCard, ClearanceFitDiagram, TcoBarChart) are ALREADY rendered deterministically from SQLite.
 Your output has TWO parts separated by the exact line {_PATCH_DELIMITER}:
-1. FIRST, write 2-3 concise, truthful B2B executive sentences for the buyer chat bubble (plain English prose, NO JSON, NO markdown headings).
+1. FIRST, write 2-3 concise, truthful B2B executive sentences for the buyer chat bubble (strictly under 420 characters, plain English prose, NO bullet lists, NO markdown tables, NO JSON, NO headings).
 2. THEN output a line containing ONLY:
 {_PATCH_DELIMITER}
 3. THEN output ONE valid JSON object (no markdown fences) with keys:
@@ -6166,6 +6171,29 @@ Strict truthfulness rules:
 - If explicit_units is null, NEVER assume or invent a unit quantity (such as "10 units" or multi-unit totals); quote per-unit prices only.
 - If a requested technical spec (e.g., width, door-swing clearance, weight, kWh/yr, rebate) is null or absent in lg_candidates, state clearly that the catalog entry does not specify that measurement and advise verifying the official spec sheet.
 - When crm_context is provided, tailor eyebrow and framing to that account without inventing product specs."""
+
+
+def _compact_competitor_context(competitor: dict[str, Any] | None) -> dict[str, Any] | None:
+    """Return slim competitor summary for LLM commentary without bloated raw specs_json/filters blobs."""
+    if not isinstance(competitor, dict) or not competitor:
+        return None
+    out: dict[str, Any] = {
+        "sku": competitor.get("sku"),
+        "brand_name": competitor.get("brand_name"),
+        "name": competitor.get("name"),
+        "category": competitor.get("category"),
+        "msrp_usd": competitor.get("msrp_usd"),
+        "map_usd": competitor.get("map_usd"),
+        "width_in": competitor.get("width_in"),
+        "depth_in": competitor.get("depth_in"),
+        "height_in": competitor.get("height_in"),
+        "energy_star": bool(competitor.get("energy_star")),
+    }
+    for metric in ("noise_dba", "cubic_feet", "energy_kwh_yr"):
+        val = _extract_competitor_spec_metric(competitor, metric)
+        if val is not None:
+            out[metric] = val
+    return {k: v for k, v in out.items() if v is not None}
 
 
 def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | None]:
@@ -6181,6 +6209,20 @@ def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | No
             return prose, (patch if isinstance(patch, dict) else None)
         except ValueError:
             return prose, None
+    m = _PATCH_BOUNDARY_RE.search(raw)
+    if m:
+        prose = raw[: m.start()].strip()
+        tail = raw[m.start() :]
+        brace_idx = tail.find("{")
+        if brace_idx != -1:
+            cleaned_json = _strip_code_fence(tail[brace_idx:].strip())
+            try:
+                patch = json.loads(cleaned_json)
+                if isinstance(patch, dict):
+                    return prose or _clean_str(patch.get("subtitle")), patch
+            except ValueError:
+                pass
+        return prose, None
     # Fallback if model returned JSON directly without delimiter
     if raw.startswith("{"):
         try:
@@ -6221,11 +6263,12 @@ async def stream_commentary_llm(
         "crm_context": session_state.get("crmContext"),
         "conversation_history": (session_state.get("conversationHistory") or [])[-4:],
         "lg_candidates": build_llm_product_context(products, competitor=competitor),
-        "competitor_reference": competitor,
+        "competitor_reference": _compact_competitor_context(competitor),
     }
     body = {
         "model": model,
         "reasoning_effort": "none",
+        "max_completion_tokens": 750,
         "stream": True,
         "stream_options": {"include_usage": True},
         "messages": [
@@ -6234,11 +6277,39 @@ async def stream_commentary_llm(
         ],
     }
 
-    marker = _PATCH_DELIMITER
-    keep_tail = len(marker) - 1
+    keep_tail = 48
     pending = ""
     found_marker = False
+    emitted_chars = 0
     full_chunks: list[str] = []
+
+    async def _handle_delta(delta: str) -> None:
+        nonlocal pending, found_marker, emitted_chars
+        full_chunks.append(delta)
+        if found_marker:
+            return
+        pending += delta
+        m_bound = _PATCH_BOUNDARY_RE.search(pending)
+        if m_bound:
+            before = pending[: m_bound.start()]
+            rem = max(0, _MAX_CHAT_DELTA_CHARS - emitted_chars)
+            if before and rem > 0 and on_chat_delta:
+                clip = before[:rem]
+                emitted_chars += len(clip)
+                await on_chat_delta(clip)
+            pending = ""
+            found_marker = True
+        elif len(pending) > keep_tail:
+            emit = pending[:-keep_tail]
+            pending = pending[-keep_tail:]
+            rem = max(0, _MAX_CHAT_DELTA_CHARS - emitted_chars)
+            if emit and rem > 0 and on_chat_delta:
+                clip = emit[:rem]
+                emitted_chars += len(clip)
+                await on_chat_delta(clip)
+            if emitted_chars >= _MAX_CHAT_DELTA_CHARS:
+                pending = ""
+                found_marker = True
 
     try:
         async with httpx.AsyncClient(timeout=max(float(dec.get("timeoutSeconds") or 10), 15.0)) as client:
@@ -6252,12 +6323,14 @@ async def stream_commentary_llm(
                     if getattr(resp, "status_code", 200) == 400:
                         err_b = await resp.aread()
                         err_low = err_b.decode("utf-8", errors="ignore").lower()
-                        if "reasoning" in err_low or "stream_options" in err_low:
+                        if "reasoning" in err_low or "stream_options" in err_low or "max_completion_tokens" in err_low:
                             drop_keys = set()
                             if "reasoning" in err_low:
                                 drop_keys.add("reasoning_effort")
                             if "stream_options" in err_low:
                                 drop_keys.add("stream_options")
+                            if "max_completion_tokens" in err_low:
+                                drop_keys.add("max_completion_tokens")
                             body_no_r = {k: v for k, v in body.items() if k not in drop_keys}
                             async with client.stream(
                                 "POST",
@@ -6279,22 +6352,8 @@ async def stream_commentary_llm(
                                     if isinstance(ev.get("usage"), dict) and stream_meta is not None:
                                         stream_meta["usage"] = ev["usage"]
                                     delta = (((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
-                                    if not delta:
-                                        continue
-                                    full_chunks.append(delta)
-                                    if not found_marker:
-                                        pending += delta
-                                        if marker in pending:
-                                            before, _after = pending.split(marker, 1)
-                                            if before and on_chat_delta:
-                                                await on_chat_delta(before)
-                                            pending = ""
-                                            found_marker = True
-                                        elif len(pending) > keep_tail:
-                                            emit = pending[:-keep_tail]
-                                            pending = pending[-keep_tail:]
-                                            if emit and on_chat_delta:
-                                                await on_chat_delta(emit)
+                                    if delta:
+                                        await _handle_delta(delta)
                         else:
                             resp.raise_for_status()
                     else:
@@ -6314,22 +6373,8 @@ async def stream_commentary_llm(
                                 if isinstance(ev.get("usage"), dict) and stream_meta is not None:
                                     stream_meta["usage"] = ev["usage"]
                                 delta = (((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
-                                if not delta:
-                                    continue
-                                full_chunks.append(delta)
-                                if not found_marker:
-                                    pending += delta
-                                    if marker in pending:
-                                        before, _after = pending.split(marker, 1)
-                                        if before and on_chat_delta:
-                                            await on_chat_delta(before)
-                                        pending = ""
-                                        found_marker = True
-                                    elif len(pending) > keep_tail:
-                                        emit = pending[:-keep_tail]
-                                        pending = pending[-keep_tail:]
-                                        if emit and on_chat_delta:
-                                            await on_chat_delta(emit)
+                                if delta:
+                                    await _handle_delta(delta)
                         else:
                             raw_b = await resp.aread()
                             data = json.loads(raw_b.decode("utf-8"))
@@ -6349,9 +6394,13 @@ async def stream_commentary_llm(
     except (httpx.HTTPError, ValueError, KeyError, IndexError):
         return None, None
 
-    if not found_marker and pending.strip() and not pending.lstrip().startswith("{"):
-        if on_chat_delta:
-            await on_chat_delta(pending)
+    if not found_marker and pending.strip():
+        m_tail = _PATCH_BOUNDARY_RE.search(pending)
+        tail_prose = pending[: m_tail.start()] if m_tail else pending
+        if tail_prose.strip() and not tail_prose.lstrip().startswith(("{", "```")):
+            rem = max(0, _MAX_CHAT_DELTA_CHARS - emitted_chars)
+            if rem > 0 and on_chat_delta:
+                await on_chat_delta(tail_prose[:rem])
 
     prose, patch = _parse_commentary_response("".join(full_chunks))
     if not prose and patch is None:
@@ -6390,11 +6439,12 @@ async def fetch_commentary_patch_llm(
         "crm_context": session_state.get("crmContext"),
         "conversation_history": (session_state.get("conversationHistory") or [])[-4:],
         "lg_candidates": build_llm_product_context(products, competitor=competitor),
-        "competitor_reference": competitor,
+        "competitor_reference": _compact_competitor_context(competitor),
     }
     body = {
         "model": model,
         "reasoning_effort": "none",
+        "max_completion_tokens": 750,
         "messages": [
             {"role": "system", "content": _COMMENTARY_SYSTEM},
             {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},

@@ -608,4 +608,9 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   assert.match(catalogSrc, /hasDoorSwing/);
   assert.match(catalogSrc, /CAD Outer Dimensions Not Listed in SQLite/);
   assert.match(catalogSrc, /DOOR-SWING CLEARANCE NOT LISTED IN SQLITE/);
+  assert.match(catalogSrc, /count-4/);
+  assert.match(catalogSrc, /min-width:\s*fit-content/);
+  assert.match(css, /\.uc7-header-controls\s*\{[\s\S]*?flex-shrink:\s*1/);
+  const presetSrc = await readFile(new URL('../public/uc7-a2ui-presets.mjs', import.meta.url), 'utf8');
+  assert.match(presetSrc, /Max Price \(USD\) · \$/);
 });

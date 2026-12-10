@@ -2260,3 +2260,95 @@ def test_oci_audit_missing_field_guards_capex_specs_json_and_deep_inspector():
     insp_comps = insp_surf[2]["updateComponents"]["components"]
     assert any(c["id"] == "inspClearanceDiagram" and c["component"] == "ClearanceFitDiagram" for c in insp_comps)
     assert any(c["id"] == "inspComplianceCallout" and c["component"] == "ComplianceCallout" for c in insp_comps)
+
+
+def test_clearance_plural_compact_competitor_and_chat_delta_json_leak_guard(monkeypatch):
+    uc7 = _load_uc7_module()
+    products, _ = uc7._builtin_dataset()
+    fridge = next(p for p in products if p["category"] == "Refrigeration")
+
+    # 1. Plural 'clearances' must resolve CLEARANCE_SVG even when Decision-1 returns visual_widget=NONE
+    bp_plural = uc7._resolve_ui_blueprint(
+        {"intent": "inspect"},
+        {"items": [fridge]},
+        None,
+        {"answers": {"ui_template": {"choice": "DEEP_INSPECTOR", "confidence": 0.99}, "visual_widget": {"choice": "NONE", "confidence": 0.6}}},
+        f"Show full specs, clearances, and 2026 rebates for {fridge['sku']}",
+    )
+    assert bp_plural["template"] == "DEEP_INSPECTOR"
+    assert bp_plural["widget"] == "CLEARANCE_SVG"
+
+    # 2. _compact_competitor_context strips raw specs_json/filters_json blobs
+    slim_comp = uc7._compact_competitor_context({
+        "sku": "GNE27JYMFS",
+        "brand_name": "GE",
+        "name": "GE 27 cu. ft. French Door",
+        "msrp_usd": 2499.0,
+        "width_in": 35.75,
+        "specs_json": json.dumps([{"spec": "Total Capacity", "value": "27.0 cu. ft."}, {"spec": "Annual Energy Consumption", "value": "680 kWh"}]),
+        "filters_json": '["big_blob"]',
+    })
+    assert slim_comp is not None
+    assert "specs_json" not in slim_comp and "filters_json" not in slim_comp
+    assert slim_comp["cubic_feet"] == 27.0
+    assert slim_comp["energy_kwh_yr"] == 680.0
+
+    # 3. Missing delimiter with JSON body must never leak JSON into chat_delta and still parse patch
+    no_delim_chunks = [
+        "LG matches GE GNE27JYMFS at 35.75 in width. ",
+        "\n{\"eyebrow\":\"CROSSWALK\",\"title\":\"Clean Patch\",\"subtitle\":\"Parsed without delimiter\",\"productNotes\":[],\"nextSteps\":[]}",
+    ]
+
+    class _NoDelimResp:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            for c in no_delim_chunks:
+                yield f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}"
+            yield "data: [DONE]"
+
+    class _NoDelimCtx:
+        async def __aenter__(self):
+            return _NoDelimResp()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _NoDelimClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        def stream(self, method, url, headers=None, json=None):
+            assert json.get("max_completion_tokens") == 750
+            return _NoDelimCtx()
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _NoDelimClient)
+    streamed_deltas = []
+
+    async def _cap(d):
+        streamed_deltas.append(d)
+
+    prose, patch = asyncio.run(uc7.stream_commentary_llm(
+        {"decisionLlm": {"apiKey": "k", "endpoint": "https://frproject.openai.azure.com/openai/v1", "slotModel": "gpt-5.4-mini"}},
+        "Compare GE GNE27JYMFS",
+        [fridge],
+        slim_comp,
+        {"template": "CROSSWALK_SPLIT", "surfaceType": "Competitor Crosswalk"},
+        {},
+        on_chat_delta=_cap,
+    ))
+    joined = "".join(streamed_deltas)
+    assert "{" not in joined
+    assert "eyebrow" not in joined
+    assert "LG matches GE GNE27JYMFS" in joined
+    assert isinstance(patch, dict) and patch["title"] == "Clean Patch"
