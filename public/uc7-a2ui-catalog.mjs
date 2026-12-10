@@ -179,7 +179,7 @@ class LgSectionHeader extends A2uiLitElement {
         background: #FFFFFF;
         border: 1px solid #E7E5E4;
         border-radius: 12px;
-        padding: 20px 22px;
+        padding: 16px 20px;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         display: flex;
         justify-content: space-between;
@@ -742,6 +742,7 @@ class LgComparisonMatrix extends A2uiLitElement {
       table {
         width: 100%;
         border-collapse: collapse;
+        table-layout: fixed;
         min-width: 620px;
       }
       th, td {
@@ -809,10 +810,14 @@ class LgComparisonMatrix extends A2uiLitElement {
         font-weight: 600;
         line-height: 18px;
         color: #0F172A;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .val-cell {
         color: #0F172A;
         font-weight: 500;
+        overflow-wrap: break-word;
+        word-break: break-word;
       }
       .val-cell.winner {
         background: #ECFDF5;
@@ -838,6 +843,10 @@ class LgComparisonMatrix extends A2uiLitElement {
         ` : ''}
         <div class="scroll">
           <table>
+            <colgroup>
+              <col style="width:165px" />
+              ${models.map(() => litHtml`<col />`)}
+            </colgroup>
             <thead>
               <tr>
                 <th class="col-spec">Specification</th>
@@ -933,6 +942,28 @@ class LgInteractivePromptGrid extends A2uiLitElement {
         grid-template-columns: repeat(auto-fit, minmax(230px, 1fr));
         gap: 10px;
       }
+      .grid.count-3 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      .grid.count-4 {
+        grid-template-columns: repeat(2, minmax(0, 1fr));
+      }
+      .grid.count-6 {
+        grid-template-columns: repeat(3, minmax(0, 1fr));
+      }
+      @media (max-width: 960px) {
+        .grid.count-3,
+        .grid.count-6 {
+          grid-template-columns: repeat(2, minmax(0, 1fr));
+        }
+      }
+      @media (max-width: 640px) {
+        .grid.count-3,
+        .grid.count-4,
+        .grid.count-6 {
+          grid-template-columns: 1fr;
+        }
+      }
       .tile {
         text-align: left;
         background: #FFFFFF;
@@ -993,7 +1024,7 @@ class LgInteractivePromptGrid extends A2uiLitElement {
             ${p.subtitle ? litHtml`<span>${p.subtitle}</span>` : ''}
           </div>
         ` : ''}
-        <div class="grid">
+        <div class="grid ${`count-${items.length}`}">
           ${items.map((item) => litHtml`
             <button type="button" class="tile" @click=${() => dispatchCustomAction(this, item)}>
               <div class="tile-top">
@@ -1024,7 +1055,7 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
         overflow: hidden;
       }
       .hdr {
-        padding: 16px 20px;
+        padding: 13px 18px;
         border-bottom: 1px solid #E7E5E4;
         display: flex;
         justify-content: space-between;
@@ -1054,10 +1085,10 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
       }
       .pane {
         min-width: 0;
-        padding: 16px 18px;
+        padding: 13px 16px;
         display: flex;
         flex-direction: column;
-        gap: 12px;
+        gap: 10px;
       }
       .pane.baseline {
         background: #FAF9F6;
@@ -1149,6 +1180,14 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
       }
       .pane.upgrade .spec-box {
         background: #FAF9F6;
+      }
+      .spec-box.is-advantage,
+      .pane.upgrade .spec-box.is-advantage {
+        background: #ECFDF5;
+        border-color: #A7F3D0;
+      }
+      .spec-box.is-advantage .sb-val {
+        color: #047857;
       }
       .sb-lbl {
         font-size: 10.5px;
@@ -1287,12 +1326,35 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
               ${lg.streetLowLabel ? litHtml`<span class="badge emerald">${lg.streetLowLabel}</span>` : ''}
             </div>
             <div class="spec-boxes">
-              ${(Array.isArray(lg.specs) ? lg.specs : []).map((sp) => litHtml`
-                <div class="spec-box">
-                  <div class="sb-lbl">${sp?.label || ''}</div>
-                  <div class="sb-val">${sp?.value || '—'}</div>
-                </div>
-              `)}
+              ${(Array.isArray(lg.specs) ? lg.specs : []).map((sp) => {
+                const compSpecs = Array.isArray(comp.specs) ? comp.specs : [];
+                const lbl = String(sp?.label || '').trim().toLowerCase();
+                const compMatch = compSpecs.find((c) => String(c?.label || '').trim().toLowerCase() === lbl);
+                const lgRaw = String(sp?.value || '');
+                const compRaw = String(compMatch?.value || '');
+                let isAdvantage = Boolean(sp?.advantage);
+                if (!isAdvantage && compMatch) {
+                  if (lbl.includes('energy star')) {
+                    isAdvantage = lgRaw.toLowerCase().includes('certified') && !compRaw.toLowerCase().includes('certified');
+                  } else {
+                    const lgNum = parseFloat(lgRaw);
+                    const compNum = parseFloat(compRaw);
+                    if (Number.isFinite(lgNum) && Number.isFinite(compNum)) {
+                      if (lbl.includes('noise') || lbl.includes('dba') || lbl.includes('energy') || lbl.includes('kwh')) {
+                        isAdvantage = lgNum < compNum;
+                      } else if (lbl.includes('capacity') || lbl.includes('ft')) {
+                        isAdvantage = lgNum > compNum;
+                      }
+                    }
+                  }
+                }
+                return litHtml`
+                  <div class="spec-box ${isAdvantage ? 'is-advantage' : ''}">
+                    <div class="sb-lbl">${sp?.label || ''}</div>
+                    <div class="sb-val">${sp?.value || '—'}</div>
+                  </div>
+                `;
+              })}
             </div>
           </div>
         </div>
@@ -1745,7 +1807,7 @@ class LgComplianceCallout extends A2uiLitElement {
         border: 1px solid #E7E5E4;
         border-left: 4px solid #1D4ED8;
         border-radius: 12px;
-        padding: 14px 18px;
+        padding: 11px 16px;
         box-shadow: 0 1px 2px rgba(15, 23, 42, 0.04);
         display: flex;
         flex-wrap: wrap;

@@ -519,8 +519,13 @@
 
           <div class="uc7-workspace">
             <aside class="uc7-chat-pane" aria-label="AI Procurement Assistant">
-              <div class="uc7-chat-scroll">
-                <div class="uc7-chat-feed" id="uc7-chatFeed" aria-live="polite"></div>
+              <div class="uc7-chat-scroll-wrap">
+                <div class="uc7-chat-scroll" id="uc7-chatScroll">
+                  <div class="uc7-chat-feed" id="uc7-chatFeed" aria-live="polite"></div>
+                </div>
+                <button type="button" class="uc7-scroll-bottom-btn" id="uc7-scrollBottomBtn" hidden aria-label="Scroll to latest message" title="Jump to latest message">
+                  <span aria-hidden="true">↓</span>
+                </button>
               </div>
 
               <div class="uc7-chat-dock">
@@ -549,10 +554,24 @@
                 <div class="uc7-stream-left">
                   <span class="uc7-stream-dot" aria-hidden="true"></span>
                   <span class="uc7-turn-type-badge" id="uc7-turnTypeBadge">Concierge</span>
+                  <div class="uc7-stage-pills" id="uc7-stagePills" hidden aria-hidden="true">
+                    <span class="uc7-stage-pill" data-uc7-stage="routing">1. Routing</span>
+                    <span class="uc7-stage-pill" data-uc7-stage="scaffold">2. Grounding</span>
+                    <span class="uc7-stage-pill" data-uc7-stage="composing">3. Brief</span>
+                  </div>
                   <span class="uc7-stream-text" id="uc7-streamText">Interactive LG B2B workspace ready</span>
                 </div>
                 <div class="uc7-stream-right">
                   <span class="uc7-stream-meta" id="uc7-streamMeta">0 blocks</span>
+                  <span class="uc7-ribbon-sep" aria-hidden="true"></span>
+                  <button type="button" class="uc7-ribbon-action-btn" id="uc7-copyEmailBtn" aria-label="Copy for Email" title="Copy current UI as Gmail/Outlook-safe HTML">
+                    <span class="material-symbols-outlined" aria-hidden="true">mail</span>
+                    <span>Email</span>
+                  </button>
+                  <button type="button" class="uc7-ribbon-action-btn" id="uc7-exportHtmlBtn" aria-label="Export Quick Page" title="Export Standalone Quick Page (.html)">
+                    <span class="material-symbols-outlined" aria-hidden="true">download</span>
+                    <span>HTML</span>
+                  </button>
                   <button type="button" class="uc7-mini-stream-btn" id="uc7-streamToggleMiniBtn" title="Toggle Live A2UI Stream">&lt;/&gt;</button>
                 </div>
               </div>
@@ -560,24 +579,7 @@
               <div class="uc7-canvas-stage" id="uc7-canvasStage">
                 <div class="uc7-surface-scroll">
                   <div class="uc7-surface-inner">
-                    <div class="uc7-stream-skeleton" id="uc7-streamSkeleton" hidden aria-hidden="true">
-                      <div class="uc7-skel-card">
-                        <div class="uc7-skel-line is-short"></div>
-                        <div class="uc7-skel-line is-wide"></div>
-                        <div class="uc7-skel-line is-mid"></div>
-                      </div>
-                    </div>
-
                     <div class="uc7-surface-host a2ui-light" id="uc7-surfaceHost"></div>
-
-                    <div class="uc7-output-actions" aria-label="Export Current Workspace">
-                      <button type="button" class="uc7-icon-action-btn" id="uc7-copyEmailBtn" aria-label="Copy for Email" title="Copy current UI as Gmail/Outlook-safe HTML">
-                        <span class="material-symbols-outlined" aria-hidden="true">mail</span>
-                      </button>
-                      <button type="button" class="uc7-icon-action-btn" id="uc7-exportHtmlBtn" aria-label="Export Quick Page" title="Export Standalone Quick Page (.html)">
-                        <span class="material-symbols-outlined" aria-hidden="true">download</span>
-                      </button>
-                    </div>
                   </div>
                 </div>
 

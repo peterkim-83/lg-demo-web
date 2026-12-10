@@ -219,6 +219,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     authBtn: section.querySelector('#uc7-signInBtn'),
     promptsDisclosure: section.querySelector('#uc7-promptsDisclosure'),
     presetStrip: section.querySelector('#uc7-presetStrip'),
+    chatScroll: section.querySelector('#uc7-chatScroll') || section.querySelector('.uc7-chat-scroll'),
+    scrollBottomBtn: section.querySelector('#uc7-scrollBottomBtn'),
     chatFeed: section.querySelector('#uc7-chatFeed'),
     chatForm: section.querySelector('#uc7-chatForm'),
     chatInput: section.querySelector('#uc7-chatInput'),
@@ -226,13 +228,14 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     resetBtn: section.querySelector('#uc7-resetBtn'),
     statusLine: section.querySelector('#uc7-statusLine'),
     turnTypeBadge: section.querySelector('#uc7-turnTypeBadge'),
+    stagePillsWrap: section.querySelector('#uc7-stagePills'),
+    stagePills: section.querySelectorAll('#uc7-stagePills [data-uc7-stage]'),
     streamBanner: section.querySelector('#uc7-streamBanner'),
     streamText: section.querySelector('#uc7-streamText'),
     streamMeta: section.querySelector('#uc7-streamMeta'),
     streamToggleMiniBtn: section.querySelector('#uc7-streamToggleMiniBtn'),
     canvasStage: section.querySelector('#uc7-canvasStage'),
     surfaceHost: section.querySelector('#uc7-surfaceHost'),
-    streamSkeleton: section.querySelector('#uc7-streamSkeleton'),
     copyEmailBtn: section.querySelector('#uc7-copyEmailBtn'),
     exportHtmlBtn: section.querySelector('#uc7-exportHtmlBtn'),
     inspectorToggleBtn: section.querySelector('#uc7-inspectorToggleBtn'),
@@ -260,7 +263,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     latestComponentsMap: new Map(),
     authClient: null,
     user: null,
-    activeSurface: null
+    activeSurface: null,
+    chatPinnedToBottom: true
   };
 
   const localEngine = createUc7LocalEngine();
@@ -381,14 +385,79 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     renderInspector();
   }
 
+  function isChatNearBottom() {
+    if (!dom.chatScroll) return true;
+    const dist = dom.chatScroll.scrollHeight - dom.chatScroll.scrollTop - dom.chatScroll.clientHeight;
+    return dist <= 48;
+  }
+
+  function updateScrollBottomBtn() {
+    if (!dom.scrollBottomBtn || !dom.chatScroll) return;
+    const hasOverflow = dom.chatScroll.scrollHeight > dom.chatScroll.clientHeight + 24;
+    dom.scrollBottomBtn.hidden = !hasOverflow || state.chatPinnedToBottom;
+  }
+
+  function scrollChatToBottom({ force = false, smooth = false } = {}) {
+    if (!dom.chatScroll) return;
+    if (force) state.chatPinnedToBottom = true;
+    if (!force && !state.chatPinnedToBottom) {
+      updateScrollBottomBtn();
+      return;
+    }
+    const apply = () => {
+      if (!dom.chatScroll) return;
+      if (smooth && typeof dom.chatScroll.scrollTo === 'function') {
+        dom.chatScroll.scrollTo({ top: dom.chatScroll.scrollHeight, behavior: 'smooth' });
+      } else {
+        dom.chatScroll.scrollTop = dom.chatScroll.scrollHeight;
+      }
+      updateScrollBottomBtn();
+    };
+    apply();
+    if (typeof requestAnimationFrame === 'function') requestAnimationFrame(apply);
+  }
+
+  function clearEmptyStarters() {
+    dom.chatFeed?.querySelector('#uc7-emptyStarters')?.remove();
+  }
+
+  dom.chatScroll?.addEventListener('scroll', () => {
+    state.chatPinnedToBottom = isChatNearBottom();
+    updateScrollBottomBtn();
+  }, { passive: true });
+
+  dom.scrollBottomBtn?.addEventListener('click', () => {
+    scrollChatToBottom({ force: true, smooth: true });
+  });
+
+  function setPipelinePhase(phase = 'idle') {
+    if (!dom.stagePillsWrap) return;
+    const order = ['routing', 'scaffold', 'composing'];
+    if (phase === 'idle' || phase === 'done') {
+      dom.stagePillsWrap.hidden = true;
+      dom.stagePills?.forEach((el) => el.classList.remove('is-active', 'is-done'));
+      return;
+    }
+    dom.stagePillsWrap.hidden = false;
+    const activeIdx = Math.max(0, order.indexOf(phase));
+    dom.stagePills?.forEach((el) => {
+      const idx = order.indexOf(el.dataset.uc7Stage || '');
+      el.classList.toggle('is-done', idx >= 0 && idx < activeIdx);
+      el.classList.toggle('is-active', idx === activeIdx);
+    });
+  }
+
   function showStreamBanner(text, meta = '', isStreaming = true) {
     if (!dom.streamBanner) return;
     dom.streamBanner.hidden = false;
     dom.streamBanner.classList.toggle('is-streaming', Boolean(isStreaming));
     if (dom.streamText) dom.streamText.textContent = text;
     if (dom.streamMeta) dom.streamMeta.textContent = meta;
-    if (dom.streamSkeleton) dom.streamSkeleton.hidden = !isStreaming;
     dom.surfaceHost?.classList.toggle('is-streaming', Boolean(isStreaming));
+    if (!isStreaming) {
+      dom.surfaceHost?.classList.remove('is-pending-hydration');
+      setPipelinePhase('done');
+    }
   }
 
   function finishStreamBanner(text, meta = '') {
@@ -397,6 +466,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
 
   function createStreamingChatBubble() {
     if (!dom.chatFeed) return null;
+    clearEmptyStarters();
     const item = document.createElement('div');
     item.className = 'uc7-msg uc7-msg-assistant is-streaming-chat';
     const bubble = document.createElement('div');
@@ -405,7 +475,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     bubble.appendChild(body);
     item.appendChild(bubble);
     dom.chatFeed.appendChild(item);
-    dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+    scrollChatToBottom();
     return { item, body };
   }
 
@@ -421,11 +491,12 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       tag.textContent = badge;
       ref.item.insertBefore(tag, ref.item.firstChild);
     }
-    if (dom.chatFeed) dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+    scrollChatToBottom();
   }
 
   function appendChatMessage(role, text, badge = '') {
     if (!dom.chatFeed) return;
+    clearEmptyStarters();
     const item = document.createElement('div');
     item.className = `uc7-msg uc7-msg-${role}`;
 
@@ -450,7 +521,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       item.appendChild(tag);
     }
     dom.chatFeed.appendChild(item);
-    dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+    scrollChatToBottom({ force: role === 'user' });
   }
 
   function getLiveSurfaceSnapshot() {
@@ -609,7 +680,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         const res = action ? localEngine.handleAction(action) : localEngine.handlePrompt(message);
         updateTurnType(res.stage, res.surfaceType);
         applyA2uiMessages(res.a2ui_messages);
-        if (dom.streamSkeleton) dom.streamSkeleton.hidden = true;
+        dom.surfaceHost?.classList.remove('is-pending-hydration');
         appendStreamLogLine(`[local] ${res.stage} (${res.surfaceType || res.stage}) · ${state.latestComponentsMap.size} blocks`);
         appendChatMessage('assistant', res.reply, res.dataSource);
         setStatus(`Local Preset · ${res.dataSource}`);
@@ -621,6 +692,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         }
         const reasoningEffort = 'none';
         setStatus('Streaming from OCI FastAPI (Decision-1 + gpt-5.4-mini)...');
+        dom.surfaceHost?.classList.add('is-pending-hydration');
+        setPipelinePhase('routing');
         showStreamBanner('Routing intent with Decision-1 & querying SQLite...', 'SSE', true);
         appendStreamLogLine('> POST /uc7/a2ui/turn');
         let streamedReply = null;
@@ -639,33 +712,43 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               if (ev.data.stage || ev.data.surfaceType) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
+              if (ev.data.stage === 'routing') setPipelinePhase('routing');
               showStreamBanner(ev.data.message, `${state.latestComponentsMap.size || 0} blocks`, true);
               appendStreamLogLine(`[status] ${ev.data.message}`);
             } else if (ev.event === 'stream_progress') {
               const chars = Number(ev.data?.chars || 0);
               const label = ev.data?.message || 'Generating UI components...';
+              setPipelinePhase('composing');
               showStreamBanner(label, chars > 0 ? `${chars} chars` : 'streaming', true);
             } else if (ev.event === 'stream_block') {
               if (ev.data?.surfaceType && ev.data.surfaceType !== 'Concierge') {
                 updateTurnType(ev.data.stage || state.stage, ev.data.surfaceType);
               }
-              if (ev.data?.kind === 'blueprint') {
+              if (ev.data?.kind === 'scaffold') {
+                setPipelinePhase('scaffold');
+                appendStreamLogLine(
+                  `[Phase 1A Scaffold] template=${ev.data.template} widget=${ev.data.widget || 'NONE'}`
+                  + (ev.data.decision_ms ? ` (${ev.data.decision_ms}ms)` : '')
+                );
+              } else if (ev.data?.kind === 'blueprint') {
+                setPipelinePhase('composing');
                 const t = ev.data.timings_ms || {};
                 appendStreamLogLine(
-                  `[Decision-1] blueprint=${ev.data.template} widget=${ev.data.widget || 'NONE'}`
-                  + (t.decision_ms ? ` (decision=${t.decision_ms}ms, sqlite=${t.sqlite_ms}ms)` : '')
+                  `[Phase 1B Hydrated] blueprint=${ev.data.template} widget=${ev.data.widget || 'NONE'}`
+                  + (t.decision_ms ? ` (decision=${t.decision_ms}ms, slot=${t.slot_ms ?? '-'}ms, sqlite=${t.sqlite_ms}ms)` : '')
                 );
               } else if (ev.data?.component) {
                 const blockLabel = ev.data.id || (ev.data.blockIndex ? `#${ev.data.blockIndex}` : 'block');
                 appendStreamLogLine(`+ ${ev.data.component}(${blockLabel})`);
               }
             } else if (ev.event === 'chat_delta' && typeof ev.data?.delta === 'string') {
+              setPipelinePhase('composing');
               if (!streamingBubble) {
                 streamingBubble = createStreamingChatBubble();
               }
               if (streamingBubble) {
                 streamingBubble.body.textContent += ev.data.delta;
-                if (dom.chatFeed) dom.chatFeed.scrollTop = dom.chatFeed.scrollHeight;
+                scrollChatToBottom();
               }
             } else if (ev.event === 'reply') {
               streamedReply = ev.data;
@@ -692,7 +775,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
                 }
               }
             } else if (ev.event === 'a2ui_message') {
-              if (dom.streamSkeleton) dom.streamSkeleton.hidden = true;
+              dom.surfaceHost?.classList.remove('is-pending-hydration');
               applyA2uiMessages([ev.data]);
               showStreamBanner(
                 `Streaming ${state.surfaceType}...`,
@@ -728,9 +811,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       setStatus(msg, true);
       finishStreamBanner(`Error: ${msg}`, `${state.latestComponentsMap.size} blocks`);
     } finally {
-      if (dom.streamSkeleton) dom.streamSkeleton.hidden = true;
+      dom.surfaceHost?.classList.remove('is-pending-hydration', 'is-streaming');
       dom.streamBanner?.classList.remove('is-streaming');
-      dom.surfaceHost?.classList.remove('is-streaming');
+      setPipelinePhase('done');
       state.busy = false;
       if (dom.sendBtn) dom.sendBtn.disabled = false;
     }
@@ -745,7 +828,11 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       btn.className = 'uc7-preset-chip';
       btn.textContent = preset.label;
       btn.addEventListener('click', () => {
-        if (dom.chatInput) dom.chatInput.value = preset.prompt;
+        if (dom.chatInput) {
+          dom.chatInput.value = preset.prompt;
+          autoResizeChatInput();
+          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(autoResizeChatInput);
+        }
         if (dom.promptsDisclosure) dom.promptsDisclosure.open = false;
         handleTurn({ message: preset.prompt, userEcho: preset.prompt });
       });
@@ -778,11 +865,44 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
 
   function autoResizeChatInput() {
     if (!dom.chatInput) return;
-    dom.chatInput.style.height = 'auto';
-    const rawHeight = dom.chatInput.scrollHeight || 0;
-    const next = Math.min(Math.max(rawHeight, 38), 160);
+    dom.chatInput.style.height = '0px';
+    const rawHeight = (dom.chatInput.scrollHeight || 0) + 2;
+    const next = Math.min(Math.max(rawHeight, 38), 220);
     dom.chatInput.style.height = `${next}px`;
-    dom.chatInput.style.overflowY = rawHeight > 160 ? 'auto' : 'hidden';
+    dom.chatInput.style.overflowY = rawHeight > 220 ? 'auto' : 'hidden';
+  }
+
+  function renderEmptyChatStarters() {
+    if (!dom.chatFeed) return;
+    clearEmptyStarters();
+    const wrap = document.createElement('div');
+    wrap.className = 'uc7-empty-starters';
+    wrap.id = 'uc7-emptyStarters';
+    const lbl = document.createElement('div');
+    lbl.className = 'uc7-empty-starters-label';
+    lbl.textContent = 'Quick-Start Procurement Briefs';
+    wrap.appendChild(lbl);
+    [0, 1, 2, 6].forEach((idx) => {
+      const preset = UC7_PRESET_PROMPTS[idx];
+      if (!preset) return;
+      const card = document.createElement('button');
+      card.type = 'button';
+      card.className = 'uc7-starter-card';
+      const title = document.createElement('span');
+      title.className = 'uc7-starter-title';
+      title.textContent = preset.label.replace(/^\d+\.\s*/, '');
+      const copy = document.createElement('span');
+      copy.className = 'uc7-starter-prompt';
+      copy.textContent = preset.prompt;
+      card.append(title, copy);
+      card.addEventListener('click', () => {
+        clearEmptyStarters();
+        handleTurn({ message: preset.prompt, userEcho: preset.prompt });
+      });
+      wrap.appendChild(card);
+    });
+    dom.chatFeed.appendChild(wrap);
+    scrollChatToBottom({ force: true });
   }
 
   function renderConciergeHome({ clearChat = true, statusText = 'Ready · Custom A2UI v1.0 Catalog' } = {}) {
@@ -796,6 +916,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         'assistant',
         'Choose a procurement workflow on the canvas or ask any question about LG commercial specs, competitor equivalents, rebates, or USD quotes.'
       );
+      renderEmptyChatStarters();
     }
     const conciergeMsgs = buildUc7ConciergeSurface();
     updateTurnType('concierge', 'Concierge');
@@ -806,10 +927,14 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   }
 
   dom.chatInput?.addEventListener('input', autoResizeChatInput);
+  dom.chatInput?.addEventListener('change', autoResizeChatInput);
   dom.chatInput?.addEventListener('paste', () => {
     if (typeof requestAnimationFrame === 'function') requestAnimationFrame(autoResizeChatInput);
     else setTimeout(autoResizeChatInput, 0);
   });
+  if (typeof window !== 'undefined') {
+    window.addEventListener('resize', autoResizeChatInput);
+  }
   dom.chatInput?.addEventListener('keydown', (e) => {
     if (e.key === 'Enter' && !e.shiftKey && !e.isComposing) {
       e.preventDefault();

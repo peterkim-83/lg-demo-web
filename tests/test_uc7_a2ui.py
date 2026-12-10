@@ -2352,3 +2352,168 @@ def test_clearance_plural_compact_competitor_and_chat_delta_json_leak_guard(monk
     assert "eyebrow" not in joined
     assert "LG matches GE GNE27JYMFS" in joined
     assert isinstance(patch, dict) and patch["title"] == "Clean Patch"
+
+
+def test_compare_surface_missing_fields_guards():
+    uc7 = _load_uc7_module()
+    products, _ = uc7._builtin_dataset()
+    incomplete_a = {
+        **products[0],
+        "sku": "LRSXC-TEST1",
+        "width_in": None,
+        "door_open_width_in": None,
+        "energy_kwh_yr": None,
+        "certifications": [{"name": ""}, {"name": "   "}],
+    }
+    incomplete_b = {
+        **products[1],
+        "sku": "CBIH-TEST2",
+        "width_in": 30.69,
+        "door_open_width_in": None,
+        "energy_kwh_yr": None,
+        "certifications": [],
+    }
+    msgs = uc7.build_compare_surface([incomplete_a, incomplete_b])
+    ok, err = uc7.validate_a2ui_v1_messages(msgs)
+    assert ok, err
+    raw = json.dumps(msgs)
+    assert "0 kWh/yr" not in raw
+    assert "· · ·" not in raw
+    assert '-" W' not in raw
+    assert '-" Door' not in raw
+
+    matrix = next(c for c in msgs[2]["updateComponents"]["components"] if c["id"] == "cmpMatrix")
+    rows = {r["label"]: r for r in matrix["rows"]}
+    assert rows["Width & 90° Door Swing"]["values"] == ["Verify Spec PDF", '30.69" W']
+    assert "highlightIndex" not in rows["Width & 90° Door Swing"]
+    assert rows["Annual Energy Draw"]["values"] == ["Not listed", "Not listed"]
+    assert "highlightIndex" not in rows["Annual Energy Draw"]
+    assert rows["Certifications"]["values"] == ["Standard Commercial", "Standard Commercial"]
+
+
+def test_true_3phase_progressive_hydration_scaffold_order(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({
+            "llm": {"apiKey": ""},
+            "decisionLlm": {
+                "endpoint": "https://frproject.openai.azure.com/openai/v1",
+                "model": "Decision-1",
+                "slotModel": "gpt-5.4-mini",
+                "apiKey": "dec-test-key",
+            },
+            "sqlitePath": str(db_path),
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+    products, _ = uc7._builtin_dataset()
+    lead_sku = next(p["sku"] for p in products if p["category"] == "Refrigeration")
+
+    patch_json = json.dumps({
+        "eyebrow": "3-PHASE TEST BRIEF",
+        "title": "3-Phase Hydrated TCO Verified",
+        "subtitle": "Executive commentary hydrated via third phase.",
+        "productNotes": [{"sku": lead_sku, "note": "Hydrated in Phase 1B and patched in Phase 2."}],
+        "nextSteps": [{"title": "Configure Quote", "description": "Open fleet quote", "badge": "Quote", "actionName": "select_product", "sku": lead_sku}],
+    })
+
+    class _StreamResp:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            yield f"data: {json.dumps({'choices': [{'delta': {'content': '3-phase fleet summary.\\n---A2UI_PATCH---\\n'}}]})}"
+            yield f"data: {json.dumps({'choices': [{'delta': {'content': patch_json}}]})}"
+            yield "data: [DONE]"
+
+    class _StreamCtx:
+        async def __aenter__(self):
+            return _StreamResp()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _ThreePhaseAsyncClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/systemone"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "answers": {
+                            "scope_status": {"choice": "IN_SCOPE", "confidence": 0.99},
+                            "ui_template": {"choice": "TCO_SIMULATOR", "confidence": 0.96},
+                            "visual_widget": {"choice": "TCO_CHART", "confidence": 0.94},
+                            "primary_category": {"choice": "Refrigeration", "confidence": 0.95},
+                            "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.97},
+                            "next_narrowing_axis": {"choice": "BUDGET_AND_VOLUME", "confidence": 0.90},
+                        }
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            # Simulate slot extractor taking slightly longer than Decision-1
+            await asyncio.sleep(0.08)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{
+                        "message": {
+                            "content": __import__("json").dumps({
+                                "intent": "recommend",
+                                "categories": ["Refrigeration"],
+                                "energy_star": True,
+                                "units": 20,
+                            })
+                        }
+                    }]
+                },
+                request=httpx.Request("POST", url),
+            )
+
+        def stream(self, method, url, headers=None, json=None):
+            return _StreamCtx()
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _ThreePhaseAsyncClient)
+
+    req = uc7.Uc7TurnRequest(message="Analyze 5-year TCO for 20 ENERGY STAR refrigerators", stream=True)
+    sse_resp = asyncio.run(uc7.uc7_turn(req, _DummyRequest("text/event-stream"), _user={}))
+
+    async def _collect():
+        out = []
+        async for chunk in sse_resp.body_iterator:
+            for block in chunk.strip().split("\n\n"):
+                lines = block.splitlines()
+                ev = next((l[6:].strip() for l in lines if l.startswith("event:")), "")
+                dt = next((l[5:].strip() for l in lines if l.startswith("data:")), "{}")
+                out.append((ev, json.loads(dt)))
+        return out
+
+    events = asyncio.run(_collect())
+    scaffold_idx = next(i for i, (ev, dt) in enumerate(events) if ev == "stream_block" and dt.get("kind") == "scaffold")
+    blueprint_idx = next(i for i, (ev, dt) in enumerate(events) if ev == "stream_block" and dt.get("kind") == "blueprint")
+    first_delta_idx = next(i for i, (ev, _) in enumerate(events) if ev == "chat_delta")
+    reply_idx = next(i for i, (ev, _) in enumerate(events) if ev == "reply")
+    done_idx = next(i for i, (ev, _) in enumerate(events) if ev == "done")
+    assert 0 < scaffold_idx < blueprint_idx < first_delta_idx < reply_idx < done_idx
+
+    a2ui_msgs = [dt for ev, dt in events if ev == "a2ui_message"]
+    assert sum(1 for m in a2ui_msgs if "createSurface" in m) == 1
+    assert sum(1 for m in a2ui_msgs if "updateComponents" in m) == 3
+    assert events[done_idx][1]["count"] == len(a2ui_msgs)

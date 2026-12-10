@@ -1766,7 +1766,7 @@ export function buildUc7DiscoverySurface(products, criteria = {}, competitor = n
     extraVisualBlocks.push({
       id: 'complianceCallout',
       component: 'ComplianceCallout',
-      title: '2026 Commercial Crosswalk & Compliance Verified',
+      title: '2026 Commercial Crosswalk & Compliance',
       message: `Equivalent LG commercial candidates matched to ${competitor.brand_name} ${competitor.sku} using verified dimensions and USD list pricing.`,
       badge: 'Crosswalk Verified',
       tone: 'positive',

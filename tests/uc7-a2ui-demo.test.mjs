@@ -328,10 +328,12 @@ test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fol
   assert.match(html, /id="uc7-adminUnfoldBtn"/);
   assert.equal(html.includes('id="uc7-reasoningSelect"'), false);
   assert.match(html, /id="uc7-turnTypeBadge"/);
-  assert.match(html, /id="uc7-streamSkeleton"/);
+  assert.equal(html.includes('id="uc7-streamSkeleton"'), false);
+  assert.match(html, /id="uc7-stagePills"/);
+  assert.match(html, /id="uc7-scrollBottomBtn"/);
+  assert.match(html, /id="uc7-chatScroll"/);
   assert.match(html, /id="uc7-liveSkulyticsCheck"/);
-  assert.match(html, /id="uc7-copyEmailBtn"/);
-  assert.match(html, /id="uc7-exportHtmlBtn"/);
+  assert.match(html, /id="uc7-streamBanner"[\s\S]*?id="uc7-copyEmailBtn"[\s\S]*?id="uc7-exportHtmlBtn"/);
   assert.match(html, /id="uc7-promptsDisclosure"/);
   assert.match(html, /id="uc7-streamBanner"/);
   assert.match(html, /Material\+Symbols\+Outlined/);
@@ -518,8 +520,10 @@ test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream
   assert.match(html, /<button[^>]*id="uc7-sendBtn"[^>]*>[\s\S]*?<svg[^>]*class="uc7-send-icon"/);
   assert.match(css, /--uc7-chat-width:\s*clamp\(390px/);
   assert.match(css, /#view-uc7\.is-inspector-open\s*\{[\s\S]*?--uc7-chat-width:\s*clamp\(320px/);
-  assert.match(css, /--uc7-canvas-max-width:\s*1280px/);
+  assert.match(css, /--uc7-canvas-max-width:\s*1380px/);
   assert.match(demoSrc, /autoResizeChatInput/);
+  assert.match(demoSrc, /uc7-empty-starters/);
+  assert.match(demoSrc, /scrollChatToBottom/);
   assert.match(demoSrc, /renderConciergeHome/);
   assert.match(demoSrc, /is-inspector-open/);
 
@@ -609,13 +613,19 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   assert.match(catalogSrc, /CAD Outer Dimensions Not Listed in SQLite/);
   assert.match(catalogSrc, /DOOR-SWING CLEARANCE NOT LISTED IN SQLITE/);
   assert.match(catalogSrc, /count-4/);
+  assert.match(catalogSrc, /count-6/);
+  assert.match(catalogSrc, /table-layout:\s*fixed/);
+  assert.match(catalogSrc, /<colgroup>/);
+  assert.match(catalogSrc, /spec-box\.is-advantage/);
   assert.match(catalogSrc, /min-width:\s*fit-content/);
   assert.match(catalogSrc, /\.tile-top\s*\{[\s\S]*?align-items:\s*flex-start/);
   assert.match(catalogSrc, /\.pane-pricing\s*\{/);
   assert.match(catalogSrc, /\.spec-boxes\s*\{[\s\S]*?margin-top:\s*auto/);
   assert.match(css, /\.uc7-header-controls\s*\{[\s\S]*?flex-shrink:\s*1/);
+  assert.match(css, /a2ui-card:has\(a2ui-basic-choicepicker\)/);
   assert.doesNotMatch(css, /#view-uc7\s+a2ui-surface\s+img\b/);
   assert.match(css, /#view-uc7\s+a2ui-surface\s+a2ui-basic-image\s+img\b/);
   const presetSrc = await readFile(new URL('../public/uc7-a2ui-presets.mjs', import.meta.url), 'utf8');
   assert.match(presetSrc, /Max Price \(USD\) · \$/);
+  assert.doesNotMatch(presetSrc, /2026 Commercial Crosswalk & Compliance Verified/);
 });

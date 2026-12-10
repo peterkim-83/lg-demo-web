@@ -3259,10 +3259,12 @@ def build_compare_surface(products: list[dict[str, Any]], surface_id: str = DEFA
     if not top:
         return build_discovery_surface(products, {}, None, surface_id)
 
-    energies = [float(p.get("energy_kwh_yr") or 9999) for p in top]
-    best_energy_idx = energies.index(min(energies)) if energies else 0
-    door_widths = [float(p.get("door_open_width_in") or 999) for p in top]
-    best_door_idx = door_widths.index(min(door_widths)) if door_widths else 0
+    energies = [_pos_float(p.get("energy_kwh_yr")) for p in top]
+    valid_energies = [(idx, e) for idx, e in enumerate(energies) if e is not None]
+    best_energy_idx = min(valid_energies, key=lambda pair: pair[1])[0] if valid_energies else None
+    door_widths = [_pos_float(p.get("door_open_width_in")) for p in top]
+    valid_doors = [(idx, dw) for idx, dw in enumerate(door_widths) if dw is not None]
+    best_door_idx = min(valid_doors, key=lambda pair: pair[1])[0] if valid_doors else None
 
     models = [
         {
@@ -3276,24 +3278,57 @@ def build_compare_surface(products: list[dict[str, Any]], surface_id: str = DEFA
         for p in top
     ]
 
+    width_door_vals: list[str] = []
+    for p in top:
+        w_val = _pos_float(p.get("width_in"))
+        dw_val = _pos_float(p.get("door_open_width_in"))
+        if w_val is not None and dw_val is not None:
+            width_door_vals.append(f"{w_val:g}\" W · {dw_val:g}\" Door")
+        elif w_val is not None:
+            width_door_vals.append(f"{w_val:g}\" W")
+        elif dw_val is not None:
+            width_door_vals.append(f"{dw_val:g}\" Door (90°)")
+        else:
+            width_door_vals.append("Verify Spec PDF")
+
+    energy_vals = [f"{int(round(e))} kWh/yr" if e is not None else "Not listed" for e in energies]
+
+    cert_vals: list[str] = []
+    for p in top:
+        seen_certs: list[str] = []
+        for c in (p.get("certifications") or []):
+            if isinstance(c, dict):
+                cname = _clean_str(c.get("name") or c.get("certification") or c.get("label"))
+            else:
+                cname = _clean_str(c)
+            if cname and cname not in seen_certs:
+                seen_certs.append(cname)
+        cert_vals.append(" · ".join(seen_certs) if seen_certs else "Standard Commercial")
+
+    width_row: dict[str, Any] = {
+        "label": "Width & 90° Door Swing",
+        "values": width_door_vals,
+    }
+    if best_door_idx is not None:
+        width_row["highlightIndex"] = best_door_idx
+
+    energy_row: dict[str, Any] = {
+        "label": "Annual Energy Draw",
+        "values": energy_vals,
+    }
+    if best_energy_idx is not None:
+        energy_row["highlightIndex"] = best_energy_idx
+
     rows = [
-        {
-            "label": "Width & 90° Door Swing",
-            "values": [f"{p.get('width_in') or '-'}\" W · {p.get('door_open_width_in') or '-'}\" Door" for p in top],
-            "highlightIndex": best_door_idx,
-        },
+        width_row,
         {
             "label": "Installation Clearance",
-            "values": [p.get("clearance_text") or "Standard" for p in top],
+            "values": [_clean_str(p.get("clearance_text")) or "Standard" for p in top],
         },
-        {
-            "label": "Annual Energy Draw",
-            "values": [f"{int(p.get('energy_kwh_yr') or 0)} kWh/yr" for p in top],
-            "highlightIndex": best_energy_idx,
-        },
+        energy_row,
         {
             "label": "Certifications",
-            "values": [" · ".join(c.get("name", "") for c in (p.get("certifications") or [])) or "Standard Commercial" for p in top],
+            "values": cert_vals,
         },
         {
             "label": "2026 ThinQ Rebate",
@@ -4514,7 +4549,7 @@ def _build_compliance_callout_component(
     title = (
         "Catalog Scope & Substitution Notice"
         if criteria.get("partial_oos_terms")
-        else ("2026 Commercial Warranty & Compliance Verified" if rebate_names else "Catalog Grounding & Spec Advisory")
+        else ("2026 Commercial Warranty & Compliance" if rebate_names else "Catalog Grounding & Spec Advisory")
     )
     return {
         "id": comp_id,
@@ -4606,6 +4641,103 @@ def _resolve_ui_blueprint(
         "surfaceType": _BLUEPRINT_SURFACE_TYPES.get(template, "Product Discovery"),
         "source": source,
     }
+
+
+def build_blueprint_scaffold_surface(
+    decision_trace: dict[str, Any] | None,
+    user_message: str,
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Build immediate Phase 1A Blueprint scaffold as soon as Decision-1 finishes (~450ms) while SQLite resolves."""
+    ans = (decision_trace or {}).get("answers") or {}
+    scope_choice = str((ans.get("scope_status") or {}).get("choice") or "")
+    clarify_choice = str((ans.get("needs_clarification") or {}).get("choice") or "")
+    if scope_choice in ("OUT_OF_SCOPE", "AMBIGUOUS") or clarify_choice == "YES_CLARIFY":
+        return None, []
+
+    tpl_raw = str((ans.get("ui_template") or {}).get("choice") or "PRODUCT_DISCOVERY")
+    template = tpl_raw if tpl_raw in _BLUEPRINT_SURFACE_TYPES else "PRODUCT_DISCOVERY"
+    wgt_raw = str((ans.get("visual_widget") or {}).get("choice") or "NONE")
+    widget = wgt_raw if wgt_raw in ("TCO_CHART", "CLEARANCE_SVG", "DELTA_GAUGE", "REBATE_CALLOUT", "NONE") else "NONE"
+    cat_raw = str((ans.get("primary_category") or {}).get("choice") or "")
+    category = cat_raw if cat_raw in ALLOWED_CATEGORIES else ""
+
+    if widget == "NONE":
+        if _CLEARANCE_HINT_RE.search(user_message or ""):
+            widget = "CLEARANCE_SVG"
+        elif _TCO_HINT_RE.search(user_message or ""):
+            widget = "TCO_CHART"
+
+    surface_type = _BLUEPRINT_SURFACE_TYPES.get(template, "Product Discovery")
+    stage = (
+        "compare" if template == "COMPARISON_MATRIX"
+        else "inspect" if template == "DEEP_INSPECTOR"
+        else "discover"
+    )
+    title_map = {
+        "CROSSWALK_SPLIT": "Building Symmetrical Competitor Crosswalk...",
+        "CLEARANCE_BLUEPRINT": "Measuring Alcove & 90° Door Clearances...",
+        "TCO_SIMULATOR": "Calculating 5-Year Fleet TCO & Energy...",
+        "COMPARISON_MATRIX": "Preparing Side-by-Side Commercial Matrix...",
+        "DEEP_INSPECTOR": "Loading Commercial Spec Inspector...",
+        "PRODUCT_DISCOVERY": "Matching Verified LG Commercial Models...",
+    }
+    widget_labels = {
+        "TCO_CHART": "5-Year Fleet TCO Chart",
+        "CLEARANCE_SVG": "90° Alcove SVG Blueprint",
+        "DELTA_GAUGE": "Competitor Delta Bars",
+        "REBATE_CALLOUT": "2026 ThinQ Rebates",
+        "NONE": "Product Matrix Cards",
+    }
+    pills: list[dict[str, Any]] = []
+    if category:
+        pills.append({"text": category, "tone": "indigo"})
+    if widget != "NONE":
+        pills.append({"text": widget_labels.get(widget, widget), "tone": "emerald"})
+    pills.append({"text": "SQLite Grounding", "tone": "indigo"})
+
+    meta = {
+        "template": template,
+        "widget": widget,
+        "stage": stage,
+        "surfaceType": surface_type,
+        "category": category,
+    }
+    components: list[dict[str, Any]] = [
+        {"id": "root", "component": "Column", "children": ["hdr", "scaffoldCallout", "scaffoldKpis"]},
+        {
+            "id": "hdr",
+            "component": "SectionHeader",
+            "eyebrow": f"LIVE BLUEPRINT · {(category or 'COMMERCIAL CATALOG').upper()}",
+            "title": title_map.get(template, "Matching Verified LG Commercial Models..."),
+            "subtitle": f"Decision-1 locked {surface_type} · Hydrating verified SQLite SKUs, dimensions, and USD pricing...",
+            "badge": "Hydrating SQLite...",
+            "badgeTone": "indigo",
+        },
+        {
+            "id": "scaffoldCallout",
+            "component": "ComplianceCallout",
+            "title": f"Blueprint Locked: {surface_type}",
+            "message": "Extracting structured slots and matching North America commercial records in parallel without blocking canvas paint.",
+            "badge": template,
+            "tone": "info",
+            "pills": pills,
+        },
+        {
+            "id": "scaffoldKpis",
+            "component": "KpiStrip",
+            "items": [
+                {"label": "Blueprint", "value": surface_type, "delta": "Decision-1", "tone": "accent", "caption": "Locked in Phase 1A"},
+                {"label": "Target Line", "value": category or "Multi-Category", "delta": "Scoped", "tone": "neutral", "caption": "Slot extraction active"},
+                {"label": "Visual Module", "value": widget_labels.get(widget, widget), "delta": "Hydrating", "tone": "positive", "caption": "332 LG + 195 Comp SKUs"},
+            ],
+        },
+    ]
+    return meta, [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": surface_id, "path": "/", "value": {"stage": stage, "blueprint": meta}}},
+        {"version": "1.0", "updateComponents": {"surfaceId": surface_id, "components": components}},
+    ]
 
 
 def build_blueprint_surface(
@@ -7097,16 +7229,20 @@ async def _prepare_nl_context(
             slot_task = asyncio.create_task(call_slot_extractor_llm(cfg, user_message, session_state))
             decision_trace = await dec_task
             t_dec_done = time.perf_counter()
-            if decision_trace and on_decision_ready:
-                await on_decision_ready(decision_trace)
+            if decision_trace:
+                decision_trace["_slot_pending"] = True
+                if on_decision_ready:
+                    await on_decision_ready(decision_trace)
             slot_patch = await slot_task
             t_slot_done = time.perf_counter()
         else:
             decision_trace = await call_decision_systemone(cfg, user_message, session_state, base_facets)
             t_dec_done = time.perf_counter()
             t_slot_done = t_dec_done
-            if decision_trace and on_decision_ready:
-                await on_decision_ready(decision_trace)
+            if decision_trace:
+                decision_trace["_slot_pending"] = False
+                if on_decision_ready:
+                    await on_decision_ready(decision_trace)
 
     criteria = _merge_session_slots(session_state, extracted, slot_patch)
     dec_answers = (decision_trace or {}).get("answers") or {}
@@ -7810,28 +7946,53 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
         # Open SSE stream at t=0ms before awaiting Decision-1 / SQLite
         yield _sse_event("status", {"stage": "routing", "message": "Routing intent with Decision-1 & querying SQLite..."})
 
-        prep_queue: asyncio.Queue[dict[str, Any]] = asyncio.Queue()
+        prep_queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
+        scaffold_surface_created = False
+        emitted_count = 0
 
         async def _on_decision(trace: dict[str, Any]) -> None:
             ans = trace.get("answers") or {}
             tpl = (ans.get("ui_template") or {}).get("choice") or (ans.get("turn_intent") or {}).get("choice") or "DISCOVER"
             wgt = (ans.get("visual_widget") or {}).get("choice") or "NONE"
-            await prep_queue.put({
+            await prep_queue.put(("status", {
                 "stage": "routing",
+                "surfaceType": _BLUEPRINT_SURFACE_TYPES.get(tpl, ""),
                 "message": f"Decision-1 selected {tpl} (widget: {wgt}) · Resolving SQLite matches...",
                 "decision_trace": trace,
-            })
+            }))
+            if trace.get("_slot_pending"):
+                sc_meta, sc_msgs = build_blueprint_scaffold_surface(trace, body.message or "")
+                if sc_meta and sc_msgs:
+                    await prep_queue.put(("stream_block", {
+                        "kind": "scaffold",
+                        "template": sc_meta["template"],
+                        "widget": sc_meta["widget"],
+                        "stage": sc_meta["stage"],
+                        "surfaceType": sc_meta["surfaceType"],
+                        "decision_ms": round((time.perf_counter() - t_turn_start) * 1000, 1),
+                    }))
+                    for smsg in sc_msgs:
+                        await prep_queue.put(("a2ui_message", smsg))
 
         prep_task = asyncio.create_task(_prepare_nl_context(body, cfg, repo, session_state, on_decision_ready=_on_decision))
         try:
             while not prep_task.done():
                 try:
-                    st_ev = await asyncio.wait_for(prep_queue.get(), timeout=0.05)
-                    yield _sse_event("status", st_ev)
+                    ev_name, ev_payload = await asyncio.wait_for(prep_queue.get(), timeout=0.05)
+                    if ev_name == "a2ui_message":
+                        emitted_count += 1
+                        if "createSurface" in ev_payload:
+                            scaffold_surface_created = True
+                    yield _sse_event(ev_name, ev_payload)
                 except asyncio.TimeoutError:
                     pass
             while not prep_queue.empty():
-                yield _sse_event("status", prep_queue.get_nowait())
+                ev_name, ev_payload = prep_queue.get_nowait()
+                if ev_name == "a2ui_message":
+                    emitted_count += 1
+                    if "createSurface" in ev_payload:
+                        scaffold_surface_created = True
+                yield _sse_event(ev_name, ev_payload)
             nl_ctx = await prep_task
         finally:
             if not prep_task.done():
@@ -7852,8 +8013,11 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "reply": result["reply"],
             })
             for msg in result["a2ui_messages"]:
+                if scaffold_surface_created and "createSurface" in msg:
+                    continue
+                emitted_count += 1
                 yield _sse_event("a2ui_message", msg)
-            yield _sse_event("done", {"session_id": result["session_id"], "count": len(result["a2ui_messages"])})
+            yield _sse_event("done", {"session_id": result["session_id"], "count": emitted_count})
             return
 
         stream_meta: dict[str, Any] = {}
@@ -7883,8 +8047,9 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "surfaceType": bp_surface_type,
                 "timings_ms": nl_ctx.get("timings_ms"),
             })
-            emitted_count = 0
             for msg in phase1_msgs:
+                if scaffold_surface_created and "createSurface" in msg:
+                    continue
                 emitted_count += 1
                 yield _sse_event("a2ui_message", msg)
 
@@ -7983,6 +8148,8 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             "message": f"Matched {len(nl_ctx['items'])} LG models ({nl_ctx['data_source']} · mode: {nl_ctx.get('turn_mode', 'DISCOVER')}) · Streaming A2UI from {model_name}...",
         })
         for preview_msg in build_streaming_preview_surface(nl_ctx["user_message"], nl_ctx["items"], model_name):
+            if scaffold_surface_created and "createSurface" in preview_msg:
+                continue
             yield _sse_event("a2ui_message", preview_msg)
 
         queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
