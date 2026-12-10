@@ -213,7 +213,6 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     adminUnfoldBtn: section.querySelector('#uc7-adminUnfoldBtn'),
     modePresetBtn: section.querySelector('#uc7-modePresetBtn'),
     modeLiveBtn: section.querySelector('#uc7-modeLiveBtn'),
-    reasoningSelect: section.querySelector('#uc7-reasoningSelect'),
     liveSkulyticsToggle: section.querySelector('#uc7-liveSkulyticsCheck'),
     authStrip: section.querySelector('#uc7-authStrip'),
     authBadge: section.querySelector('#uc7-authBadge'),
@@ -620,10 +619,10 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         if (!state.user) {
           throw new Error('Please sign in with Google before calling Live OCI FastAPI.');
         }
-        const reasoningEffort = dom.reasoningSelect?.value || 'low';
-        setStatus(`Streaming from OCI FastAPI (reasoning=${reasoningEffort})...`);
+        const reasoningEffort = 'none';
+        setStatus('Streaming from OCI FastAPI (Decision-1 + gpt-5.4-mini)...');
         showStreamBanner('Routing intent with Decision-1 & querying SQLite...', 'SSE', true);
-        appendStreamLogLine(`> POST /uc7/a2ui/turn (reasoning_effort=${reasoningEffort})`);
+        appendStreamLogLine('> POST /uc7/a2ui/turn');
         let streamedReply = null;
         let replyRendered = false;
         let streamingBubble = null;

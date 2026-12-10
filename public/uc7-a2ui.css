@@ -229,27 +229,6 @@ body.uc7-active #view-uc7 {
   font-weight: 600;
 }
 
-#view-uc7 .uc7-reasoning-wrap {
-  display: inline-flex;
-  align-items: center;
-  gap: 5px;
-  font-size: 11.5px;
-  font-weight: 500;
-  color: var(--uc7-ink-muted);
-}
-
-#view-uc7 .uc7-reasoning-select {
-  height: 28px;
-  padding: 0 8px;
-  border-radius: 7px;
-  border: 1px solid var(--uc7-outline);
-  background: var(--uc7-card);
-  color: var(--uc7-ink);
-  font-size: 11.5px;
-  font-weight: 600;
-  cursor: pointer;
-}
-
 #view-uc7 .uc7-live-skulytics-toggle {
   display: inline-flex;
   align-items: center;

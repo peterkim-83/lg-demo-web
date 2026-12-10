@@ -326,7 +326,7 @@ test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fol
   assert.match(html, /id="uc7-adminBar"/);
   assert.match(html, /id="uc7-adminFoldBtn"/);
   assert.match(html, /id="uc7-adminUnfoldBtn"/);
-  assert.match(html, /id="uc7-reasoningSelect"/);
+  assert.equal(html.includes('id="uc7-reasoningSelect"'), false);
   assert.match(html, /id="uc7-turnTypeBadge"/);
   assert.match(html, /id="uc7-streamSkeleton"/);
   assert.match(html, /id="uc7-liveSkulyticsCheck"/);
@@ -610,6 +610,9 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   assert.match(catalogSrc, /DOOR-SWING CLEARANCE NOT LISTED IN SQLITE/);
   assert.match(catalogSrc, /count-4/);
   assert.match(catalogSrc, /min-width:\s*fit-content/);
+  assert.match(catalogSrc, /\.tile-top\s*\{[\s\S]*?align-items:\s*flex-start/);
+  assert.match(catalogSrc, /\.pane-pricing\s*\{/);
+  assert.match(catalogSrc, /\.spec-boxes\s*\{[\s\S]*?margin-top:\s*auto/);
   assert.match(css, /\.uc7-header-controls\s*\{[\s\S]*?flex-shrink:\s*1/);
   assert.doesNotMatch(css, /#view-uc7\s+a2ui-surface\s+img\b/);
   assert.match(css, /#view-uc7\s+a2ui-surface\s+a2ui-basic-image\s+img\b/);

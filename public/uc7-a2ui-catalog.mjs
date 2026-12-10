@@ -214,6 +214,10 @@ class LgSectionHeader extends A2uiLitElement {
         line-height: 20px;
         color: #475569;
       }
+      .wrap > .badge {
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
       @media (max-width: 720px) {
         .wrap { flex-direction: column; }
       }
@@ -352,6 +356,10 @@ class LgSpecTable extends A2uiLitElement {
         justify-content: space-between;
         align-items: flex-start;
         gap: 12px;
+      }
+      .head > .badge {
+        flex-shrink: 0;
+        white-space: nowrap;
       }
       h3 {
         margin: 0;
@@ -947,14 +955,23 @@ class LgInteractivePromptGrid extends A2uiLitElement {
       .tile-top {
         display: flex;
         justify-content: space-between;
-        align-items: center;
+        align-items: flex-start;
+        width: 100%;
         gap: 8px;
       }
       .tile-title {
+        min-width: 0;
+        flex: 1;
         font-family: 'Plus Jakarta Sans', 'IBM Plex Sans', sans-serif;
         font-size: 13.5px;
         font-weight: 700;
+        line-height: 19px;
         color: #0F172A;
+      }
+      .tile-top .badge {
+        flex-shrink: 0;
+        white-space: nowrap;
+        margin-top: 1px;
       }
       .tile-desc {
         font-size: 12.5px;
@@ -1027,6 +1044,10 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
         font-size: 12.5px;
         color: #475569;
       }
+      .hdr > .badge {
+        flex-shrink: 0;
+        white-space: nowrap;
+      }
       .split {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
@@ -1044,10 +1065,18 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
       }
       .pane-top {
         min-width: 0;
+        min-height: 68px;
         display: flex;
         justify-content: space-between;
         align-items: flex-start;
         gap: 12px;
+      }
+      .pane-pricing {
+        min-height: 28px;
+        display: flex;
+        flex-wrap: wrap;
+        gap: 6px;
+        align-items: center;
       }
       .pane-top > div:first-child {
         min-width: 0;
@@ -1106,8 +1135,13 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
         display: grid;
         grid-template-columns: repeat(2, minmax(0, 1fr));
         gap: 8px;
+        margin-top: auto;
       }
       .spec-box {
+        min-height: 54px;
+        display: flex;
+        flex-direction: column;
+        justify-content: center;
         background: #FFFFFF;
         border: 1px solid #E7E5E4;
         border-radius: 8px;
@@ -1220,6 +1254,8 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
                 <div class="pane-sku">${comp.sku || ''}</div>
                 <div class="pane-name">${comp.name || ''}</div>
               </div>
+            </div>
+            <div class="pane-pricing">
               <span class="badge mono">${comp.priceLabel || 'Reference'}</span>
             </div>
             <div class="spec-boxes">
@@ -1246,7 +1282,7 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
                 </div>
               ` : ''}
             </div>
-            <div style="display:flex;flex-wrap:wrap;gap:6px;align-items:center;">
+            <div class="pane-pricing">
               ${lg.priceLabel ? litHtml`<span class="badge crimson mono">${lg.priceLabel}</span>` : ''}
               ${lg.streetLowLabel ? litHtml`<span class="badge emerald">${lg.streetLowLabel}</span>` : ''}
             </div>
@@ -1322,6 +1358,10 @@ class LgClearanceFitDiagram extends A2uiLitElement {
         margin: 3px 0 0;
         font-size: 12.5px;
         color: #475569;
+      }
+      .hdr > .badge {
+        flex-shrink: 0;
+        white-space: nowrap;
       }
       .grid-canvas {
         padding: 20px;
@@ -1710,7 +1750,7 @@ class LgComplianceCallout extends A2uiLitElement {
         display: flex;
         flex-wrap: wrap;
         justify-content: space-between;
-        align-items: center;
+        align-items: flex-start;
         gap: 12px;
       }
       .banner.positive { border-left-color: #047857; }
@@ -1743,7 +1783,8 @@ class LgComplianceCallout extends A2uiLitElement {
         display: flex;
         flex-wrap: wrap;
         gap: 6px;
-        align-items: center;
+        align-items: flex-start;
+        flex-shrink: 0;
       }
     `
   ];
