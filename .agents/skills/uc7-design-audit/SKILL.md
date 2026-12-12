@@ -50,9 +50,9 @@ Execute via Chrome DevTools `evaluate_script` or browser subagent on the target 
   };
   walk(host);
 
-  // 1. Image containment
+  // 1. Image containment (.thumb, .mini-thumb, .m-thumb, .slot-thumb, .pt-thumb, .elev-img-box)
   const imgOverflows = [];
-  shadowEls.filter((el) => el.matches?.('.thumb, .mini-thumb, .m-thumb')).forEach((box) => {
+  shadowEls.filter((el) => el.matches?.('.thumb, .mini-thumb, .m-thumb, .slot-thumb, .pt-thumb, .elev-img-box')).forEach((box) => {
     const img = box.querySelector('img');
     if (!img || !img.getBoundingClientRect().width) return;
     const br = box.getBoundingClientRect();
@@ -61,6 +61,31 @@ Execute via Chrome DevTools `evaluate_script` or browser subagent on the target 
     if (overflow > 2) imgOverflows.push({ cls: box.className, overflow: Math.round(overflow * 10) / 10 });
   });
   results.imageContainment = { pass: imgOverflows.length === 0, imgOverflows };
+
+  // 1b. Bundle BOM, RFP VE, Pareto & Elevation structural checks
+  const bundleRoots = shadowEls.filter((el) => ['LG-A2UI-UNIT-MIX-MATRIX', 'LG-A2UI-RFP-VE-BOARD', 'LG-A2UI-SUITE-ELEVATION'].includes(el.tagName));
+  const horizOverflows = bundleRoots.map((el) => {
+    const card = el.shadowRoot?.querySelector('.card');
+    if (!card) return { tag: el.tagName, pass: true };
+    const diff = Math.round((card.scrollWidth - card.clientWidth) * 10) / 10;
+    return { tag: el.tagName, scrollDiff: diff, pass: diff <= 2 };
+  });
+  const paretoEls = shadowEls.filter((el) => el.tagName === 'LG-A2UI-PARETO-EXPLORER');
+  const paretoChecks = paretoEls.map((el) => {
+    const nodes = el.shadowRoot?.querySelectorAll('.pt-node') || [];
+    const svg = el.shadowRoot?.querySelector('svg');
+    const sr = svg?.getBoundingClientRect();
+    const clipped = [...nodes].filter((n) => {
+      const nr = n.getBoundingClientRect();
+      return sr && (nr.left < sr.left - 2 || nr.right > sr.right + 2 || nr.top < sr.top - 2 || nr.bottom > sr.bottom + 2);
+    }).length;
+    return { points: nodes.length, clipped, pass: nodes.length >= 2 && clipped === 0 };
+  });
+  results.bundleAndParetoChecks = {
+    pass: horizOverflows.every((c) => c.pass) && paretoChecks.every((c) => c.pass),
+    horizOverflows,
+    paretoChecks
+  };
 
   // 2. ComparisonMatrix equal column widths
   const matrices = shadowEls.filter((el) => el.tagName === 'LG-A2UI-COMPARISON-MATRIX');

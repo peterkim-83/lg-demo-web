@@ -8,6 +8,7 @@ import {
 import { getFirebaseBrowserAuthClient, signInWithGoogle } from './firebase-auth-client.mjs';
 import { lgB2bCatalog } from './uc7-a2ui-catalog.mjs';
 import {
+  UC7_B2B_CATALOG_ID,
   UC7_PRESET_PROMPTS,
   UC7_SURFACE_ID,
   buildUc7ConciergeSurface,
@@ -129,6 +130,18 @@ function collectSubtreeIds(compMap, rootId, visited) {
       }
     }
   }
+}
+
+export function needsSurfaceRecreateForUpdate(existingIds, nextComponents) {
+  if (!existingIds || !Array.isArray(nextComponents) || !nextComponents.length) return false;
+  const existingSet = existingIds instanceof Set ? existingIds : new Set(existingIds);
+  if (!existingSet.size) return false;
+  if (!nextComponents.some((c) => c && c.id === 'root')) return false;
+  const nextIds = new Set(nextComponents.map((c) => c?.id).filter(Boolean));
+  for (const oldId of existingSet) {
+    if (!nextIds.has(oldId)) return true;
+  }
+  return false;
 }
 
 export function splitA2uiMessagesIntoWaves(messages) {
@@ -258,13 +271,16 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     inspectorOpen: false,
     inspectorTab: 'stream',
     inboundMessages: [],
+    lastTurnMessages: [],
     liveStreamLines: [],
     actionLogs: [],
     latestComponentsMap: new Map(),
     authClient: null,
     user: null,
     activeSurface: null,
-    chatPinnedToBottom: true
+    chatPinnedToBottom: true,
+    turnValidationError: '',
+    suppressDeleteClear: false
   };
 
   const localEngine = createUc7LocalEngine();
@@ -310,6 +326,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   surfaceEl.className = 'uc7-a2ui-surface a2ui-light';
   dom.surfaceHost.replaceChildren(surfaceEl);
 
+  let activeBatchErrors = null;
   const processor = new MessageProcessor(
     [lgB2bCatalog, basicCatalog],
     async (actionPayload) => {
@@ -329,7 +346,10 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       reportErrorsOnly: true,
       errorHandler: (err) => {
         console.warn('[UC7 A2UI error]', err);
-        setStatus(`A2UI Validation Notice: ${err?.message || 'Unknown error'}`, true);
+        const msg = err?.message || 'Unknown error';
+        state.turnValidationError = msg;
+        if (Array.isArray(activeBatchErrors)) activeBatchErrors.push(msg);
+        setStatus(`A2UI Validation Notice: ${msg}`, true);
       }
     }
   );
@@ -343,6 +363,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   });
 
   processor.onSurfaceDeleted((surfaceId) => {
+    if (state.suppressDeleteClear) return;
     if (state.activeSurface?.id === surfaceId) {
       state.activeSurface = null;
       surfaceEl.surface = undefined;
@@ -355,6 +376,27 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     dom.statusLine.textContent = text;
     dom.statusLine.classList.toggle('is-error', Boolean(isError));
   }
+
+  function clearResetPending() {
+    if (resetConfirmTimer) {
+      clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = null;
+    }
+    if (dom.resetBtn) {
+      delete dom.resetBtn.dataset.confirmPending;
+      dom.resetBtn.classList.remove('is-confirm-pending');
+      dom.resetBtn.title = 'Reset workspace';
+      dom.resetBtn.setAttribute('aria-label', 'Reset workspace');
+    }
+  }
+
+  function hasUnsavedWorkspaceWork() {
+    return Boolean(state.stage && state.stage !== 'concierge') || state.latestComponentsMap.size > 4;
+  }
+
+  let resetConfirmTimer = null;
+  let undoResetTimer = null;
+  let lastResetBackup = null;
 
   function updateTurnType(stage, surfaceType = '') {
     state.stage = stage || 'discover';
@@ -573,29 +615,84 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     }
   }
 
+  function syncComponentsMapFromSurface(surface) {
+    if (!surface?.componentsModel?.entries) return false;
+    const synced = new Map();
+    for (const [id, node] of surface.componentsModel.entries) {
+      if (!node || typeof id !== 'string') continue;
+      synced.set(id, {
+        id,
+        component: node.type,
+        ...(node.properties && typeof node.properties === 'object' ? node.properties : {})
+      });
+    }
+    state.latestComponentsMap = synced;
+    return true;
+  }
+
   function applyA2uiMessages(messages) {
     if (!Array.isArray(messages) || !messages.length) return;
     state.inboundMessages.push(...messages);
     if (state.inboundMessages.length > 30) {
       state.inboundMessages = state.inboundMessages.slice(-30);
     }
-    trackLatestComponents(messages);
 
-    // Re-create surface cleanly if processor already holds this surfaceId on a createSurface
     const hasCreate = messages.some((m) => m && typeof m === 'object' && m.createSurface);
-    if (hasCreate) {
-      const existing = processor.model?.getSurface(UC7_SURFACE_ID);
-      if (existing) {
-        processor.processMessages([{ version: '1.0', deleteSurface: { surfaceId: UC7_SURFACE_ID } }]);
+    const hasDelete = messages.some((m) => m && typeof m === 'object' && m.deleteSurface);
+    const existing = processor.model?.getSurface(UC7_SURFACE_ID);
+    let batchToProcess = messages;
+
+    if (!hasCreate && !hasDelete && existing) {
+      const existingIds = existing.componentsModel?.entries
+        ? new Set(Array.from(existing.componentsModel.entries, ([id]) => id))
+        : new Set(state.latestComponentsMap.keys());
+      const replaceNeeded = messages.some(
+        (m) => m?.updateComponents && needsSurfaceRecreateForUpdate(existingIds, m.updateComponents.components)
+      );
+      if (replaceNeeded) {
+        const prevData = existing.dataModel?.get('/');
+        batchToProcess = [
+          { version: '1.0', deleteSurface: { surfaceId: UC7_SURFACE_ID } },
+          {
+            version: '1.0',
+            createSurface: {
+              surfaceId: UC7_SURFACE_ID,
+              catalogId: existing.catalog?.id || UC7_B2B_CATALOG_ID,
+              sendDataModel: true
+            }
+          },
+          ...(prevData !== undefined
+            ? [{ version: '1.0', updateDataModel: { surfaceId: UC7_SURFACE_ID, path: '/', value: prevData } }]
+            : []),
+          ...messages
+        ];
       }
     }
-    processor.processMessages(messages);
+
+    const batchErrors = [];
+    activeBatchErrors = batchErrors;
+    state.suppressDeleteClear = Boolean(existing && (hasCreate || batchToProcess !== messages));
+    try {
+      if (hasCreate && !hasDelete && existing) {
+        processor.processMessages([{ version: '1.0', deleteSurface: { surfaceId: UC7_SURFACE_ID } }]);
+      }
+      processor.processMessages(batchToProcess);
+    } finally {
+      state.suppressDeleteClear = false;
+      activeBatchErrors = null;
+    }
+
     const active = processor.model?.getSurface(UC7_SURFACE_ID);
     if (active) {
       state.activeSurface = active;
+      if (!syncComponentsMapFromSurface(active) && batchErrors.length === 0) {
+        trackLatestComponents(batchToProcess);
+      }
       if (surfaceEl.surface !== active) {
         surfaceEl.surface = active;
       }
+    } else if (batchErrors.length === 0) {
+      trackLatestComponents(batchToProcess);
     }
     renderInspector();
   }
@@ -608,6 +705,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     if (dom.liveSkulyticsToggle) {
       dom.liveSkulyticsToggle.disabled = !isLive;
       if (!isLive) dom.liveSkulyticsToggle.checked = false;
+      const toggleWrap = dom.liveSkulyticsToggle.closest('.uc7-live-skulytics-toggle');
+      if (toggleWrap) toggleWrap.hidden = !isLive;
     }
     updateAuthUi();
   }
@@ -674,18 +773,27 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     if (dom.sendBtn) dom.sendBtn.disabled = true;
     if (userEcho) appendChatMessage('user', userEcho);
     state.liveStreamLines = [];
+    state.turnValidationError = '';
+    clearResetPending();
+    lastResetBackup = null;
+    if (undoResetTimer) {
+      clearTimeout(undoResetTimer);
+      undoResetTimer = null;
+    }
 
     try {
       if (state.mode === 'preset') {
         const res = action ? localEngine.handleAction(action) : localEngine.handlePrompt(message);
         updateTurnType(res.stage, res.surfaceType);
+        state.lastTurnMessages = Array.isArray(res.a2ui_messages) ? [...res.a2ui_messages] : [];
         applyA2uiMessages(res.a2ui_messages);
         dom.surfaceHost?.classList.remove('is-pending-hydration');
         appendStreamLogLine(`[local] ${res.stage} (${res.surfaceType || res.stage}) · ${state.latestComponentsMap.size} blocks`);
         appendChatMessage('assistant', res.reply, res.dataSource);
         setStatus(`Local Preset · ${res.dataSource}`);
-        finishStreamBanner(`${state.surfaceType} · ${res.dataSource}`, `${state.latestComponentsMap.size} blocks`);
+        finishStreamBanner(res.dataSource || 'Verified local catalog', `${state.latestComponentsMap.size} blocks`);
       } else {
+        state.lastTurnMessages = [];
         await ensureAuthClient();
         if (!state.user) {
           throw new Error('Please sign in with Google before calling Live OCI FastAPI.');
@@ -776,6 +884,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               }
             } else if (ev.event === 'a2ui_message') {
               dom.surfaceHost?.classList.remove('is-pending-hydration');
+              state.lastTurnMessages.push(ev.data);
               applyA2uiMessages([ev.data]);
               showStreamBanner(
                 `Streaming ${state.surfaceType}...`,
@@ -799,9 +908,13 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         } else if (streamingBubble) {
           finalizeStreamingChatBubble(streamingBubble, streamingBubble.body.textContent, meta?.data_source || 'OCI FastAPI');
         }
-        setStatus(`Live OCI FastAPI · ${meta?.data_source || 'Completed'}`);
+        if (state.turnValidationError) {
+          setStatus(`A2UI Validation Notice: ${state.turnValidationError}`, true);
+        } else {
+          setStatus(`Live OCI FastAPI · ${meta?.data_source || 'Completed'}`);
+        }
         finishStreamBanner(
-          `${state.surfaceType} · ${meta?.data_source || 'OCI'}`,
+          meta?.data_source || 'OCI FastAPI',
           `${state.latestComponentsMap.size} blocks`
         );
       }
@@ -819,24 +932,41 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     }
   }
 
-  // Render collapsible starter prompt chips
+  // Render collapsible starter prompt chips grouped into 4 B2B categories
   if (dom.presetStrip) {
     dom.presetStrip.replaceChildren();
-    UC7_PRESET_PROMPTS.forEach((preset) => {
-      const btn = document.createElement('button');
-      btn.type = 'button';
-      btn.className = 'uc7-preset-chip';
-      btn.textContent = preset.label;
-      btn.addEventListener('click', () => {
-        if (dom.chatInput) {
-          dom.chatInput.value = preset.prompt;
-          autoResizeChatInput();
-          if (typeof requestAnimationFrame === 'function') requestAnimationFrame(autoResizeChatInput);
-        }
-        if (dom.promptsDisclosure) dom.promptsDisclosure.open = false;
-        handleTurn({ message: preset.prompt, userEcho: preset.prompt });
+    const groups = [
+      { label: 'Scoping & Compliance', indices: [0, 1, 2, 3, 4] },
+      { label: 'Crosswalk & Value Engineering', indices: [6, 11] },
+      { label: 'Multi-Unit BOM & USD Quote', indices: [7, 10, 12] },
+      { label: 'Engineering & Consultation', indices: [5, 8, 9, 13] }
+    ];
+    groups.forEach((group) => {
+      const box = document.createElement('div');
+      box.className = 'uc7-preset-group';
+      const hdr = document.createElement('div');
+      hdr.className = 'uc7-preset-group-label';
+      hdr.textContent = group.label;
+      box.appendChild(hdr);
+      group.indices.forEach((idx) => {
+        const preset = UC7_PRESET_PROMPTS[idx];
+        if (!preset) return;
+        const btn = document.createElement('button');
+        btn.type = 'button';
+        btn.className = 'uc7-preset-chip';
+        btn.textContent = preset.label;
+        btn.addEventListener('click', () => {
+          if (dom.chatInput) {
+            dom.chatInput.value = preset.prompt;
+            autoResizeChatInput();
+            if (typeof requestAnimationFrame === 'function') requestAnimationFrame(autoResizeChatInput);
+          }
+          if (dom.promptsDisclosure) dom.promptsDisclosure.open = false;
+          handleTurn({ message: preset.prompt, userEcho: preset.prompt });
+        });
+        box.appendChild(btn);
       });
-      dom.presetStrip.appendChild(btn);
+      dom.presetStrip.appendChild(box);
     });
   }
 
@@ -880,9 +1010,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     wrap.id = 'uc7-emptyStarters';
     const lbl = document.createElement('div');
     lbl.className = 'uc7-empty-starters-label';
-    lbl.textContent = 'Quick-Start Procurement Briefs';
+    lbl.textContent = 'Direct Copilot Shortcuts';
     wrap.appendChild(lbl);
-    [0, 1, 2, 6].forEach((idx) => {
+    [0, 6].forEach((idx) => {
       const preset = UC7_PRESET_PROMPTS[idx];
       if (!preset) return;
       const card = document.createElement('button');
@@ -914,14 +1044,14 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       dom.chatFeed.replaceChildren();
       appendChatMessage(
         'assistant',
-        'Choose a procurement workflow on the canvas or ask any question about LG commercial specs, competitor equivalents, rebates, or USD quotes.'
+        'Select a commercial workflow on the canvas or ask directly about LG specifications, competitor crosswalks, ADA compliance, or USD quotes.'
       );
       renderEmptyChatStarters();
     }
     const conciergeMsgs = buildUc7ConciergeSurface();
     updateTurnType('concierge', 'Concierge');
     applyA2uiMessages(conciergeMsgs);
-    finishStreamBanner('Interactive LG B2B workspace ready', `${state.latestComponentsMap.size} blocks`);
+    finishStreamBanner('Verified LG commercial workspace ready', `${state.latestComponentsMap.size} blocks`);
     renderInspector();
     setStatus(statusText);
   }
@@ -952,6 +1082,30 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   });
 
   dom.resetBtn?.addEventListener('click', () => {
+    if (hasUnsavedWorkspaceWork() && dom.resetBtn.dataset.confirmPending !== '1') {
+      dom.resetBtn.dataset.confirmPending = '1';
+      dom.resetBtn.classList.add('is-confirm-pending');
+      dom.resetBtn.title = 'Click Reset again within 4s to clear active workspace';
+      dom.resetBtn.setAttribute('aria-label', 'Confirm workspace reset');
+      setStatus('Click Reset again within 4s to clear active quote/BOM.');
+      if (resetConfirmTimer) clearTimeout(resetConfirmTimer);
+      resetConfirmTimer = setTimeout(() => clearResetPending(), 4000);
+      return;
+    }
+    clearResetPending();
+
+    const backup = (state.mode === 'preset' && state.stage !== 'concierge' && state.lastTurnMessages.length)
+      ? {
+          engineSnap: localEngine.snapshot?.() || null,
+          messages: [...state.lastTurnMessages],
+          stage: state.stage,
+          surfaceType: state.surfaceType,
+          bannerText: dom.streamText?.textContent || 'Restored previous workspace',
+          bannerMeta: dom.streamMeta?.textContent || '',
+          chatNodes: dom.chatFeed ? Array.from(dom.chatFeed.childNodes).map((n) => n.cloneNode(true)) : []
+        }
+      : null;
+
     if (dom.chatInput) {
       dom.chatInput.value = '';
       autoResizeChatInput();
@@ -971,6 +1125,49 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       state.sessionId = '';
     }
     renderConciergeHome({ clearChat: true, statusText: 'Workspace reset · Concierge ready' });
+
+    if (backup && dom.statusLine) {
+      lastResetBackup = backup;
+      const msgSpan = document.createElement('span');
+      msgSpan.textContent = 'Workspace reset · Concierge ready';
+      const undoBtn = document.createElement('button');
+      undoBtn.type = 'button';
+      undoBtn.id = 'uc7-undoResetBtn';
+      undoBtn.className = 'uc7-undo-reset-btn';
+      undoBtn.textContent = 'Undo Reset';
+      undoBtn.addEventListener('click', () => {
+        if (!lastResetBackup) return;
+        const restore = lastResetBackup;
+        lastResetBackup = null;
+        if (undoResetTimer) {
+          clearTimeout(undoResetTimer);
+          undoResetTimer = null;
+        }
+        if (restore.engineSnap && localEngine.restore) {
+          localEngine.restore(restore.engineSnap);
+        }
+        if (dom.chatFeed && restore.chatNodes.length) {
+          dom.chatFeed.replaceChildren(...restore.chatNodes);
+          scrollChatToBottom({ force: true });
+        }
+        updateTurnType(restore.stage, restore.surfaceType);
+        state.inboundMessages = [];
+        state.latestComponentsMap.clear();
+        state.lastTurnMessages = [...restore.messages];
+        applyA2uiMessages(restore.messages);
+        finishStreamBanner(restore.bannerText, restore.bannerMeta);
+        setStatus('Restored previous workspace.');
+      });
+      dom.statusLine.replaceChildren(msgSpan, undoBtn);
+      dom.statusLine.classList.remove('is-error');
+      if (undoResetTimer) clearTimeout(undoResetTimer);
+      undoResetTimer = setTimeout(() => {
+        if (lastResetBackup === backup) {
+          lastResetBackup = null;
+          setStatus('Workspace reset · Concierge ready');
+        }
+      }, 10000);
+    }
   });
 
   dom.copyEmailBtn?.addEventListener('click', async () => {
@@ -1033,7 +1230,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     });
   });
 
-  // Foldable Demo / Admin Header Bar
+  // Foldable Demo / Admin Header Bar (folded by default for partner presentation)
   const ADMIN_FOLD_KEY = 'uc7-admin-folded';
   function applyAdminFolded(folded) {
     const isFolded = Boolean(folded);
@@ -1041,9 +1238,11 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     if (dom.adminUnfoldBtn) dom.adminUnfoldBtn.hidden = !isFolded;
   }
 
-  let initialAdminFolded = false;
+  let initialAdminFolded = true;
   try {
-    initialAdminFolded = window.localStorage?.getItem(ADMIN_FOLD_KEY) === '1';
+    const saved = window.localStorage?.getItem(ADMIN_FOLD_KEY);
+    if (saved === '0') initialAdminFolded = false;
+    else if (saved === '1') initialAdminFolded = true;
   } catch (_) {}
   applyAdminFolded(initialAdminFolded);
 
@@ -1056,17 +1255,32 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     try { window.localStorage?.setItem(ADMIN_FOLD_KEY, '0'); } catch (_) {}
   });
 
-  // 50% Viewport Image Zoom Lightbox
+  // 50% Viewport Image Zoom Lightbox with WCAG Focus Trap & Restore
+  const BLANK_MODAL_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E";
+  let lastFocusedBeforeModal = null;
+
+  function getModalFocusableElements() {
+    if (!dom.imageModal) return [];
+    return [dom.imageModalCloseBtn, dom.imageModalOriginalLink].filter(
+      (el) => el && !el.hidden && !el.disabled
+    );
+  }
+
   function closeImageLightbox() {
     if (!dom.imageModal) return;
     dom.imageModal.hidden = true;
-    if (dom.imageModalImg) dom.imageModalImg.removeAttribute('src');
+    if (dom.imageModalImg) dom.imageModalImg.setAttribute('src', BLANK_MODAL_IMG);
+    if (lastFocusedBeforeModal && typeof lastFocusedBeforeModal.focus === 'function' && lastFocusedBeforeModal.isConnected) {
+      lastFocusedBeforeModal.focus();
+    }
+    lastFocusedBeforeModal = null;
   }
 
   function openImageLightbox({ src = '', alt = '', caption = '' } = {}) {
     const cleanSrc = String(src || '').trim();
     if (!dom.imageModal || !dom.imageModalImg || !cleanSrc) return;
     if (!/^(https?:\/\/|data:image\/)/i.test(cleanSrc)) return;
+    lastFocusedBeforeModal = typeof document !== 'undefined' ? document.activeElement : null;
     dom.imageModalImg.src = cleanSrc;
     dom.imageModalImg.alt = alt || caption || 'Product preview';
     if (dom.imageModalTitle) dom.imageModalTitle.textContent = caption || alt || 'Product Image';
@@ -1076,6 +1290,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       dom.imageModalOriginalLink.hidden = !isHttp;
     }
     dom.imageModal.hidden = false;
+    dom.imageModalCloseBtn?.focus();
   }
 
   dom.surfaceHost.addEventListener('uc7-image-zoom', (ev) => {
@@ -1102,8 +1317,23 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   });
   if (typeof document !== 'undefined') {
     document.addEventListener('keydown', (ev) => {
-      if (ev.key === 'Escape' && dom.imageModal && !dom.imageModal.hidden) {
+      if (!dom.imageModal || dom.imageModal.hidden) return;
+      if (ev.key === 'Escape') {
         closeImageLightbox();
+        return;
+      }
+      if (ev.key === 'Tab') {
+        const focusables = getModalFocusableElements();
+        if (!focusables.length) return;
+        const first = focusables[0];
+        const last = focusables[focusables.length - 1];
+        if (ev.shiftKey && document.activeElement === first) {
+          ev.preventDefault();
+          last.focus();
+        } else if (!ev.shiftKey && document.activeElement === last) {
+          ev.preventDefault();
+          first.focus();
+        }
       }
     });
   }

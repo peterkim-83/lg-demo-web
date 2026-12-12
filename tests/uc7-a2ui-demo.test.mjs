@@ -395,9 +395,15 @@ test('UC7 thumbnail images support clickable 50% viewport zoom lightbox', async 
   assert.match(demoSrc, /openImageLightbox/);
 });
 
-test('UC7 catalog uses real verified Skulytics LG images instead of dark SVG placeholders', () => {
+test('UC7 catalog uses real verified Skulytics LG images or clean Side-by-Side neutral placeholder (F11)', () => {
   for (const item of UC7_NA_LG_CATALOG) {
-    assert.match(item.primary_image, /^https:\/\/assets\.skulytics\.io\/assets\/images\/.+\.webp$/);
+    if (item.sku === 'LRSXC2306S') {
+      assert.equal(item.primary_image.includes('LF26C8210S'), false);
+      assert.match(item.primary_image, /^data:image\/svg\+xml;charset=utf-8,/);
+      assert.match(decodeURIComponent(item.primary_image), /LRSXC2306S/);
+    } else {
+      assert.match(item.primary_image, /^https:\/\/assets\.skulytics\.io\/assets\/images\/.+\.webp$/);
+    }
   }
 });
 
@@ -424,8 +430,8 @@ test('UC7 Phase C Round 10 manifest alignment: 8 hero LG SKUs, 7-brand competito
     assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `concierge:${tile.title}`);
   }
 
-  // All 10 UC7_PRESET_PROMPTS must produce zero-gap surfaces under STRICT_VALIDATION
-  assert.equal(UC7_PRESET_PROMPTS.length, 10);
+  // All 14 UC7_PRESET_PROMPTS must produce zero-gap surfaces under STRICT_VALIDATION
+  assert.equal(UC7_PRESET_PROMPTS.length, 14);
   for (const preset of UC7_PRESET_PROMPTS) {
     const res = createUc7LocalEngine().handlePrompt(preset.prompt);
     assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `preset:${preset.id}`);
@@ -518,11 +524,15 @@ test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream
 
   assert.match(html, /<textarea[^>]*class="uc7-chat-input"[^>]*id="uc7-chatInput"[^>]*rows="1"/);
   assert.match(html, /<button[^>]*id="uc7-sendBtn"[^>]*>[\s\S]*?<svg[^>]*class="uc7-send-icon"/);
-  assert.match(css, /--uc7-chat-width:\s*clamp\(390px/);
-  assert.match(css, /#view-uc7\.is-inspector-open\s*\{[\s\S]*?--uc7-chat-width:\s*clamp\(320px/);
+  assert.match(css, /--uc7-chat-width:\s*340px;/);
+  assert.match(css, /#view-uc7\.is-inspector-open\s*\{[\s\S]*?--uc7-chat-width:\s*304px;/);
   assert.match(css, /--uc7-canvas-max-width:\s*1380px/);
+  assert.match(css, /body\.uc7-active #sidebar\s*\{[\s\S]*?width:\s*64px;/);
+  assert.match(css, /body\.uc7-active #sidebar:hover/);
+  assert.match(demoSrc, /let initialAdminFolded = true;/);
   assert.match(demoSrc, /autoResizeChatInput/);
   assert.match(demoSrc, /uc7-empty-starters/);
+  assert.match(demoSrc, /uc7-preset-group/);
   assert.match(demoSrc, /scrollChatToBottom/);
   assert.match(demoSrc, /renderConciergeHome/);
   assert.match(demoSrc, /is-inspector-open/);
@@ -597,17 +607,17 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
     assert.ok(plain.length > 80, `${label} plain export empty`);
   }
 
-  // 5) Stitch fonts & streaming chat cursor CSS + OCI audit missing-dim guard in catalog
+  // 5) Industrial Monograph fonts & streaming chat cursor CSS + OCI audit missing-dim guard in catalog
   const [html, css, catalogSrc] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
   ]);
-  assert.match(html, /Plus\+Jakarta\+Sans/);
+  assert.doesNotMatch(html, /Plus\+Jakarta\+Sans/);
   assert.match(html, /IBM\+Plex\+Sans/);
   assert.match(html, /JetBrains\+Mono/);
   assert.match(css, /is-streaming-chat/);
-  assert.match(css, /#F8F7F4/i);
+  assert.match(css, /#F6F5F2/i);
   assert.match(catalogSrc, /hasOuterDims/);
   assert.match(catalogSrc, /hasDoorSwing/);
   assert.match(catalogSrc, /CAD Outer Dimensions Not Listed in SQLite/);
@@ -628,4 +638,278 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   const presetSrc = await readFile(new URL('../public/uc7-a2ui-presets.mjs', import.meta.url), 'utf8');
   assert.match(presetSrc, /Max Price \(USD\) · \$/);
   assert.doesNotMatch(presetSrc, /2026 Commercial Crosswalk & Compliance Verified/);
+});
+
+test('UC7 4 new B2B Bundle/RFP/Pareto/Elevation patterns validate strictly, match math, and export cleanly', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const catalogs = [lgB2bCatalog, basicCatalog];
+  const { UC7_CUSTOM_COMPONENT_NAMES } = await import('../public/uc7-a2ui-catalog.mjs');
+  const { calculateUc7BundleQuote, computeUc7ParetoFrontier, resolveUc7FinishHarmony } = await import('../public/uc7-a2ui-presets.mjs');
+
+  assert.equal(UC7_CUSTOM_COMPONENT_NAMES.length, 15);
+  for (const name of ['UnitMixSuiteMatrix', 'RfpSubstitutionBoard', 'TradeoffParetoExplorer', 'SuiteElevationBoard']) {
+    assert.ok(UC7_CUSTOM_COMPONENT_NAMES.includes(name), `Missing custom component ${name}`);
+    assert.ok(lgB2bCatalog.components.has(name), `Catalog missing ${name}`);
+  }
+
+  // Bundle math parity (+2% Full-Suite bonus for >=3 distinct categories, capped at 20%)
+  const r = UC7_NA_LG_CATALOG.find((p) => p.sku === 'LRSXC2306S');
+  const c = UC7_NA_LG_CATALOG.find((p) => p.sku === 'LSIL6336F');
+  const d = UC7_NA_LG_CATALOG.find((p) => p.sku === 'LDNTH862S');
+  const w = UC7_NA_LG_CATALOG.find((p) => p.sku === 'WKHC252HBA');
+  const bq = calculateUc7BundleQuote([{
+    id: 'suite1',
+    units: 15,
+    slots: [
+      { category: 'Refrigeration', product: r },
+      { category: 'Cooking', product: c },
+      { category: 'Dishwashers', product: d },
+      { category: 'Washers & Dryers', product: w }
+    ]
+  }]);
+  assert.equal(bq.totalUnits, 15);
+  assert.equal(bq.totalAppliances, 60);
+  assert.equal(bq.baseTierPct, 18);
+  assert.equal(bq.suiteBonusPct, 2);
+  assert.equal(bq.effectiveDiscountPct, 20);
+
+  // Pareto dominance & finish harmony checks
+  const pOut = computeUc7ParetoFrontier([
+    { sku: 'A', x: 1000, y: 42 },
+    { sku: 'B', x: 1200, y: 45 },
+    { sku: 'C', x: 1500, y: 39 }
+  ], true, true);
+  assert.deepEqual(pOut.map((p) => p.isPareto), [true, false, true]);
+  assert.equal(resolveUc7FinishHarmony([r, { ...c, color: 'Black Ceramic Glass' }]).status, 'harmonized');
+
+  const engine = createUc7LocalEngine();
+  const promptCases = [
+    ['unit_mix', UC7_PRESET_PROMPTS[10].prompt, 'Suite BOM & Quote', 'UnitMixSuiteMatrix'],
+    ['rfp_ve', UC7_PRESET_PROMPTS[11].prompt, 'RFP VE Substitution', 'RfpSubstitutionBoard'],
+    ['pareto', UC7_PRESET_PROMPTS[12].prompt, 'Pareto Trade-Off Map', 'TradeoffParetoExplorer'],
+    ['elevation', UC7_PRESET_PROMPTS[13].prompt, 'Kitchen Elevation', 'SuiteElevationBoard']
+  ];
+  for (const [label, prompt, expType, expComp] of promptCases) {
+    const res = engine.handlePrompt(prompt);
+    assert.equal(res.surfaceType, expType, `${label} surfaceType mismatch`);
+    assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, label);
+    const comps = res.a2ui_messages[2].updateComponents.components;
+    assert.ok(comps.some((comp) => comp.component === expComp), `${label} missing ${expComp}`);
+
+    const snap = {
+      components: comps,
+      dataModel: res.a2ui_messages[1].updateDataModel.value,
+      stage: res.stage,
+      title: `Export ${label}`
+    };
+    const emailHtml = compileA2uiSurfaceToEmailHtml(snap);
+    const plain = compileA2uiSurfaceToPlainText(snap);
+    const quick = buildStandaloneQuickPageHtml(snap);
+    assert.ok(emailHtml.length > 250, `${label} email export too short`);
+    assert.ok(plain.length > 60, `${label} plain export too short`);
+    assert.ok(quick.includes('<!DOCTYPE html>'));
+  }
+
+  // All 13 new Fast-Path actions in Local Engine pass STRICT_VALIDATION
+  const newActions = [
+    { name: 'update_rfp_units', context: { units: 50 } },
+    { name: 'toggle_rfp_lock', context: { rowId: engine.getState().activeRfp?.rows?.[0]?.rowId || 'rfp_0_GNE27JYMFS' } },
+    { name: 'promote_rfp_to_suite', context: {} },
+    { name: 'update_suite_mix', context: { typologyId: '1br', units: 25, installPlan: 'white_glove', warrantyPlan: 'pro_3yr' } },
+    { name: 'align_suite_finish', context: { finishFamily: 'black_stainless' } },
+    { name: 'open_suite_elevation', context: {} },
+    { name: 'swap_suite_slot', context: { category: 'Dishwashers', sku: 'LDNTH862S' } },
+    { name: 'open_suite_bom', context: {} },
+    { name: 'switch_pareto_axes', context: { category: 'Dishwashers', yKey: 'energy_kwh_yr' } },
+    { name: 'pin_pareto_sku', context: { sku: 'LDNTH862S' } },
+    { name: 'add_to_suite_bom', context: { sku: 'LDNTH862S' } },
+    { name: 'open_bundle_booking', context: {} },
+    { name: 'submit_booking', context: { sku: 'MULTI-SUITE-BOM', company: 'Harbor Partners', contactName: 'Alex Kim', email: 'alex@harbor.com', channel: ['onsite'] } }
+  ];
+  for (const act of newActions) {
+    const res = engine.handleAction(act);
+    assertValidWithRealProcessor(MessageProcessor, catalogs, STRICT_VALIDATION, res.a2ui_messages, `local-action:${act.name}`);
+  }
+});
+
+test('UC7 Phase 1A Scaffold -> Phase 1B Crosswalk -> Phase 2 Commentary transitions cleanly under STRICT_VALIDATION', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const { needsSurfaceRecreateForUpdate, splitA2uiMessagesIntoWaves } = await import('../public/uc7-a2ui-demo.mjs');
+  const validationErrors = [];
+  const processor = new MessageProcessor([lgB2bCatalog, basicCatalog], undefined, {
+    version: '1.0',
+    validationConfig: STRICT_VALIDATION,
+    reportErrorsOnly: true,
+    errorHandler: (err) => validationErrors.push(err?.message || String(err))
+  });
+  const catalogs = [lgB2bCatalog, basicCatalog];
+  assert.equal(typeof splitA2uiMessagesIntoWaves, 'function');
+
+  // 1) Topology replacement guard: dropping scaffold nodes triggers surface recreate; in-place commentary does not
+  assert.equal(
+    needsSurfaceRecreateForUpdate(['root', 'hdr', 'scaffoldCallout', 'scaffoldKpis'], [
+      { id: 'root', component: 'Column', children: ['hdr', 'crosswalkSplit', 'prodCard_0'] },
+      { id: 'hdr', component: 'SectionHeader', title: 'Crosswalk' },
+      { id: 'crosswalkSplit', component: 'CrosswalkSplitCard', title: 'Bosch vs LG' },
+      { id: 'prodCard_0', component: 'ProductCard', sku: 'LDNTH862S', name: 'LG DW' }
+    ]),
+    true
+  );
+  assert.equal(
+    needsSurfaceRecreateForUpdate(['root', 'hdr', 'crosswalkSplit', 'prodCard_0'], [
+      { id: 'root', component: 'Column', children: ['hdr', 'crosswalkSplit', 'prodCard_0'] },
+      { id: 'hdr', component: 'SectionHeader', title: 'Updated Brief' },
+      { id: 'crosswalkSplit', component: 'CrosswalkSplitCard', title: 'Bosch vs LG' },
+      { id: 'prodCard_0', component: 'ProductCard', sku: 'LDNTH862S', name: 'LG DW' }
+    ]),
+    false
+  );
+
+  // 2) Phase 1A Scaffold
+  processor.processMessages([
+    { version: '1.0', createSurface: { surfaceId: UC7_SURFACE_ID, catalogId: UC7_B2B_CATALOG_ID, sendDataModel: true } },
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: UC7_SURFACE_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['hdr', 'scaffoldCallout', 'scaffoldKpis'] },
+          { id: 'hdr', component: 'SectionHeader', title: 'Building Symmetrical Competitor Crosswalk...' },
+          { id: 'scaffoldCallout', component: 'ComplianceCallout', title: 'Blueprint Locked', message: 'Hydrating SQLite...' },
+          { id: 'scaffoldKpis', component: 'KpiStrip', items: [{ label: 'Blueprint', value: 'Competitor Crosswalk' }] }
+        ]
+      }
+    }
+  ]);
+
+  // 3) Phase 1B Full Replacement (deleteSurface + createSurface + Crosswalk)
+  processor.processMessages([
+    { version: '1.0', deleteSurface: { surfaceId: UC7_SURFACE_ID } },
+    { version: '1.0', createSurface: { surfaceId: UC7_SURFACE_ID, catalogId: UC7_B2B_CATALOG_ID, sendDataModel: true } },
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: UC7_SURFACE_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['hdr', 'crosswalkSplit', 'prodCard_0'] },
+          { id: 'hdr', component: 'SectionHeader', title: 'Bosch vs LG Crosswalk', subtitle: 'Initial SQLite grounding' },
+          {
+            id: 'crosswalkSplit',
+            component: 'CrosswalkSplitCard',
+            title: 'Bosch SHV9PCM3N vs LG LDNTH862S',
+            competitor: { brand: 'Bosch', sku: 'SHV9PCM3N', name: 'Benchmark 24" Built-In Dishwasher', priceLabel: '$2,149 USD' },
+            lg: { brand: 'LG', sku: 'LDNTH862S', name: 'LG Top Control Dishwasher with QuadWash Pro', priceLabel: '$1,149 USD' },
+            deltas: [{ label: 'List Price Delta', deltaText: '-$1,000 / u', pct: 47, tone: 'positive' }]
+          },
+          { id: 'prodCard_0', component: 'ProductCard', sku: 'LDNTH862S', name: 'LG Top Control Dishwasher' }
+        ]
+      }
+    }
+  ]);
+
+  // 4) Phase 2 In-Place Commentary Patch
+  processor.processMessages([
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: UC7_SURFACE_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['hdr', 'crosswalkSplit', 'prodCard_0'] },
+          { id: 'hdr', component: 'SectionHeader', title: 'Bosch vs LG Crosswalk', subtitle: 'Verified by executive brief' },
+          {
+            id: 'crosswalkSplit',
+            component: 'CrosswalkSplitCard',
+            title: 'Bosch SHV9PCM3N vs LG LDNTH862S',
+            competitor: { brand: 'Bosch', sku: 'SHV9PCM3N', name: 'Benchmark 24" Built-In Dishwasher', priceLabel: '$2,149 USD' },
+            lg: { brand: 'LG', sku: 'LDNTH862S', name: 'LG Top Control Dishwasher with QuadWash Pro', priceLabel: '$1,149 USD' },
+            deltas: [{ label: 'List Price Delta', deltaText: '-$1,000 / u', pct: 47, tone: 'positive' }]
+          },
+          { id: 'prodCard_0', component: 'ProductCard', sku: 'LDNTH862S', name: 'LG Top Control Dishwasher' }
+        ]
+      }
+    }
+  ]);
+
+  assert.deepEqual(validationErrors, []);
+  const surface = processor.model.getSurface(UC7_SURFACE_ID);
+  assert.ok(surface);
+  assert.equal(surface.componentsModel.get('scaffoldCallout'), undefined);
+  assert.equal(surface.componentsModel.get('crosswalkSplit')?.type, 'CrosswalkSplitCard');
+  assert.equal(surface.componentsModel.get('hdr')?.properties?.subtitle, 'Verified by executive brief');
+  void catalogs;
+});
+
+test('UC7 Wave 2 Industrial Monograph & F11–F20 fixes pass validation and invariants', async () => {
+  const [catSrc, presetSrc, exportSrc, demoSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-presets.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-export.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+  ]);
+
+  // F14, F19, F20, F21: Zero Plus Jakarta Sans / Inter / Arial / side-tab / rAF debounce / validateIsoDateInput
+  assert.equal(/Plus Jakarta Sans/.test(catSrc), false);
+  assert.equal(/'Inter'|"Inter"/.test(catSrc), false);
+  assert.equal(/border-left:\s*4px\s+solid/i.test(catSrc), false);
+  assert.match(catSrc, /requestAnimationFrame/);
+  assert.match(catSrc, /:focus-visible/);
+  assert.match(catSrc, /validateIsoDateInput/);
+  assert.match(catSrc, /role="alert"/);
+  assert.equal(/Arial|Plus Jakarta Sans|border-left:\s*4px/i.test(exportSrc), false);
+  assert.match(exportSrc, /IBM Plex Sans/);
+  assert.match(exportSrc, /Estimated Sales Tax \(8\.25%\)/);
+
+  // F12: Cross-category compare omits green highlight on 90° Door Open Width; same-category fridge compare picks min
+  const engine = createUc7LocalEngine();
+  const cmpCross = engine.handlePrompt(UC7_PRESET_PROMPTS[8].prompt);
+  const cmpMatrix = cmpCross.a2ui_messages[2].updateComponents.components.find((c) => c.component === 'ComparisonMatrix');
+  const doorRowCross = cmpMatrix.rows.find((r) => r.label.includes('90° Door Open Width'));
+  assert.equal(doorRowCross.highlightIndex, undefined);
+
+  const sameCatCompare = engine.handlePrompt('Compare LRSXC2306S, LRMDS3006D, and LRFLS3216S side by side');
+  const sameMatrix = sameCatCompare.a2ui_messages[2].updateComponents.components.find((c) => c.component === 'ComparisonMatrix');
+  const doorRowSame = sameMatrix.rows.find((r) => r.label.includes('90° Door Open Width'));
+  assert.equal(typeof doorRowSame.highlightIndex, 'number');
+
+  // F13: Bosch crosswalk +5 dBA delta uses warning tone + louder copy
+  const boschRes = createUc7LocalEngine().handlePrompt(UC7_PRESET_PROMPTS[6].prompt);
+  const cw = boschRes.a2ui_messages[2].updateComponents.components.find((c) => c.component === 'CrosswalkSplitCard');
+  const acoustic = cw.deltas.find((d) => d.label === 'Acoustic Delta');
+  assert.equal(acoustic.tone, 'warning');
+  assert.match(acoustic.deltaText, /louder/);
+
+  // F15: USD Quote avoids grand-total triple repeat and includes retail benchmark explanation
+  const quoteRes = createUc7LocalEngine().handlePrompt(UC7_PRESET_PROMPTS[7].prompt);
+  const qComps = quoteRes.a2ui_messages[2].updateComponents.components;
+  const qHdr = qComps.find((c) => c.id === 'quoteHdr');
+  const qTbl = qComps.find((c) => c.id === 'summaryTable');
+  assert.match(qHdr.priceLabel, /List · .*Net/);
+  assert.match(qTbl.subtitle, /Home Depot promo/i);
+
+  // F16: Cost Reconciliation Bridge present in catalog & export
+  assert.match(catSrc, /Project Cost Reconciliation Bridge/);
+
+  // F17: KitchenAid Double Oven KFED500EBS matches LG range with explicit warning, and cooktop swap warns explicitly
+  const rfpEngine = createUc7LocalEngine();
+  const rfpRes = rfpEngine.handlePrompt(UC7_PRESET_PROMPTS[11].prompt);
+  const board = rfpRes.a2ui_messages[2].updateComponents.components.find((c) => c.component === 'RfpSubstitutionBoard');
+  const kaRow = board.rows.find((r) => r.competitor.sku === 'KFED500EBS');
+  assert.equal(kaRow.lgMatch.sku, 'LRIN6323YE');
+  assert.ok(kaRow.alternatives.some((a) => a.sku === 'CBIH3013BE'));
+  assert.ok(kaRow.verdicts.some((v) => v.tone === 'warning' && /Single oven/i.test(v.text)));
+  const swappedRes = rfpEngine.handleAction({ name: 'swap_rfp_row', context: { rowId: kaRow.rowId, lgSku: 'CBIH3013BE' } });
+  const swappedBoard = swappedRes.a2ui_messages[2].updateComponents.components.find((c) => c.component === 'RfpSubstitutionBoard');
+  const kaSwapped = swappedBoard.rows.find((r) => r.competitor.sku === 'KFED500EBS');
+  assert.ok(kaSwapped.verdicts.some((v) => v.tone === 'warning' && /Cooktop only/i.test(v.text)));
+
+  // F18: back_to_matches restores prior Discovery filters instead of Concierge; Reset confirmation + Undo present
+  const navEngine = createUc7LocalEngine();
+  navEngine.handlePrompt(UC7_PRESET_PROMPTS[2].prompt);
+  navEngine.handleAction({ name: 'compare_models', context: {} });
+  const backRes = navEngine.handleAction({ name: 'back_to_matches', context: {} });
+  assert.equal(backRes.stage, 'discover');
+  assert.match(presetSrc, /back_to_matches/);
+  assert.match(demoSrc, /lastTurnMessages/);
+  assert.match(demoSrc, /confirmPending/);
+  assert.match(demoSrc, /uc7-undoResetBtn/);
 });

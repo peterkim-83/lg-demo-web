@@ -2177,10 +2177,12 @@ def test_uc7_turn_true_two_phase_sse_ordering_and_inplace_patch(tmp_path, monkey
     assert "{" not in delta_text
     assert "20-unit fleet" in delta_text
 
-    # Only ONE createSurface across the entire turn; Phase 2 is an in-place updateComponents patch
+    # Phase 1A scaffold creates surface #1; Phase 1B deletes scaffold + creates hydrated surface #2; Phase 2 patches in-place
     a2ui_payloads = [e[1] for e in events if e[0] == "a2ui_message"]
+    delete_count = sum(1 for m in a2ui_payloads if "deleteSurface" in m)
     create_count = sum(1 for m in a2ui_payloads if "createSurface" in m)
-    assert create_count == 1
+    assert delete_count == 1
+    assert create_count == 2
     assert any(
         "updateComponents" in m
         and any(c.get("component") == "TcoBarChart" for c in m["updateComponents"]["components"])
@@ -2436,6 +2438,9 @@ def test_true_3phase_progressive_hydration_scaffold_order(tmp_path, monkeypatch)
             yield "data: [DONE]"
 
     class _StreamCtx:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
         async def __aenter__(self):
             return _StreamResp()
 
@@ -2514,6 +2519,275 @@ def test_true_3phase_progressive_hydration_scaffold_order(tmp_path, monkeypatch)
     assert 0 < scaffold_idx < blueprint_idx < first_delta_idx < reply_idx < done_idx
 
     a2ui_msgs = [dt for ev, dt in events if ev == "a2ui_message"]
-    assert sum(1 for m in a2ui_msgs if "createSurface" in m) == 1
+    assert sum(1 for m in a2ui_msgs if "deleteSurface" in m) == 1
+    assert sum(1 for m in a2ui_msgs if "createSurface" in m) == 2
     assert sum(1 for m in a2ui_msgs if "updateComponents" in m) == 3
+    del_idx = next(i for i, m in enumerate(a2ui_msgs) if "deleteSurface" in m)
+    uc_indices = [i for i, m in enumerate(a2ui_msgs) if "updateComponents" in m]
+    cs_indices = [i for i, m in enumerate(a2ui_msgs) if "createSurface" in m]
+    assert cs_indices[0] < uc_indices[0] < del_idx < cs_indices[1] < uc_indices[1] < uc_indices[2]
     assert events[done_idx][1]["count"] == len(a2ui_msgs)
+
+
+def test_crosswalk_3phase_scaffold_to_hydrated_no_orphans(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+    uc7.CatalogRepository(str(db_path)).upsert_competitor_ref({
+        "sku": "SHV9PCM3N",
+        "brand_name": "Bosch",
+        "name": 'Bosch Benchmark 24" Built-In Dishwasher',
+        "category": "Dishwashers",
+        "subcategory": "Dishwashers",
+        "detail_category": "Built-In Dishwashers",
+        "msrp_usd": 2149.0,
+        "width_in": 23.56,
+        "depth_in": 23.75,
+        "height_in": 33.875,
+        "energy_star": 1,
+    })
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({
+            "llm": {"apiKey": ""},
+            "decisionLlm": {
+                "endpoint": "https://frproject.openai.azure.com/openai/v1",
+                "model": "Decision-1",
+                "slotModel": "gpt-5.4-mini",
+                "apiKey": "dec-test-key",
+            },
+            "sqlitePath": str(db_path),
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+
+    class _StreamCtx:
+        status_code = 200
+        headers = {"content-type": "text/event-stream"}
+
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_a):
+            return False
+        def raise_for_status(self):
+            return None
+        async def aiter_lines(self):
+            yield 'data: {"choices":[{"delta":{"content":"Matched Bosch dishwashers cleanly."}}]}'
+            yield 'data: {"choices":[{"delta":{"content":"---A2UI_PATCH---{\\"title\\":\\"Bosch Dishwasher Crosswalk to LG\\"}"}}]}'
+            yield "data: [DONE]"
+
+    class _Crosswalk3PhaseClient:
+        def __init__(self, *args, **kwargs):
+            pass
+        async def __aenter__(self):
+            return self
+        async def __aexit__(self, *_a):
+            return False
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/systemone"):
+                return httpx.Response(200, json={"answers": {
+                    "scope_status": {"choice": "IN_SCOPE", "confidence": 1.0},
+                    "ui_template": {"choice": "CROSSWALK_SPLIT", "confidence": 0.9},
+                    "visual_widget": {"choice": "DELTA_GAUGE", "confidence": 0.65},
+                    "primary_category": {"choice": "Dishwashers", "confidence": 1.0},
+                    "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.95},
+                    "next_narrowing_axis": {"choice": "COMPETITOR_CROSSWALK", "confidence": 0.65},
+                }}, request=httpx.Request("POST", url))
+            await asyncio.sleep(0.06)
+            return httpx.Response(200, json={"choices": [{"message": {"content": __import__("json").dumps({
+                "intent": "competitor_match",
+                "categories": ["Dishwashers"],
+                "competitor_brand": "Bosch",
+                "ui_template": "CROSSWALK_SPLIT",
+            })}}]}, request=httpx.Request("POST", url))
+        def stream(self, method, url, headers=None, json=None):
+            return _StreamCtx()
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _Crosswalk3PhaseClient)
+    req = uc7.Uc7TurnRequest(message="Find equivalent or upgrade LG models for our Bosch dishwashers", stream=True)
+    sse_resp = asyncio.run(uc7.uc7_turn(req, _DummyRequest("text/event-stream"), _user={}))
+
+    async def _collect():
+        out = []
+        async for chunk in sse_resp.body_iterator:
+            for block in chunk.strip().split("\n\n"):
+                lines = block.splitlines()
+                ev = next((l[6:].strip() for l in lines if l.startswith("event:")), "")
+                dt = next((l[5:].strip() for l in lines if l.startswith("data:")), "{}")
+                out.append((ev, json.loads(dt)))
+        return out
+
+    events = asyncio.run(_collect())
+    a2ui_msgs = [dt for ev, dt in events if ev == "a2ui_message"]
+
+    # Replay surface lifecycle strictly: no orphan component may survive any updateComponents wave
+    surface_comps: dict[str, dict[str, Any]] = {}
+    for idx, m in enumerate(a2ui_msgs):
+        if "deleteSurface" in m:
+            surface_comps.clear()
+        elif "createSurface" in m:
+            assert not surface_comps, f"createSurface at idx={idx} called without deleteSurface"
+        elif "updateComponents" in m:
+            for c in m["updateComponents"]["components"]:
+                surface_comps[c["id"]] = c
+            root = surface_comps.get("root")
+            assert root and isinstance(root.get("children"), list)
+            reachable = set()
+            stack = ["root"]
+            while stack:
+                cid = stack.pop()
+                if cid in reachable or cid not in surface_comps:
+                    continue
+                reachable.add(cid)
+                for ch in (surface_comps[cid].get("children") or []):
+                    stack.append(ch)
+            orphans = set(surface_comps.keys()) - reachable
+            assert not orphans, f"Orphaned components after msg[{idx}]: {orphans}"
+
+    assert "crosswalkSplit" in surface_comps
+    assert "scaffoldCallout" not in surface_comps
+    assert surface_comps["hdr"]["title"] == "Bosch Dishwasher Crosswalk to LG"
+
+
+def test_bundle_bom_rfp_pareto_elevation_engines_and_fast_paths(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+    monkeypatch.setenv("UC7_A2UI_SQLITE_PATH", str(db_path))
+    repo = uc7.CatalogRepository(str(db_path))
+
+    # 1. Verify 15 custom components and Concierge 6 tiles
+    assert {
+        "UnitMixSuiteMatrix", "RfpSubstitutionBoard", "TradeoffParetoExplorer", "SuiteElevationBoard"
+    }.issubset(uc7.LG_CUSTOM_COMPONENT_NAMES)
+    conc_msgs = uc7.build_concierge_surface(repo.get_facets({}), repo.summary_counts())
+    ok_conc, errs_conc = uc7.validate_a2ui_v1_messages(conc_msgs)
+    assert ok_conc, errs_conc
+    conc_grid = next(c for c in conc_msgs[2]["updateComponents"]["components"] if c["id"] == "concPrompts")
+    assert len(conc_grid["items"]) == 6
+
+    # 2. Bundle quote formula (+2% Full-Suite bonus for >=3 categories, capped at 20%, null-metric guard)
+    suite = uc7.build_default_typologies(repo, {"units": 60})
+    q_sum = uc7.calculate_b2b_bundle_quote(suite["typologies"], install_plan="standard", warranty_plan="pro_3yr", include_site_survey=True)
+    assert q_sum["baseTierPct"] == 18
+    assert q_sum["suiteBonusPct"] == 2
+    assert q_sum["effectiveDiscountPct"] == 20
+    assert q_sum["totalUnits"] > 0 and q_sum["totalAppliances"] >= 50
+    assert q_sum["totalUsd"] > q_sum["equipmentNetUsd"]
+
+    # Null energy_kwh_yr must be excluded from subtotal rather than treated as 0 kWh/yr
+    null_typ = [{
+        "id": "t1",
+        "units": 5,
+        "slots": [{"category": "Cooking", "product": {"sku": "TEST1", "category": "Cooking", "msrp_usd": 1000, "energy_kwh_yr": None}}],
+    }]
+    q_null = uc7.calculate_b2b_bundle_quote(null_typ)
+    assert q_null["annualEnergyCostUsd"] is None
+    assert q_null["missingEnergyLines"] == 1
+    assert q_null["suiteBonusPct"] == 0
+
+    # 3. Finish harmony resolver
+    products, _ = uc7._builtin_dataset()
+    fridge = next(p for p in products if p["category"] == "Refrigeration")
+    cooktop_glass = {**next(p for p in products if p["category"] == "Cooking"), "color": "Black Ceramic Glass"}
+    washer_white = {**next(p for p in products if p["category"] == "Washers & Dryers"), "color": "White"}
+    harm_ok = uc7.resolve_finish_harmony([fridge, cooktop_glass])
+    assert harm_ok["status"] == "harmonized"
+    harm_mix = uc7.resolve_finish_harmony([fridge, washer_white])
+    assert harm_mix["status"] == "mismatch"
+
+    # 4. Multi-brand RFP VE vs single-competitor Crosswalk preservation
+    single_res = asyncio.run(uc7.uc7_turn(
+        uc7.Uc7TurnRequest(message="Find LG equivalent for GE GNE27JYMFS", stream=False),
+        _DummyRequest("application/json"),
+        _user={},
+    ))
+    assert single_res.body["surfaceType"] == "Competitor Crosswalk"
+
+    rfp_res = asyncio.run(uc7.uc7_turn(
+        uc7.Uc7TurnRequest(
+            session_id="sess_rfp_ve",
+            message="Value-engineer our 40-unit schedule: GE GNE27JYMFS, Bosch SHV9PCM3N, Whirlpool WFW6605MC",
+            stream=False,
+        ),
+        _DummyRequest("application/json"),
+        _user={},
+    ))
+    assert rfp_res.body["stage"] == "discover"
+    assert rfp_res.body["surfaceType"] == "RFP VE Substitution"
+    ok_rfp, errs_rfp = uc7.validate_a2ui_v1_messages(rfp_res.body["a2ui_messages"])
+    assert ok_rfp, errs_rfp
+    rfp_comp = next(c for c in rfp_res.body["a2ui_messages"][2]["updateComponents"]["components"] if c["component"] == "RfpSubstitutionBoard")
+    assert len(rfp_comp["rows"]) >= 2
+
+    # 5. Fast-Path RFP actions -> promote_rfp_to_suite -> UnitMixSuiteMatrix -> align_suite_finish -> open_suite_elevation -> open_bundle_booking -> submit_booking
+    for act_name, ctx, exp_surf in [
+        ("update_rfp_units", {"units": 55}, "RFP VE Substitution"),
+        ("toggle_rfp_lock", {"rowId": rfp_comp["rows"][0]["rowId"]}, "RFP VE Substitution"),
+        ("promote_rfp_to_suite", {}, "Suite BOM & Quote"),
+        ("update_suite_mix", {"typologyId": "1br", "units": 30, "warrantyPlan": "pro_3yr"}, "Suite BOM & Quote"),
+        ("align_suite_finish", {"finishFamily": "black_stainless"}, "Suite BOM & Quote"),
+        ("open_suite_elevation", {}, "Kitchen Elevation"),
+        ("open_suite_bom", {}, "Suite BOM & Quote"),
+        ("open_bundle_booking", {}, "Consultation"),
+        ("submit_booking", {"sku": "MULTI-SUITE-BOM", "company": "Skyline Dev", "contactName": "Dana Lee", "email": "dana@skyline.com", "channel": ["onsite"]}, "Consultation"),
+    ]:
+        act_res = asyncio.run(uc7.uc7_turn(
+            uc7.Uc7TurnRequest(session_id="sess_rfp_ve", action=uc7.Uc7ActionPayload(name=act_name, context=ctx), stream=False),
+            _DummyRequest("application/json"),
+            _user={},
+        ))
+        assert act_res.body["fast_path"] is True
+        assert act_res.body["surfaceType"] == exp_surf
+        ok_act, errs_act = uc7.validate_a2ui_v1_messages(act_res.body["a2ui_messages"])
+        assert ok_act, f"{act_name}: {errs_act}"
+        if act_name == "submit_booking":
+            rcpt = next(c for c in act_res.body["a2ui_messages"][2]["updateComponents"]["components"] if c["id"] == "receiptTable")
+            assert rcpt["badge"].startswith("BK-LG-")
+
+    # 6. Pareto Frontier & Tradeoff surface integration
+    pts = [
+        {"sku": "A", "x": 800, "y": 48},
+        {"sku": "B", "x": 1000, "y": 42},
+        {"sku": "C", "x": 1200, "y": 44},  # dominated by B (higher price AND higher dBA)
+        {"sku": "D", "x": 1500, "y": 39},
+    ]
+    uc7.compute_pareto_frontier(pts, x_lower_better=True, y_lower_better=True)
+    assert [pt["isPareto"] for pt in pts] == [True, True, False, True]
+
+    par_res = asyncio.run(uc7.uc7_turn(
+        uc7.Uc7TurnRequest(session_id="sess_pareto", message="Plot all LG dishwashers by price vs noise level (dBA)", stream=False),
+        _DummyRequest("application/json"),
+        _user={},
+    ))
+    assert par_res.body["surfaceType"] == "Pareto Trade-Off Map"
+    ok_par, errs_par = uc7.validate_a2ui_v1_messages(par_res.body["a2ui_messages"])
+    assert ok_par, errs_par
+
+    for act_name, ctx in [
+        ("switch_pareto_axes", {"category": "Dishwashers", "yKey": "energy_kwh_yr"}),
+        ("pin_pareto_sku", {"sku": "LDNTH862S"}),
+        ("add_to_suite_bom", {"sku": "LDNTH862S"}),
+    ]:
+        p_act = asyncio.run(uc7.uc7_turn(
+            uc7.Uc7TurnRequest(session_id="sess_pareto", action=uc7.Uc7ActionPayload(name=act_name, context=ctx), stream=False),
+            _DummyRequest("application/json"),
+            _user={},
+        ))
+        ok_pa, errs_pa = uc7.validate_a2ui_v1_messages(p_act.body["a2ui_messages"])
+        assert ok_pa, f"{act_name}: {errs_pa}"
+
+    # Tradeoff surface includes TradeoffParetoExplorer when >=2 models have metrics
+    trd_msgs = uc7.build_tradeoff_surface(
+        [p for p in products if p["category"] == "Dishwashers"][:2],
+        {"categories": ["Dishwashers"], "max_price_usd": 700, "max_noise_dba": 40},
+        ["Budget cap", "Max dBA noise"],
+        repo.get_facets({"categories": ["Dishwashers"]}),
+        category_pool=[p for p in products if p["category"] == "Dishwashers"],
+    )
+    ok_trd, errs_trd = uc7.validate_a2ui_v1_messages(trd_msgs)
+    assert ok_trd, errs_trd
+    assert any(c["component"] == "TradeoffParetoExplorer" for c in trd_msgs[2]["updateComponents"]["components"])

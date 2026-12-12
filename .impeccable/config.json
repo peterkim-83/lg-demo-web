@@ -1,0 +1,15 @@
+{
+  "buildPath": "code",
+  "detector": {
+    "ignoreRules": [],
+    "ignoreFiles": [],
+    "ignoreValues": [
+      {
+        "rule": "design-system-font",
+        "value": "material symbols outlined",
+        "createdAt": "2026-12-12T03:42:34.172Z",
+        "reason": "Agent: Google icon glyph font required by existing UC6/UC7 contract"
+      }
+    ]
+  }
+}

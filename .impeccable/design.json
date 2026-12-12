@@ -1,0 +1,178 @@
+{
+  "schemaVersion": 2,
+  "generatedAt": "2026-12-12T03:45:00Z",
+  "title": "Design System: LG North America B2B A2UI Studio",
+  "extensions": {
+    "colorMeta": {
+      "crimson-primary": {
+        "role": "primary",
+        "displayName": "Crimson Primary",
+        "canonical": "#A50034",
+        "tonalRamp": ["#3A0012", "#59001C", "#7A0026", "#A50034", "#C82353", "#E45D81", "#F5A8BC", "#FDF2F4"]
+      },
+      "crimson-deep": {
+        "role": "primary",
+        "displayName": "Crimson Deep",
+        "canonical": "#820029",
+        "tonalRamp": ["#2D000E", "#480016", "#640020", "#820029", "#A50034", "#CB3D64", "#EC8EA7", "#FDF2F4"]
+      },
+      "graphite-rail": {
+        "role": "neutral",
+        "displayName": "Graphite Rail",
+        "canonical": "#181B20",
+        "tonalRamp": ["#0D0F12", "#181B20", "#22262D", "#2C313A", "#464D59", "#747C8A", "#B2B8C2", "#ECEBE7"]
+      },
+      "alabaster-ground": {
+        "role": "neutral",
+        "displayName": "Alabaster Ground",
+        "canonical": "#F6F5F2",
+        "tonalRamp": ["#2E2D2A", "#4B4A45", "#6E6C66", "#95928B", "#BAB7B0", "#D6D4CE", "#EFECE6", "#F6F5F2"]
+      },
+      "plate-white": {
+        "role": "neutral",
+        "displayName": "Plate White",
+        "canonical": "#FFFFFF",
+        "tonalRamp": ["#242629", "#474A50", "#6E727A", "#979BA3", "#BEC1C7", "#DFE1E5", "#F4F5F7", "#FFFFFF"]
+      },
+      "ink-primary": {
+        "role": "neutral",
+        "displayName": "Ink Primary",
+        "canonical": "#141619",
+        "tonalRamp": ["#0A0B0D", "#141619", "#282C32", "#3E434D", "#5C626E", "#8A909C", "#C5C8CF", "#F2F3F5"]
+      },
+      "forest-pass": {
+        "role": "semantic",
+        "displayName": "Forest Pass",
+        "canonical": "#0D6E52",
+        "tonalRamp": ["#04261C", "#074231", "#0A5841", "#0D6E52", "#1D8F6D", "#4DB292", "#9CD7C3", "#EDF7F3"]
+      },
+      "ochre-warn": {
+        "role": "semantic",
+        "displayName": "Ochre Warn",
+        "canonical": "#B45309",
+        "tonalRamp": ["#3B1902", "#5F2A05", "#883D07", "#B45309", "#D4721F", "#E89C56", "#F6CCA3", "#FEF6EC"]
+      },
+      "cobalt-compare": {
+        "role": "semantic",
+        "displayName": "Cobalt Compare",
+        "canonical": "#1E40AF",
+        "tonalRamp": ["#0A1742", "#112466", "#18328A", "#1E40AF", "#3B60CC", "#6D8CE0", "#AEC0F2", "#EFF4FF"]
+      }
+    },
+    "typographyMeta": {
+      "display": { "displayName": "Display", "purpose": "Workspace and major surface titles." },
+      "headline": { "displayName": "Headline", "purpose": "Panel titles, comparison headers, and total readouts." },
+      "title": { "displayName": "Title", "purpose": "Product SKU titles, typology headers, and rail headers." },
+      "body": { "displayName": "Body", "purpose": "Copilot messages, descriptions, and table data." },
+      "label": { "displayName": "Label", "purpose": "12px minimum UI control labels, headers, and status tags." },
+      "mono": { "displayName": "Mono", "purpose": "SKU codes, measurements, and live protocol logs." }
+    },
+    "shadows": [
+      { "name": "none", "value": "none", "purpose": "Default flat architectural plates separated by 1px rules." },
+      { "name": "overlay", "value": "0 4px 14px rgba(20, 22, 25, 0.12)", "purpose": "Floating scroll-to-bottom button and calendar popovers." },
+      { "name": "rail-drawer", "value": "12px 0 32px rgba(20, 22, 25, 0.28)", "purpose": "Hover-expanded 64px host rail overlay." }
+    ],
+    "motion": [
+      { "name": "ease-architectural", "value": "cubic-bezier(0.2, 0, 0, 1)", "purpose": "150-180ms state and rail transitions without bounce." }
+    ],
+    "breakpoints": [
+      { "name": "desktop-compact", "value": "1280px" },
+      { "name": "desktop-primary", "value": "1440px" },
+      { "name": "desktop-wide", "value": "1920px" }
+    ]
+  },
+  "components": [
+    {
+      "name": "Primary Button",
+      "kind": "button",
+      "refersTo": "button-primary",
+      "description": "Primary executive action in LG Heritage Crimson.",
+      "html": "<button class=\"ds-btn-primary\">Configure Quote</button>",
+      "css": ".ds-btn-primary { background: #A50034; color: #FFFFFF; border: 1px solid #A50034; border-radius: 6px; padding: 8px 16px; height: 36px; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2,0,0,1); } .ds-btn-primary:hover { background: #820029; border-color: #820029; } .ds-btn-primary:focus-visible { outline: 2px solid #A50034; outline-offset: 2px; } .ds-btn-primary:active { transform: translateY(1px); }"
+    },
+    {
+      "name": "Secondary Button",
+      "kind": "button",
+      "refersTo": "button-secondary",
+      "description": "Standard secondary specification or export action.",
+      "html": "<button class=\"ds-btn-secondary\">Export HTML</button>",
+      "css": ".ds-btn-secondary { background: #FFFFFF; color: #141619; border: 1px solid #D6D4CE; border-radius: 6px; padding: 8px 14px; height: 34px; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; cursor: pointer; transition: background-color 150ms cubic-bezier(0.2,0,0,1), border-color 150ms; } .ds-btn-secondary:hover { background: #EFECE6; border-color: #B9B6AE; } .ds-btn-secondary:focus-visible { outline: 2px solid #A50034; outline-offset: 2px; } .ds-btn-secondary:active { background: #E5E3DC; }"
+    },
+    {
+      "name": "Copilot Input",
+      "kind": "input",
+      "refersTo": "input-field",
+      "description": "Auto-expanding procurement prompt input.",
+      "html": "<textarea class=\"ds-input\" rows=\"1\" placeholder=\"Ask about LG models, specs, or quotes...\"></textarea>",
+      "css": ".ds-input { width: 100%; background: #F6F5F2; color: #141619; border: 1px solid #B9B6AE; border-radius: 6px; padding: 8px 12px; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; line-height: 20px; resize: none; } .ds-input:hover { border-color: #8F8B82; } .ds-input:focus-visible { outline: none; background: #FFFFFF; border-color: #A50034; box-shadow: 0 0 0 2px rgba(165, 0, 52, 0.14); }"
+    },
+    {
+      "name": "Specification Plate",
+      "kind": "card",
+      "refersTo": "spec-plate",
+      "description": "Flat 1px-ruled white surface for dense B2B product and quote data.",
+      "html": "<div class=\"ds-plate\"><div class=\"ds-plate-title\">LRSXC2306S</div><div class=\"ds-plate-meta\">35.88\" W · Counter-Depth · 485 kWh/yr</div></div>",
+      "css": ".ds-plate { background: #FFFFFF; color: #141619; border: 1px solid #D6D4CE; border-radius: 8px; padding: 16px 20px; font-family: 'IBM Plex Sans', sans-serif; } .ds-plate-title { font-size: 15px; font-weight: 600; margin-bottom: 4px; } .ds-plate-meta { font-size: 13px; color: #5C626E; }"
+    },
+    {
+      "name": "Calibrated Status Tag",
+      "kind": "chip",
+      "refersTo": "status-badge",
+      "description": "Sharp 4px-radius tag reserved strictly for stage, compliance, or delta markers.",
+      "html": "<span class=\"ds-tag\">ADA Compliant</span>",
+      "css": ".ds-tag { display: inline-flex; align-items: center; background: #EDF7F3; color: #0D6E52; border: 1px solid #B7E4D3; border-radius: 4px; padding: 3px 8px; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; }"
+    },
+    {
+      "name": "Graphite Rail Item",
+      "kind": "nav",
+      "refersTo": "button-secondary",
+      "description": "64px collapsed host navigation item with 3px crimson active indicator.",
+      "html": "<button class=\"ds-rail-item is-active\" title=\"7. LG B2B A2UI Studio\">7</button>",
+      "css": ".ds-rail-item { width: 100%; height: 44px; background: #181B20; color: #A0A7B4; border: none; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; } .ds-rail-item:hover { background: #22262D; color: #FFFFFF; } .ds-rail-item.is-active { background: #22262D; color: #FFFFFF; box-shadow: inset 3px 0 0 #A50034; } .ds-rail-item:focus-visible { outline: 2px solid #A50034; outline-offset: -2px; }"
+    }
+  ],
+  "narrative": {
+    "northStar": "The Architectural Spec Book",
+    "overview": "LG North America B2B A2UI Studio replaces generic cool-gray SaaS cards and pill clutter with the measured precision of a contemporary architectural and industrial appliance specification binder. Grounded in Ulm/Braun hardware monograph discipline yet kept approachable through warm chalk-alabaster surfaces, crisp pure-white specification plates, authentic product photography, and restrained LG Heritage Crimson accents, the workspace reads as an authoritative commercial desk rather than an internal prototype.\n\nEvery layout decision optimizes for desktop Operate efficiency: high numerical density separated by clean architectural hairline rules, unmoving tabular columns across multi-unit updates, and clear separation between executive decision surfaces and hidden engineering controls.",
+    "keyCharacteristics": [
+      "Warm chalk-alabaster canvas paired with pure-white specification plates and a deep anodized graphite host rail",
+      "Single unified IBM Plex Sans interface typography with strict tabular-nums alignment and 12px functional legibility floor",
+      "Rule-divided inline specification rails replacing decorative pill badges, reserving colored tags solely for compliance, status, and numerical deltas",
+      "Full host isolation inside #view-uc7 so toggling back to UC1–UC6 restores the original portal shell completely"
+    ],
+    "rules": [
+      {
+        "name": "The One-Accent Crimson Rule",
+        "body": "Never spend LG Crimson (#A50034) on decorative headers, passive badges, or background fills; if a partner scans a screen, Crimson marks only the active location and the single next decisive action.",
+        "section": "colors"
+      },
+      {
+        "name": "The Semantic Delta Rule",
+        "body": "Never color an acoustic increase (+dBA), wider footprint, or functional downgrade with favorable green or blue; regressions always render in Ochre Warn (#B45309) with explicit direction copy.",
+        "section": "colors"
+      },
+      {
+        "name": "The 64px Host Isolation Rule",
+        "body": "All global shell compression rules live strictly under body.uc7-active inside uc7-a2ui.css so leaving UC7 restores the 260px light host sidebar and 40px main padding identically.",
+        "section": "layout"
+      },
+      {
+        "name": "The Unmoving-Column Ledger Rule",
+        "body": "Tables, VE rows, and comparison matrices lock column proportions and right-align numeric margins so live unit or SKU swaps never shift layout geometry or clip at 1440px.",
+        "section": "layout"
+      }
+    ],
+    "dos": [
+      "Do enforce a 12px minimum font size across all functional workspace labels, status lines, stage indicators, and buttons.",
+      "Do separate passive appliance specs (23.63\" W · PrintProof Stainless · Induction) using clean middle-dot inline text rails rather than pill containers.",
+      "Do keep Studio Controls (#uc7-adminBar) folded by default and hide Live Skulytics in Local Preset mode so partners see a clean commercial portal first.",
+      "Do provide visible 2px solid #A50034 :focus-visible outlines and modal focus trapping/restoration across both host and Shadow-DOM elements."
+    ],
+    "donts": [
+      "Don't place kickers or eyebrows above headings, border-left: 4px solid side-tab bars on rounded callouts, or 1px dashed wireframe borders on filter strips.",
+      "Don't mix Plus Jakarta Sans, Inter, or Arial into #view-uc7 UI controls or exports.",
+      "Don't repeat stage badges inside #uc7-streamText or duplicate Concierge workflow tiles as redundant starter cards in the chat rail.",
+      "Don't leak UC7 rail/theme overrides outside body.uc7-active or modify UC1–UC6 layout when UC7 is inactive."
+    ]
+  }
+}

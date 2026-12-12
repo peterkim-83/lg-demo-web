@@ -14,6 +14,7 @@ import hmac
 import html
 import json
 import logging
+import math
 import os
 import re
 import sqlite3
@@ -74,6 +75,7 @@ LG_CUSTOM_COMPONENT_NAMES = frozenset({
     "SectionHeader", "KpiStrip", "SpecTable", "BadgeGroup",
     "ProductCard", "ComparisonMatrix", "InteractivePromptGrid",
     "CrosswalkSplitCard", "ClearanceFitDiagram", "TcoBarChart", "ComplianceCallout",
+    "UnitMixSuiteMatrix", "RfpSubstitutionBoard", "TradeoffParetoExplorer", "SuiteElevationBoard",
 })
 
 ALL_COMPONENT_NAMES = BASIC_COMPONENT_NAMES | LG_CUSTOM_COMPONENT_NAMES
@@ -1942,6 +1944,117 @@ def _has_unnegated_pattern(lower: str, pattern: str) -> bool:
     return False
 
 
+_BUNDLE_MIX_RE = re.compile(
+    r"\b(?:unit[\s-]?mix|typolog(?:y|ies)|suite\s+bom|building\s+bom|bom\b|bundle\s+quote|package\s+bom|multi-?unit\s+suite|full\s+(?:kitchen\s+|appliance\s+)?suite|studio.*\b(?:1br|2br|ada)\b)\b",
+    re.IGNORECASE,
+)
+_PARETO_HINT_RE = re.compile(
+    r"\b(?:pareto|scatter(?:\s+plot)?|plot\b|sweet\s+spot|price\s+vs\.?\s+(?:dba|noise|kwh|energy|capacity|width)|trade[\s-]?off\s+(?:map|chart|frontier))\b",
+    re.IGNORECASE,
+)
+_ELEVATION_HINT_RE = re.compile(
+    r"\b(?:elevation|front\s+view|finish\s+harmony|harmonize\s+finish|matching\s+finishes?|kitchen\s+lineup|visual\s+kitchen|4-?piece\s+kitchen)\b",
+    re.IGNORECASE,
+)
+_RFP_VE_HINT_RE = re.compile(
+    r"\b(?:rfp|boq|value[\s-]?engineer(?:ing)?|\bve\b|architect(?:'s|s)?\s+schedule|appliance\s+schedule|mixed\s+schedule)\b",
+    re.IGNORECASE,
+)
+_UNIT_MIX_SLICE_RE = re.compile(
+    r"(\d{1,3})\s*(?:x\s*)?(micro[-\s]?studios?|studios?|1\s*-?\s*br|one[-\s]?bedroom|2\s*-?\s*br|two[-\s]?bedroom|ada(?:\s+units?)?|accessible(?:\s+units?)?|all[-\s]?electric(?:\s+units?)?)",
+    re.IGNORECASE,
+)
+
+
+def _extract_multi_competitor_targets(
+    text: str,
+    repo: CatalogRepository | None = None,
+    ttl_seconds: int = 0,
+) -> list[dict[str, Any]]:
+    """Extract 1+ competitor SKU or brand+category targets from multi-line RFP prompts."""
+    targets: list[dict[str, Any]] = []
+    seen_skus: set[str] = set()
+    for token in _SKU_TOKEN_RE.findall(text.upper()):
+        if _NON_SKU_UNIT_RE.match(token) or token.startswith(_LG_SKU_PREFIXES):
+            continue
+        if not (any(c.isalpha() for c in token) and any(c.isdigit() for c in token)):
+            continue
+        if repo is not None and repo.get_lg_by_sku(token, ttl_seconds=ttl_seconds, sqlite_only=True) is not None:
+            continue
+        if token not in seen_skus:
+            seen_skus.add(token)
+            targets.append({"kind": "sku", "sku": token, "brand": "", "category": ""})
+
+    lower = text.lower()
+    brand_positions: list[tuple[int, str]] = []
+    for alias, canonical in sorted(COMPETITOR_BRAND_ALIASES.items(), key=lambda kv: -len(kv[0])):
+        for m in re.finditer(rf"\b{re.escape(alias)}\b", lower):
+            # Avoid matching "ge" inside "ge profile"
+            if canonical == "GE" and any(abs(m.start() - bp[0]) <= 3 and bp[1] == "GE Profile" for bp in brand_positions):
+                continue
+            brand_positions.append((m.start(), canonical))
+
+    cat_patterns = [
+        ("Refrigeration", r"(?:fridge|refrigerat|french\s+door|freezer)"),
+        ("Cooking", r"(?:ranges?|cooktops?|ovens?|induction|hoods?|microwaves?)"),
+        ("Washers & Dryers", r"(?:\bwash(?:er|ers|tower|combo)?\b|dryer|laundry)"),
+        ("Dishwashers", r"(?:dishwash)"),
+    ]
+    if len(targets) < 2 and len(brand_positions) >= 2:
+        seen_pairs: set[tuple[str, str]] = set()
+        for pos, brand in sorted(brand_positions):
+            window = lower[pos:min(len(lower), pos + 48)]
+            matched_cat = ""
+            for cname, cpat in cat_patterns:
+                if re.search(cpat, window):
+                    matched_cat = cname
+                    break
+            pair = (brand, matched_cat)
+            if pair not in seen_pairs:
+                seen_pairs.add(pair)
+                targets.append({"kind": "brand", "sku": "", "brand": brand, "category": matched_cat})
+    return targets[:6]
+
+
+def _extract_unit_mix_spec(text: str, default_units: int = 10) -> list[dict[str, Any]]:
+    """Parse structured unit typology mix such as '30 micro-studios, 45 1BR all-electric, and 15 ADA units'."""
+    slices: list[dict[str, Any]] = []
+    seen_ids: set[str] = set()
+    for m in _UNIT_MIX_SLICE_RE.finditer(text):
+        cnt = max(1, min(500, int(m.group(1))))
+        raw_lbl = m.group(2).strip().lower()
+        if "studio" in raw_lbl:
+            tid, label, badge, ada, compact = "studio", 'Micro-Studio (24" Compact)', "24\" Compact", False, True
+        elif "ada" in raw_lbl or "accessible" in raw_lbl:
+            tid, label, badge, ada, compact = "ada", "ADA Accessible Suite", "ADA Compliant", True, False
+        elif "2" in raw_lbl:
+            tid, label, badge, ada, compact = "2br", "2BR Commercial Suite", "Full-Size 36\"", False, False
+        else:
+            tid, label, badge, ada, compact = "1br", "1BR All-Electric Suite", "All-Electric", False, False
+        if tid in seen_ids:
+            continue
+        seen_ids.add(tid)
+        slices.append({
+            "id": tid,
+            "label": label,
+            "badge": badge,
+            "units": cnt,
+            "ada_only": ada,
+            "compact_24": compact,
+        })
+    if not slices and _BUNDLE_MIX_RE.search(text):
+        u_total = max(12, default_units if default_units >= 6 else 60)
+        s_u = max(4, round(u_total * 0.35))
+        a_u = max(2, round(u_total * 0.15))
+        b_u = max(4, u_total - s_u - a_u)
+        slices = [
+            {"id": "studio", "label": 'Micro-Studio (24" Compact)', "badge": '24" Compact', "units": s_u, "ada_only": False, "compact_24": True},
+            {"id": "1br", "label": "1BR All-Electric Suite", "badge": "All-Electric", "units": b_u, "ada_only": False, "compact_24": False},
+            {"id": "ada", "label": "ADA Accessible Suite", "badge": "ADA Compliant", "units": a_u, "ada_only": True, "compact_24": False},
+        ]
+    return slices[:4]
+
+
 def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, Any]:
     """Deterministic fast query planner extracting verified Skulytics/SQLite filter criteria."""
     text = message.strip()
@@ -2098,6 +2211,30 @@ def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, 
     elif "rebate" in lower and units_explicit:
         intent = "package_quote"
 
+    bundle_mode = ""
+    if _RFP_VE_HINT_RE.search(text):
+        bundle_mode = "rfp_ve"
+    elif _BUNDLE_MIX_RE.search(text):
+        bundle_mode = "suite_bom"
+    elif _ELEVATION_HINT_RE.search(text):
+        bundle_mode = "elevation"
+    elif _PARETO_HINT_RE.search(text):
+        bundle_mode = "pareto"
+
+    unit_mix_spec = _extract_unit_mix_spec(text, default_units=units)
+    if unit_mix_spec and not bundle_mode:
+        bundle_mode = "suite_bom"
+
+    finish_family = ""
+    if _has_unnegated_pattern(lower, r"black\s+stainless"):
+        finish_family = "black_stainless"
+    elif _has_unnegated_pattern(lower, r"matte\s+black"):
+        finish_family = "matte_black"
+    elif _has_unnegated_pattern(lower, r"\bwhite\b"):
+        finish_family = "white"
+    elif _has_unnegated_pattern(lower, r"\bstainless\b"):
+        finish_family = "stainless"
+
     return {
         "intent": intent,
         "categories": categories,
@@ -2122,6 +2259,12 @@ def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, 
         "fts_terms": fts_terms,
         "out_of_scope_match": out_of_scope_match,
         "partial_oos_terms": partial_oos_terms,
+        "bundle_mode": bundle_mode,
+        "finish_family": finish_family,
+        "unit_mix_spec": unit_mix_spec,
+        "pareto_hint": bool(_PARETO_HINT_RE.search(text)),
+        "elevation_hint": bool(_ELEVATION_HINT_RE.search(text)),
+        "rfp_hint": bool(_RFP_VE_HINT_RE.search(text)),
     }
 
 
@@ -2195,6 +2338,228 @@ def calculate_b2b_quote(
         "activeRebateEnd": active_rebate.get("end_date") if isinstance(active_rebate, dict) else None,
         "activeRebateUrl": active_rebate.get("url") if isinstance(active_rebate, dict) else None,
     }
+
+
+FINISH_FAMILIES: dict[str, dict[str, str]] = {
+    "stainless": {"label": "PrintProof Stainless", "swatchHex": "#CBD5E1"},
+    "black_stainless": {"label": "Black Stainless", "swatchHex": "#334155"},
+    "matte_black": {"label": "Matte Black", "swatchHex": "#1E293B"},
+    "white": {"label": "White", "swatchHex": "#F8FAFC"},
+}
+
+
+def normalize_finish_family(color_str: Any) -> str:
+    txt = str(color_str or "").lower()
+    if "black stainless" in txt:
+        return "black_stainless"
+    if "matte black" in txt or "black steel" in txt:
+        return "matte_black"
+    if "ceramic glass" in txt or "black glass" in txt:
+        return "black_glass"
+    if "white" in txt:
+        return "white"
+    if "black" in txt:
+        return "black_stainless"
+    return "stainless"
+
+
+def resolve_finish_harmony(
+    products: list[dict[str, Any]],
+    target_finish: str | None = None,
+    repo: CatalogRepository | None = None,
+) -> dict[str, Any]:
+    """Resolve suite finish harmony and optionally switch appliances to target_finish using color_relation / SQLite."""
+    resolved: list[dict[str, Any]] = []
+    target = target_finish if target_finish in FINISH_FAMILIES else ""
+
+    for p in products:
+        chosen = p
+        if target and normalize_finish_family(p.get("color")) not in (target, "black_glass") and repo is not None:
+            rels = p.get("relations") if isinstance(p.get("relations"), dict) else {}
+            color_rels = rels.get("color_relation") if isinstance(rels.get("color_relation"), list) else []
+            matched_rel = None
+            for cr in color_rels:
+                if isinstance(cr, dict) and cr.get("sku") and normalize_finish_family(cr.get("color")) == target:
+                    cand = repo.get_lg_by_sku(str(cr["sku"]), sqlite_only=True)
+                    if cand is not None:
+                        matched_rel = cand
+                        break
+            if matched_rel is None:
+                cat = p.get("category")
+                w = _pos_float(p.get("width_in"))
+                cands, _ = repo.search_lg_products({"categories": [cat] if cat else [], "width_in": w}, limit=12)
+                for cand in cands:
+                    if normalize_finish_family(cand.get("color")) == target:
+                        matched_rel = cand
+                        break
+            if matched_rel is not None:
+                chosen = matched_rel
+        resolved.append(chosen)
+
+    non_neutral_fams = [
+        normalize_finish_family(p.get("color"))
+        for p in resolved
+        if normalize_finish_family(p.get("color")) != "black_glass"
+    ]
+    unique_fams = list(dict.fromkeys(non_neutral_fams))
+    active_fam = target or (unique_fams[0] if len(unique_fams) == 1 else "stainless")
+    if len(unique_fams) <= 1:
+        status = "harmonized"
+        lbl = f"All {FINISH_FAMILIES.get(unique_fams[0] if unique_fams else active_fam, {}).get('label', 'Stainless')} · Harmonized"
+        msg = "All visible suite finishes align cleanly (induction ceramic glass cooktops integrate with any trim)."
+    else:
+        status = "mismatch"
+        lbl = f"Finish Mismatch ({len(unique_fams)} Tones)"
+        msg = "Mixed finishes detected across suite bays. Click a finish swatch above to synchronize via verified LG SKUs."
+
+    return {
+        "products": resolved,
+        "status": status,
+        "label": lbl,
+        "message": msg,
+        "active_finish": active_fam,
+    }
+
+
+def calculate_b2b_bundle_quote(
+    typologies: list[dict[str, Any]],
+    install_plan: str = "standard",
+    warranty_plan: str = "standard_1yr",
+    include_site_survey: bool = False,
+) -> dict[str, Any]:
+    """Deterministic multi-typology, cross-category LG B2B suite BOM & USD quote calculator."""
+    total_units = 0
+    total_appliances = 0
+    has_full_suite = False
+    equipment_list = 0.0
+    retail_baseline_sum = 0.0
+    retail_lg_net_comparable = 0.0
+    total_weight_lbs = 0.0
+    total_cu_ft = 0.0
+    annual_energy_kwh = 0.0
+    missing_energy_lines = 0
+    missing_freight_lines = 0
+
+    for typ in typologies:
+        u = max(1, min(500, int(typ.get("units") or 1)))
+        slots = [s for s in (typ.get("slots") or []) if isinstance(s, dict) and s.get("product")]
+        distinct_cats = {str(s["product"].get("category") or "") for s in slots if s["product"].get("category")}
+        if len(distinct_cats) >= 3:
+            has_full_suite = True
+        total_units += u
+        total_appliances += u * len(slots)
+
+    base_tier_pct = 18 if total_appliances >= 50 else 15 if total_appliances >= 20 else 10 if total_appliances >= 10 else 5 if total_appliances >= 5 else 0
+    suite_bonus_pct = 2 if has_full_suite else 0
+    effective_discount_pct = min(20, base_tier_pct + suite_bonus_pct)
+    discount_rate = effective_discount_pct / 100.0
+
+    typology_summaries: list[dict[str, Any]] = []
+    for typ in typologies:
+        u = max(1, min(500, int(typ.get("units") or 1)))
+        slots = [s for s in (typ.get("slots") or []) if isinstance(s, dict) and s.get("product")]
+        per_unit_list = 0.0
+        per_unit_net = 0.0
+        for sl in slots:
+            prod = sl["product"]
+            lp = _effective_price(prod)
+            np_u = round(lp * (1.0 - discount_rate), 2)
+            per_unit_list += lp
+            per_unit_net += np_u
+            r_low = prod.get("retail_low_usd")
+            if isinstance(r_low, (int, float)) and not isinstance(r_low, bool) and float(r_low) > 0:
+                retail_baseline_sum += float(r_low) * u
+                retail_lg_net_comparable += np_u * u
+            wt = prod.get("shipping_weight_lbs")
+            cu = prod.get("cubic_feet")
+            if isinstance(wt, (int, float)) and not isinstance(wt, bool) and float(wt) > 0:
+                total_weight_lbs += float(wt) * u
+            else:
+                missing_freight_lines += 1
+            if isinstance(cu, (int, float)) and not isinstance(cu, bool) and float(cu) > 0:
+                total_cu_ft += float(cu) * u
+            ekwh = prod.get("energy_kwh_yr")
+            if isinstance(ekwh, (int, float)) and not isinstance(ekwh, bool) and float(ekwh) > 0:
+                annual_energy_kwh += float(ekwh) * u
+            else:
+                missing_energy_lines += 1
+
+        typ_list = round(per_unit_list * u, 2)
+        typ_net = round(per_unit_net * u, 2)
+        equipment_list += typ_list
+        typology_summaries.append({
+            "id": str(typ.get("id") or "suite"),
+            "units": u,
+            "perUnitListUsd": round(per_unit_list, 2),
+            "perUnitNetUsd": round(per_unit_net, 2),
+            "subtotalNetUsd": typ_net,
+        })
+
+    equipment_list = round(equipment_list, 2)
+    equipment_net = round(sum(t["subtotalNetUsd"] for t in typology_summaries), 2)
+    discount_usd = round(equipment_list - equipment_net, 2)
+    install_fee = round(INSTALL_RATES_USD.get(install_plan, 145.0) * total_appliances, 2)
+    warranty_fee = round(WARRANTY_RATES_USD.get(warranty_plan, 0.0) * total_appliances, 2)
+    survey_fee = SURVEY_FEE_USD if include_site_survey else 0.0
+    taxable = round(equipment_net + install_fee + warranty_fee + survey_fee, 2)
+    tax_usd = round(taxable * TAX_RATE, 2)
+    total_usd = round(taxable + tax_usd, 2)
+
+    trucks = max(1, math.ceil(max(total_cu_ft / 3450.0, total_weight_lbs / 44000.0))) if (total_cu_ft > 0 or total_weight_lbs > 0) else 0
+    annual_energy_cost = round(annual_energy_kwh * KWH_RATE_USD, 2) if annual_energy_kwh > 0 else None
+    retail_savings = round(retail_baseline_sum - retail_lg_net_comparable, 2) if retail_baseline_sum > 0 else None
+
+    return {
+        "totalUnits": total_units,
+        "totalAppliances": total_appliances,
+        "baseTierPct": base_tier_pct,
+        "suiteBonusPct": suite_bonus_pct,
+        "effectiveDiscountPct": effective_discount_pct,
+        "equipmentListUsd": equipment_list,
+        "discountUsd": discount_usd,
+        "equipmentNetUsd": equipment_net,
+        "installPlan": install_plan,
+        "installFeeUsd": install_fee,
+        "warrantyPlan": warranty_plan,
+        "warrantyFeeUsd": warranty_fee,
+        "includeSiteSurvey": bool(include_site_survey),
+        "surveyFeeUsd": survey_fee,
+        "taxUsd": tax_usd,
+        "totalUsd": total_usd,
+        "totalShippingWeightLbs": round(total_weight_lbs, 1),
+        "totalCubicFeet": round(total_cu_ft, 1),
+        "estimatedTruckloads": trucks,
+        "annualEnergyKwh": round(annual_energy_kwh, 1) if annual_energy_kwh > 0 else None,
+        "annualEnergyCostUsd": annual_energy_cost,
+        "missingEnergyLines": missing_energy_lines,
+        "missingFreightLines": missing_freight_lines,
+        "retailBenchmarkSavingsUsd": retail_savings,
+        "typologySummaries": typology_summaries,
+    }
+
+
+def compute_pareto_frontier(
+    points: list[dict[str, Any]],
+    x_lower_better: bool = True,
+    y_lower_better: bool = True,
+) -> list[dict[str, Any]]:
+    """Mark non-dominated Pareto-optimal points on (x, y) in-place and return points."""
+    for i, pi in enumerate(points):
+        xi, yi = float(pi["x"]), float(pi["y"])
+        dominated = False
+        for j, pj in enumerate(points):
+            if i == j:
+                continue
+            xj, yj = float(pj["x"]), float(pj["y"])
+            better_or_eq_x = (xj <= xi) if x_lower_better else (xj >= xi)
+            better_or_eq_y = (yj <= yi) if y_lower_better else (yj >= yi)
+            strictly_better_x = (xj < xi) if x_lower_better else (xj > xi)
+            strictly_better_y = (yj < yi) if y_lower_better else (yj > yi)
+            if better_or_eq_x and better_or_eq_y and (strictly_better_x or strictly_better_y):
+                dominated = True
+                break
+        pi["isPareto"] = not dominated
+    return points
 
 
 _DIM_NOISE_TOKENS = (
@@ -2622,6 +2987,18 @@ def validate_a2ui_v1_messages(messages: Any) -> tuple[bool, list[str]]:
                     errors.append("TcoBarChart requires 'series' list")
                 if ctype == "ComplianceCallout" and not isinstance(comp.get("title"), str):
                     errors.append("ComplianceCallout requires 'title' string")
+                if ctype == "UnitMixSuiteMatrix" and (not isinstance(comp.get("typologies"), list) or not isinstance(comp.get("summary"), dict)):
+                    errors.append("UnitMixSuiteMatrix requires 'typologies' list and 'summary' dict")
+                if ctype == "RfpSubstitutionBoard" and (not isinstance(comp.get("rows"), list) or not isinstance(comp.get("totals"), dict)):
+                    errors.append("RfpSubstitutionBoard requires 'rows' list and 'totals' dict")
+                if ctype == "TradeoffParetoExplorer" and (
+                    not isinstance(comp.get("xAxis"), dict)
+                    or not isinstance(comp.get("yAxis"), dict)
+                    or not isinstance(comp.get("points"), list)
+                ):
+                    errors.append("TradeoffParetoExplorer requires 'xAxis', 'yAxis', and 'points'")
+                if ctype == "SuiteElevationBoard" and not isinstance(comp.get("appliances"), list):
+                    errors.append("SuiteElevationBoard requires 'appliances' list")
                 for key in ("child", "trigger", "content"):
                     ref = comp.get(key)
                     if isinstance(ref, str) and ref not in ids:
@@ -3106,12 +3483,22 @@ def build_booking_surface(
     quote_data: dict[str, Any],
     booking_confirmed: dict[str, Any] | None = None,
     surface_id: str = DEFAULT_SURFACE_ID,
+    bundle_summary: dict[str, Any] | None = None,
 ) -> list[dict[str, Any]]:
     """Build custom-catalog Consultation Booking or clean Confirmed Receipt surface."""
     primary_img = _product_image_url(product)
+    is_bundle = isinstance(bundle_summary, dict) and int(bundle_summary.get("totalUnits") or 0) > 0
+    scope_units = int(bundle_summary["totalUnits"]) if is_bundle else int(quote_data["units"])
+    scope_label = (
+        f"Full Building Appliance Suite ({bundle_summary['totalUnits']} Units · {bundle_summary.get('totalAppliances', 0)} Appliances)"
+        if is_bundle
+        else product["name"]
+    )
+    scope_sku = "MULTI-SUITE-BOM" if is_bundle else product["sku"]
+    disc_pct = int(bundle_summary.get("effectiveDiscountPct") or quote_data["discountRatePct"]) if is_bundle else quote_data["discountRatePct"]
     data_model = {
         "stage": "book",
-        "selectedProduct": {"sku": product["sku"], "name": product["name"], "imageUrl": primary_img},
+        "selectedProduct": {"sku": scope_sku, "name": scope_label, "imageUrl": primary_img},
         "quote": quote_data,
         "bookingForm": {"company": "", "contactName": "", "email": "", "preferredDate": "", "channel": ["onsite"]},
         "confirmation": booking_confirmed or {},
@@ -3124,9 +3511,9 @@ def build_booking_surface(
             {
                 "id": "bookHdr",
                 "component": "SectionHeader",
-                "eyebrow": f"{product['sku']} · {booking_confirmed['quoteId']}",
+                "eyebrow": f"{scope_sku} · {booking_confirmed['quoteId']}",
                 "title": f"Consultation Confirmed: {booking_confirmed['bookingId']}",
-                "subtitle": f"{product['name']} ({quote_data['units']} units) · Assigned Specialist: LG Pro B2B Specialist",
+                "subtitle": f"{scope_label} ({scope_units} units) · Assigned Specialist: LG Pro B2B Specialist",
                 "badge": "Confirmed",
                 "badgeTone": "emerald",
             },
@@ -3135,7 +3522,7 @@ def build_booking_surface(
                 "component": "KpiStrip",
                 "items": [
                     {"label": "Booking Reference", "value": booking_confirmed["bookingId"], "delta": "Scheduled", "tone": "positive", "caption": booking_confirmed.get("preferredDate") or "Next Business Day"},
-                    {"label": "Locked Quote Total", "value": total_str, "delta": f"{quote_data['discountRatePct']}% Tier", "tone": "accent", "caption": f"Quote {booking_confirmed['quoteId']} · 30-day lock"},
+                    {"label": "Locked Quote Total", "value": total_str, "delta": f"{disc_pct}% Tier", "tone": "accent", "caption": f"Quote {booking_confirmed['quoteId']} · 30-day lock"},
                     {"label": "Channel & Client", "value": booking_confirmed.get("channel") or "onsite", "caption": booking_confirmed.get("company") or "Commercial Client"},
                 ],
             },
@@ -3167,9 +3554,9 @@ def build_booking_surface(
             {
                 "id": "bookHdr",
                 "component": "SectionHeader",
-                "eyebrow": f"{product['sku']} · B2B CONSULTATION SCHEDULER",
-                "title": f"Schedule Commercial Consultation · {product['name']}",
-                "subtitle": f"Confirm delivery staging, 90° alcove clearances, and commercial PO terms for {quote_data['units']} units.",
+                "eyebrow": f"{scope_sku} · B2B CONSULTATION SCHEDULER",
+                "title": f"Schedule Commercial Consultation · {scope_label}",
+                "subtitle": f"Confirm delivery staging, 90° alcove clearances, and commercial PO terms for {scope_units} units.",
                 "badge": f"Locked {total_str}",
                 "badgeTone": "crimson",
             },
@@ -3177,7 +3564,7 @@ def build_booking_surface(
                 "id": "bookKpis",
                 "component": "KpiStrip",
                 "items": [
-                    {"label": "Locked Quote Total", "value": total_str, "delta": f"{quote_data['discountRatePct']}% Off", "tone": "accent", "caption": f"{quote_data['units']} units configured"},
+                    {"label": "Locked Quote Total", "value": total_str, "delta": f"{disc_pct}% Off", "tone": "accent", "caption": f"{scope_units} units configured"},
                     {"label": "Estimated Freight", "value": f"{quote_data['totalShippingWeightLbs']:,.0f} lbs", "caption": f"{quote_data['totalCubicFeet']:,.1f} ft³ total volume"},
                     {"label": "SLA Turnaround", "value": "1 Business Day", "delta": "Guaranteed", "tone": "positive", "caption": "Includes CAD clearance check"},
                 ],
@@ -3663,6 +4050,7 @@ def build_tradeoff_surface(
     active_slots: dict[str, Any],
     relaxed_fields: list[str],
     facets: dict[str, Any],
+    category_pool: list[dict[str, Any]] | None = None,
     surface_id: str = DEFAULT_SURFACE_ID,
 ) -> list[dict[str, Any]]:
     """Build transparent Spec Conflict & Trade-Off Advisor surface when strict intersection is 0."""
@@ -3717,7 +4105,7 @@ def build_tradeoff_surface(
             "component": "SectionHeader",
             "eyebrow": "SPEC CONFLICT & TRADE-OFF ADVISOR",
             "title": "0 Exact Matches — Review Closest Verified Alternatives",
-            "subtitle": f"No single SKU satisfies all constraints simultaneously ({conflict_text}). Compare the closest verified models or pick a priority path below.",
+            "subtitle": f"No single SKU satisfies all constraints simultaneously ({conflict_text}). Compare the closest verified models or explore the Pareto map below.",
             "badge": "0 Exact · Trade-Off",
             "badgeTone": "crimson",
         },
@@ -3725,6 +4113,17 @@ def build_tradeoff_surface(
     if badges:
         root_children.append("trdBadges")
         components.append({"id": "trdBadges", "component": "BadgeGroup", "items": badges})
+
+    pareto_pool = category_pool if category_pool and len(category_pool) >= 2 else products
+    pareto_comp = _build_pareto_explorer_component(
+        cat_label if cat_label in ALLOWED_CATEGORIES else (top[0].get("category") if top else "Dishwashers"),
+        pareto_pool,
+        active_slots,
+        comp_id="trdPareto",
+    )
+    if pareto_comp is not None:
+        root_children.append("trdPareto")
+        components.append(pareto_comp)
 
     root_children.append("trdTable")
     components.append({
@@ -3874,25 +4273,43 @@ def build_concierge_surface(
                     "caption": "Derived dBA, fuel, venting & 2026 ThinQ rebate",
                 },
                 {
-                    "label": "Volume Tier Floor",
-                    "value": "Up to 18%",
-                    "delta": "5 to 100+ Units",
+                    "label": "Volume + Suite Tier",
+                    "value": "Up to 20%",
+                    "delta": "18% Tier + 2% Suite",
                     "tone": "positive",
-                    "caption": "USD quotes with freight lbs & kWh/yr TCO",
+                    "caption": "Cross-category fleet BOM, freight & kWh/yr TCO",
                 },
             ],
         },
         {
             "id": "concPrompts",
             "component": "InteractivePromptGrid",
-            "title": "Explore Open-Ended & Guided B2B Workflows",
+            "title": "Explore B2B Package, Value-Engineering & Engineering Workflows",
             "subtitle": "Backed by Decision-1 routing + live SQLite facet verification",
             "items": [
                 {
-                    "title": "Scope a 35-Unit Boutique Hotel",
-                    "badge": "Guided Intake",
-                    "description": "Start broad and narrow down by category, budget, and compliance with live facet counts.",
-                    "prompt": "We are renovating a 35-unit boutique hotel — help me scope appliances",
+                    "title": "90-Unit Multi-Family Suite BOM",
+                    "badge": "Bundle BOM",
+                    "description": "Configure Studio (24\"), 1BR All-Electric & ADA 4-piece unit mixes with live +2% suite discount.",
+                    "prompt": "Build a full appliance suite BOM for a 90-unit project: 30 micro-studios, 45 1BR all-electric units, and 15 ADA units",
+                },
+                {
+                    "title": "Multi-Brand RFP -> LG VE Package",
+                    "badge": "RFP VE",
+                    "description": "Value-engineer a mixed GE, Bosch, KitchenAid & Whirlpool spec schedule into one LG package.",
+                    "prompt": "Value-engineer our 40-unit architect schedule: GE GNE27JYMFS, Bosch SHV9PCM3N, KitchenAid KFED500EBS, and Whirlpool WFW6605MC into one LG package",
+                },
+                {
+                    "title": "Dishwasher Price vs dBA Pareto Map",
+                    "badge": "Pareto Map",
+                    "description": "Explore every LG dishwasher on a 2D Pareto frontier for unit cost, dBA noise, and ADA reach.",
+                    "prompt": "Plot all LG dishwashers by price vs noise level (dBA) to find the Pareto sweet spot under $1,200",
+                },
+                {
+                    "title": "4-Piece Kitchen Elevation & Finishes",
+                    "badge": "Elevation",
+                    "description": "Preview proportional front elevation with 36\" counter datum and 1-click finish harmonization.",
+                    "prompt": "Show a 4-piece kitchen visual elevation of a 36-inch counter-depth fridge, 30-inch induction range, and 39 dBA dishwasher with matching Black Stainless finishes",
                 },
                 {
                     "title": "Historic Retrofit: No Dryer Ducts",
@@ -3906,24 +4323,6 @@ def build_concierge_surface(
                     "description": 'Filter 36-inch counter-depth ENERGY STAR refrigerators under $3,600 with 90° door swing specs.',
                     "prompt": "Show 36-inch counter-depth ENERGY STAR LG refrigerators under $3,600 for tight kitchen alcoves",
                 },
-                {
-                    "title": "Bosch Brand Competitor Crosswalk",
-                    "badge": "7 Brands",
-                    "description": "Replace Bosch dishwashers without memorizing SKUs — automatic brand crosswalk.",
-                    "prompt": "Find equivalent LG models for our Bosch dishwashers",
-                },
-                {
-                    "title": "20-Unit USD Quote, Freight & TCO",
-                    "badge": "Quote + TCO",
-                    "description": "Simulate 15% volume discount on LRSXC2306S with shipping lbs, cubic ft, and annual kWh.",
-                    "prompt": "Build a 20-unit commercial USD quote for LRSXC2306S including shipping weight and annual kWh",
-                },
-                {
-                    "title": "LRMDS3006D Gallery & 2026 Rebate",
-                    "badge": "16 Views",
-                    "description": "Inspect multi-angle gallery assets, finish variants, kitchen suites, and 2026 ThinQ warranty.",
-                    "prompt": "Inspect LRMDS3006D gallery images, matching packages, color variants, and 2026 rebate",
-                },
             ],
         },
     ]
@@ -3931,6 +4330,857 @@ def build_concierge_surface(
         {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
         {"version": "1.0", "updateDataModel": {"surfaceId": surface_id, "path": "/", "value": {"stage": "concierge"}}},
         {"version": "1.0", "updateComponents": {"surfaceId": surface_id, "components": components}},
+    ]
+
+
+def _pick_slot_product_and_alts(
+    repo: CatalogRepository,
+    category: str,
+    ada_only: bool = False,
+    compact_24: bool = False,
+    finish_family: str = "",
+    preferred_sku: str = "",
+) -> tuple[dict[str, Any] | None, list[dict[str, Any]]]:
+    """Select verified primary LG SKU and up to 4 verified alternatives for one BOM slot."""
+    criteria: dict[str, Any] = {"categories": [category]}
+    if ada_only:
+        criteria["ada_compliant"] = True
+    if compact_24:
+        criteria["width_in"] = 24.0
+    elif category == "Cooking":
+        criteria["fuel_type"] = "induction"
+        criteria["width_in"] = 30.0
+    elif category == "Washers & Dryers" and not ada_only:
+        criteria["venting_type"] = "ventless"
+    elif category == "Refrigeration" and not ada_only:
+        criteria["width_in"] = 36.0
+
+    cands, _ = repo.search_lg_products(criteria, limit=10)
+    if not cands:
+        cands, _ = repo.search_lg_products({"categories": [category]}, limit=10)
+    if not cands:
+        return None, []
+
+    chosen = cands[0]
+    if preferred_sku:
+        pref = repo.get_lg_by_sku(preferred_sku, sqlite_only=True)
+        if pref is not None and pref.get("category") == category:
+            chosen = pref
+    elif finish_family:
+        for c in cands:
+            if normalize_finish_family(c.get("color")) == finish_family:
+                chosen = c
+                break
+
+    alts = [chosen] + [c for c in cands if c["sku"] != chosen["sku"]][:3]
+    return chosen, alts
+
+
+def build_default_typologies(
+    repo: CatalogRepository,
+    criteria: dict[str, Any] | None = None,
+    unit_mix_spec: list[dict[str, Any]] | None = None,
+    seed_products: list[dict[str, Any]] | None = None,
+) -> dict[str, Any]:
+    """Build grounded multi-typology building BOM state from verified SQLite catalog."""
+    crit = criteria or {}
+    finish_family = str(crit.get("finish_family") or "stainless")
+    specs = unit_mix_spec or _extract_unit_mix_spec("unit mix", default_units=int(crit.get("units") or 60))
+    seed_by_cat: dict[str, dict[str, Any]] = {}
+    for sp in (seed_products or []):
+        cat = sp.get("category")
+        if cat in ALLOWED_CATEGORIES and cat not in seed_by_cat:
+            seed_by_cat[cat] = sp
+
+    typologies: list[dict[str, Any]] = []
+    for sp in specs:
+        slots: list[dict[str, Any]] = []
+        for cat in ALLOWED_CATEGORIES:
+            pref_sku = seed_by_cat[cat]["sku"] if (cat in seed_by_cat and not sp.get("ada_only") and not sp.get("compact_24")) else ""
+            chosen, alts = _pick_slot_product_and_alts(
+                repo,
+                cat,
+                ada_only=bool(sp.get("ada_only")),
+                compact_24=bool(sp.get("compact_24")),
+                finish_family=finish_family,
+                preferred_sku=pref_sku,
+            )
+            if chosen is not None:
+                slots.append({
+                    "category": cat,
+                    "product": chosen,
+                    "alternatives": alts,
+                })
+        typologies.append({
+            "id": sp["id"],
+            "label": sp["label"],
+            "badge": sp.get("badge") or "",
+            "units": int(sp.get("units") or 10),
+            "ada_only": bool(sp.get("ada_only")),
+            "compact_24": bool(sp.get("compact_24")),
+            "slots": slots,
+        })
+
+    return {
+        "typologies": typologies,
+        "finishFamily": finish_family,
+        "installPlan": "standard",
+        "warrantyPlan": "standard_1yr",
+        "includeSiteSurvey": False,
+    }
+
+
+def _build_unit_mix_component(
+    suite_state: dict[str, Any],
+    repo: CatalogRepository | None = None,
+    comp_id: str = "unitMixMatrix",
+) -> tuple[dict[str, Any], dict[str, Any], list[dict[str, Any]]]:
+    """Assemble UnitMixSuiteMatrix component props, bundle quote summary, and unique LG products."""
+    typologies = suite_state.get("typologies") or []
+    install_plan = str(suite_state.get("installPlan") or "standard")
+    warranty_plan = str(suite_state.get("warrantyPlan") or "standard_1yr")
+    include_survey = bool(suite_state.get("includeSiteSurvey"))
+    finish_family = str(suite_state.get("finishFamily") or "stainless")
+
+    quote_sum = calculate_b2b_bundle_quote(
+        typologies,
+        install_plan=install_plan,
+        warranty_plan=warranty_plan,
+        include_site_survey=include_survey,
+    )
+    discount_rate = quote_sum["effectiveDiscountPct"] / 100.0
+    summary_by_id = {ts["id"]: ts for ts in quote_sum["typologySummaries"]}
+
+    ui_typologies: list[dict[str, Any]] = []
+    unique_products: dict[str, dict[str, Any]] = {}
+    for typ in typologies:
+        tid = str(typ.get("id") or "suite")
+        tsum = summary_by_id.get(tid) or {}
+        ui_slots: list[dict[str, Any]] = []
+        for sl in (typ.get("slots") or []):
+            prod = sl.get("product")
+            if not isinstance(prod, dict):
+                continue
+            unique_products[prod["sku"]] = prod
+            lp = _effective_price(prod)
+            net_p = round(lp * (1.0 - discount_rate), 2)
+            alts = sl.get("alternatives") or [prod]
+            alt_items = []
+            for a in alts[:4]:
+                if isinstance(a, dict) and a.get("sku"):
+                    a_net = round(_effective_price(a) * (1.0 - discount_rate), 2)
+                    alt_items.append({
+                        "sku": a["sku"],
+                        "label": a["sku"],
+                        "deltaUsd": round(a_net - net_p, 0),
+                    })
+            badges: list[str] = []
+            if prod.get("ada_compliant"):
+                badges.append("ADA")
+            if prod.get("venting_type"):
+                badges.append(str(prod["venting_type"]).title())
+            if isinstance(prod.get("noise_dba"), (int, float)) and float(prod["noise_dba"]) > 0:
+                badges.append(f"{float(prod['noise_dba']):g} dBA")
+            elif prod.get("fuel_type"):
+                badges.append(str(prod["fuel_type"]).title())
+            if prod.get("energy_star"):
+                badges.append("ENERGY STAR")
+
+            w_val = _pos_float(prod.get("width_in"))
+            ui_slots.append({
+                "category": sl.get("category") or prod.get("category") or "Appliance",
+                "sku": prod["sku"],
+                "name": prod.get("name") or prod["sku"],
+                "imageUrl": _product_image_url(prod),
+                "widthLabel": f'{w_val:g}" W' if w_val else "Std Width",
+                "colorLabel": FINISH_FAMILIES.get(normalize_finish_family(prod.get("color")), {}).get("label", str(prod.get("color") or "Standard")[:18]),
+                "unitListUsd": lp,
+                "unitNetUsd": net_p,
+                "badges": badges[:3],
+                "alternatives": alt_items,
+            })
+        ui_typologies.append({
+            "id": tid,
+            "label": typ.get("label") or tid.upper(),
+            "badge": typ.get("badge") or "",
+            "units": int(typ.get("units") or 1),
+            "perUnitNetUsd": tsum.get("perUnitNetUsd", 0.0),
+            "subtotalNetUsd": tsum.get("subtotalNetUsd", 0.0),
+            "slots": ui_slots,
+        })
+
+    trucks = quote_sum.get("estimatedTruckloads") or 0
+    wt = quote_sum.get("totalShippingWeightLbs") or 0
+    cu = quote_sum.get("totalCubicFeet") or 0
+    freight_lbl = f"{wt:,.0f} lbs" if wt > 0 else "Commercial Freight"
+    if cu > 0 and trucks > 0:
+        freight_lbl = f"{trucks}× 53ft Truck · {wt:,.0f} lbs"
+
+    energy_cost = quote_sum.get("annualEnergyCostUsd")
+    energy_lbl = (
+        f"Est. ${energy_cost:,.0f}/yr fleet energy"
+        + (f" ({quote_sum['missingEnergyLines']} lines unrated)" if quote_sum.get("missingEnergyLines") else "")
+        if energy_cost
+        else "Annual energy ratings vary by SKU"
+    )
+    ret_sav = quote_sum.get("retailBenchmarkSavingsUsd")
+    sav_lbl = f"Saves ${ret_sav:,.0f} vs retail street low" if isinstance(ret_sav, (int, float)) and ret_sav > 0 else "Includes install, warranty & 8.25% tax"
+
+    finish_options = [
+        {"value": k, "label": v["label"], "swatchHex": v["swatchHex"], "matchedCount": len(unique_products)}
+        for k, v in FINISH_FAMILIES.items()
+    ]
+
+    comp = {
+        "id": comp_id,
+        "component": "UnitMixSuiteMatrix",
+        "title": f"Multi-Typology Building Appliance BOM ({quote_sum['totalUnits']} Units · {quote_sum['totalAppliances']} Appliances)",
+        "subtitle": f"Cross-category fleet tier ({quote_sum['baseTierPct']}%) + Full-Suite bundle bonus (+{quote_sum['suiteBonusPct']}%) applied automatically.",
+        "badge": f"{quote_sum['effectiveDiscountPct']}% Bundle Discount",
+        "finishFamily": finish_family,
+        "finishOptions": finish_options,
+        "typologies": ui_typologies,
+        "summary": {
+            "totalUnits": quote_sum["totalUnits"],
+            "totalAppliances": quote_sum["totalAppliances"],
+            "baseTierPct": quote_sum["baseTierPct"],
+            "suiteBonusPct": quote_sum["suiteBonusPct"],
+            "effectiveDiscountPct": quote_sum["effectiveDiscountPct"],
+            "equipmentListUsd": quote_sum["equipmentListUsd"],
+            "discountUsd": quote_sum["discountUsd"],
+            "equipmentNetUsd": quote_sum["equipmentNetUsd"],
+            "installPlan": install_plan,
+            "warrantyPlan": warranty_plan,
+            "includeSiteSurvey": include_survey,
+            "taxUsd": quote_sum["taxUsd"],
+            "totalUsd": quote_sum["totalUsd"],
+            "freightLabel": freight_lbl,
+            "energyLabel": energy_lbl,
+            "retailSavingsLabel": sav_lbl,
+            "rebateLabel": "Eligible for 2026 LG Appliances ThinQ Extended Warranty across all qualifying SKUs.",
+        },
+        "actions": [
+            {"label": "Preview Kitchen Elevation", "variant": "default", "actionName": "open_suite_elevation", "context": {}},
+            {"label": "Schedule Package Consultation", "variant": "primary", "actionName": "open_bundle_booking", "context": {}},
+        ],
+    }
+    return comp, quote_sum, list(unique_products.values())
+
+
+def build_unit_mix_surface(
+    suite_state: dict[str, Any],
+    repo: CatalogRepository | None = None,
+    commentary: dict[str, Any] | None = None,
+    streaming_commentary: bool = False,
+    fallback_note: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Build complete A2UI v1.0 surface for UnitMixSuiteMatrix."""
+    comp, quote_sum, unique_prods = _build_unit_mix_component(suite_state, repo=repo)
+    patch = commentary if isinstance(commentary, dict) else {}
+    hdr = {
+        "id": "hdr",
+        "component": "SectionHeader",
+        "eyebrow": _clean_str(patch.get("eyebrow"))[:90] or "LG NORTH AMERICA B2B · BUILDING SUITE BOM",
+        "title": _clean_str(patch.get("title"))[:120] or f"Unit-Mix Appliance Package ({quote_sum['totalUnits']} Units · {quote_sum['totalAppliances']} Appliances)",
+        "subtitle": _clean_str(patch.get("subtitle"))[:200] or (
+            f"Combined {quote_sum['effectiveDiscountPct']}% B2B tier & full-suite incentive · Locked total ${quote_sum['totalUsd']:,.2f} USD."
+            + (f" {fallback_note.strip()}" if fallback_note.strip() else "")
+        ),
+        "badge": "Streaming Brief..." if streaming_commentary else f"{quote_sum['effectiveDiscountPct']}% Suite Tier",
+        "badgeTone": "indigo" if streaming_commentary else "emerald",
+    }
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": surface_id,
+                "path": "/",
+                "value": {
+                    "stage": "discover",
+                    "suite": comp["summary"],
+                    "products": [{"sku": p["sku"], "name": p["name"]} for p in unique_prods],
+                },
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "unitMixMatrix"]},
+                    hdr,
+                    comp,
+                ],
+            },
+        },
+    ]
+
+
+def resolve_rfp_lines(
+    targets: list[dict[str, Any]],
+    units: int,
+    repo: CatalogRepository,
+    ttl_seconds: int = 0,
+) -> dict[str, Any]:
+    """Match 2+ competitor SKUs or brands from an architect RFP schedule to LG equivalents + VE deltas."""
+    qty = max(1, min(500, int(units or 10)))
+    resolved_rows: list[dict[str, Any]] = []
+    used_cats: set[str] = set()
+
+    for idx, tgt in enumerate(targets[:6]):
+        comp_obj: dict[str, Any] | None = None
+        if tgt.get("kind") == "sku" and tgt.get("sku"):
+            comp_obj = repo.get_competitor_ref(tgt["sku"], ttl_seconds=ttl_seconds)
+            if comp_obj is None:
+                comp_obj = {
+                    "sku": tgt["sku"],
+                    "brand_name": tgt.get("brand") or "Competitor",
+                    "name": f"Referenced Competitor Model {tgt['sku']}",
+                    "category": tgt.get("category") or ALLOWED_CATEGORIES[idx % len(ALLOWED_CATEGORIES)],
+                    "msrp_usd": None,
+                    "width_in": None,
+                }
+        elif tgt.get("brand"):
+            brand_hits = repo.get_competitor_by_brand(
+                tgt["brand"],
+                category=tgt.get("category") or None,
+                limit=4,
+                ttl_seconds=ttl_seconds,
+            )
+            if brand_hits:
+                comp_obj = next((b for b in brand_hits if b.get("category") not in used_cats), brand_hits[0])
+            else:
+                comp_obj = {
+                    "sku": f"{tgt['brand'].upper()[:6]}-REF",
+                    "brand_name": tgt["brand"],
+                    "name": f"{tgt['brand']} {tgt.get('category') or 'Commercial Appliance'} Benchmark",
+                    "category": tgt.get("category") or ALLOWED_CATEGORIES[idx % len(ALLOWED_CATEGORIES)],
+                    "msrp_usd": None,
+                    "width_in": None,
+                }
+        if comp_obj is None:
+            continue
+
+        cat = comp_obj.get("category") if comp_obj.get("category") in ALLOWED_CATEGORIES else ALLOWED_CATEGORIES[idx % len(ALLOWED_CATEGORIES)]
+        used_cats.add(cat)
+        w_in = _pos_float(comp_obj.get("width_in"))
+        lg_cands, _ = repo.search_lg_products({"categories": [cat], "width_in": w_in}, limit=5)
+        if not lg_cands:
+            lg_cands, _ = repo.search_lg_products({"categories": [cat]}, limit=5)
+        if not lg_cands:
+            continue
+        resolved_rows.append({
+            "rowId": f"rfp_{idx}_{comp_obj['sku']}",
+            "category": cat,
+            "competitor": comp_obj,
+            "lgSku": lg_cands[0]["sku"],
+            "altSkus": [p["sku"] for p in lg_cands[:4]],
+            "lgProduct": lg_cands[0],
+            "altProducts": lg_cands[:4],
+            "locked": False,
+        })
+
+    return {"units": qty, "rows": resolved_rows}
+
+
+def _build_rfp_ve_component(
+    rfp_state: dict[str, Any],
+    repo: CatalogRepository | None = None,
+    comp_id: str = "rfpVeBoard",
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Assemble RfpSubstitutionBoard component from verified SQLite LG & competitor rows."""
+    qty = max(1, min(500, int(rfp_state.get("units") or 10)))
+    raw_rows = rfp_state.get("rows") or []
+    total_appliances = qty * max(1, len(raw_rows))
+    distinct_cats = {str(r.get("category") or "") for r in raw_rows if r.get("category")}
+    base_tier_pct = 18 if total_appliances >= 50 else 15 if total_appliances >= 20 else 10 if total_appliances >= 10 else 5 if total_appliances >= 5 else 0
+    suite_bonus_pct = 2 if len(distinct_cats) >= 3 else 0
+    eff_disc_pct = min(20, base_tier_pct + suite_bonus_pct)
+    disc_rate = eff_disc_pct / 100.0
+
+    ui_rows: list[dict[str, Any]] = []
+    matched_lg_products: list[dict[str, Any]] = []
+    comp_baseline_total = 0.0
+    comp_comparable_lg_net = 0.0
+    has_comp_prices = False
+    lg_package_net = 0.0
+
+    for row in raw_rows:
+        comp = row.get("competitor") or {}
+        alt_prods_map = {str(ap["sku"]).upper(): ap for ap in (row.get("altProducts") or []) if isinstance(ap, dict) and ap.get("sku")}
+        target_lg_sku = str(row.get("lgSku") or "")
+        lg_prod = (
+            (repo.get_lg_by_sku(target_lg_sku, sqlite_only=True) if repo is not None else None)
+            or alt_prods_map.get(target_lg_sku.upper())
+            or row.get("lgProduct")
+        )
+        if lg_prod is None:
+            continue
+        matched_lg_products.append(lg_prod)
+        lg_list = _effective_price(lg_prod)
+        lg_net = round(lg_list * (1.0 - disc_rate), 2)
+        lg_package_net += lg_net * qty
+
+        comp_price = _pos_float(comp.get("msrp_usd") or comp.get("map_usd") or comp.get("retail_low_usd"))
+        line_savings = 0.0
+        if comp_price is not None:
+            has_comp_prices = True
+            comp_baseline_total += comp_price * qty
+            comp_comparable_lg_net += lg_net * qty
+            line_savings = round((comp_price - lg_net) * qty, 2)
+
+        delta = _compute_competitor_delta(lg_prod, comp) or {}
+        verdicts: list[dict[str, str]] = []
+        w_diff = delta.get("width_diff_in")
+        if w_diff is not None and abs(float(w_diff)) <= 0.75:
+            verdicts.append({"text": f'Drop-In Fit ({float(w_diff):+g}")', "tone": "emerald"})
+        elif _pos_float(lg_prod.get("width_in")):
+            verdicts.append({"text": f'{float(lg_prod["width_in"]):g}" Width Match', "tone": "indigo"})
+
+        if isinstance(delta.get("noise_diff_dba"), (int, float)) and float(delta["noise_diff_dba"]) < 0:
+            verdicts.append({"text": f"{abs(float(delta['noise_diff_dba'])):g} dBA Quieter", "tone": "emerald"})
+        if comp_price is not None and lg_net < comp_price:
+            verdicts.append({"text": f"-${comp_price - lg_net:,.0f}/u Net", "tone": "emerald"})
+        if lg_prod.get("venting_type") and "ventless" in str(lg_prod["venting_type"]).lower():
+            verdicts.append({"text": "Ventless Upgrade", "tone": "indigo"})
+        if lg_prod.get("energy_star"):
+            verdicts.append({"text": "ENERGY STAR®", "tone": "indigo"})
+
+        comp_w = _pos_float(comp.get("width_in"))
+        comp_dba = _extract_competitor_spec_metric(comp, "noise_dba")
+        comp_spec = " · ".join(
+            part for part in (
+                f'{comp_w:g}" W' if comp_w else "",
+                f"{comp_dba:g} dBA" if comp_dba else "",
+            ) if part
+        ) or str(row.get("category") or "")
+
+        lg_w = _pos_float(lg_prod.get("width_in"))
+        lg_dba = _pos_float(lg_prod.get("noise_dba"))
+        lg_spec = " · ".join(
+            part for part in (
+                f'{lg_w:g}" W' if lg_w else "",
+                f"{lg_dba:g} dBA" if lg_dba else "",
+                str(lg_prod.get("fuel_type") or "").title() if lg_prod.get("fuel_type") else "",
+            ) if part
+        )
+
+        alt_items = []
+        for asku in (row.get("altSkus") or [lg_prod["sku"]])[:4]:
+            ap = (
+                (repo.get_lg_by_sku(asku, sqlite_only=True) if repo is not None else None)
+                or alt_prods_map.get(str(asku).upper())
+            )
+            if ap is not None:
+                alt_items.append({
+                    "sku": ap["sku"],
+                    "label": ap["sku"],
+                    "netPriceUsd": round(_effective_price(ap) * (1.0 - disc_rate), 2),
+                })
+
+        ui_rows.append({
+            "rowId": row["rowId"],
+            "category": row.get("category") or lg_prod.get("category") or "",
+            "locked": bool(row.get("locked")),
+            "competitor": {
+                "brand": comp.get("brand_name") or "Competitor",
+                "sku": comp.get("sku") or "",
+                "name": comp.get("name") or "",
+                "priceUsd": comp_price,
+                "widthIn": comp_w,
+                "keySpec": comp_spec,
+            },
+            "lgMatch": {
+                "sku": lg_prod["sku"],
+                "name": lg_prod["name"],
+                "imageUrl": _product_image_url(lg_prod),
+                "listPriceUsd": lg_list,
+                "netPriceUsd": lg_net,
+                "widthIn": lg_w,
+                "keySpec": lg_spec,
+            },
+            "verdicts": verdicts[:3] or [{"text": "LG Commercial Match", "tone": "indigo"}],
+            "lineSavingsUsd": line_savings,
+            "alternatives": alt_items,
+        })
+
+    capex_delta = round(comp_baseline_total - comp_comparable_lg_net, 2) if has_comp_prices else None
+    comp = {
+        "id": comp_id,
+        "component": "RfpSubstitutionBoard",
+        "title": f"Multi-Brand RFP -> LG Package Value Engineering ({len(ui_rows)} Lines × {qty} Units)",
+        "subtitle": "Symmetrical cutout, acoustic, and net USD substitution against original architect spec.",
+        "badge": f"{eff_disc_pct}% Package Tier",
+        "projectUnits": qty,
+        "rows": ui_rows,
+        "totals": {
+            "matchedLines": len(ui_rows),
+            "projectUnits": qty,
+            "competitorBaselineUsd": round(comp_baseline_total, 2) if has_comp_prices else None,
+            "lgPackageNetUsd": round(lg_package_net, 2),
+            "totalCapexDeltaUsd": capex_delta,
+            "discountRatePct": base_tier_pct,
+            "suiteBonusPct": suite_bonus_pct,
+            "warrantyConsolidationNote": f"Consolidates {len({r['competitor']['brand'] for r in ui_rows})} external brands under 1 LG Commercial 2026 ThinQ warranty.",
+        },
+        "actions": [
+            {"label": "Preview Suite Elevation", "variant": "default", "actionName": "open_suite_elevation", "context": {}},
+            {"label": "Promote Package to Building BOM →", "variant": "primary", "actionName": "promote_rfp_to_suite", "context": {}},
+        ],
+    }
+    return comp, matched_lg_products
+
+
+def build_rfp_ve_surface(
+    rfp_state: dict[str, Any],
+    repo: CatalogRepository | None = None,
+    commentary: dict[str, Any] | None = None,
+    streaming_commentary: bool = False,
+    fallback_note: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Build complete A2UI v1.0 surface for RfpSubstitutionBoard."""
+    comp, lg_prods = _build_rfp_ve_component(rfp_state, repo=repo)
+    patch = commentary if isinstance(commentary, dict) else {}
+    totals = comp["totals"]
+    hdr = {
+        "id": "hdr",
+        "component": "SectionHeader",
+        "eyebrow": _clean_str(patch.get("eyebrow"))[:90] or "LG NORTH AMERICA B2B · RFP VALUE ENGINEERING",
+        "title": _clean_str(patch.get("title"))[:120] or f"Architect Schedule VE Package ({totals['matchedLines']} Lines · {totals['projectUnits']} Units)",
+        "subtitle": _clean_str(patch.get("subtitle"))[:200] or (
+            f"LG Net Package ${totals['lgPackageNetUsd']:,.0f} USD · {totals['warrantyConsolidationNote']}"
+            + (f" {fallback_note.strip()}" if fallback_note.strip() else "")
+        ),
+        "badge": "Streaming Brief..." if streaming_commentary else f"{totals['matchedLines']} Lines Matched",
+        "badgeTone": "indigo" if streaming_commentary else "emerald",
+    }
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": surface_id,
+                "path": "/",
+                "value": {
+                    "stage": "discover",
+                    "rfp": totals,
+                    "products": [{"sku": p["sku"], "name": p["name"]} for p in lg_prods],
+                },
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "rfpVeBoard"]},
+                    hdr,
+                    comp,
+                ],
+            },
+        },
+    ]
+
+
+def _build_pareto_explorer_component(
+    category: str,
+    products: list[dict[str, Any]],
+    criteria: dict[str, Any] | None = None,
+    pareto_state: dict[str, Any] | None = None,
+    comp_id: str = "paretoExplorer",
+) -> dict[str, Any] | None:
+    """Build TradeoffParetoExplorer component from verified SQLite LG records without fabricating missing specs."""
+    crit = criteria or {}
+    pstate = pareto_state or {}
+    cat = category if category in ALLOWED_CATEGORIES else (products[0].get("category") if products else "Dishwashers")
+
+    y_key = str(pstate.get("yKey") or ("noise_dba" if cat == "Dishwashers" else "energy_kwh_yr"))
+    axis_meta = {
+        "noise_dba": {"label": "Noise Rating (dBA)", "unit": "dBA", "lowerIsBetter": True},
+        "energy_kwh_yr": {"label": "Annual Energy (kWh/yr)", "unit": "kWh", "lowerIsBetter": True},
+        "cubic_feet": {"label": "Shipping Volume (ft³)", "unit": "ft³", "lowerIsBetter": False},
+        "width_in": {"label": "Cabinet Width (in.)", "unit": "in", "lowerIsBetter": True},
+    }
+    if y_key not in axis_meta:
+        y_key = "noise_dba" if cat == "Dishwashers" else "energy_kwh_yr"
+
+    ym = axis_meta[y_key]
+    pinned_skus = list(pstate.get("pinnedSkus") or [])
+
+    raw_points: list[dict[str, Any]] = []
+    excluded = 0
+    for p in products[:30]:
+        if p.get("category") and cat and p["category"] != cat and len(products) > 6:
+            continue
+        x_val = _effective_price(p)
+        y_raw = p.get(y_key)
+        if not isinstance(y_raw, (int, float)) or isinstance(y_raw, bool) or float(y_raw) <= 0:
+            excluded += 1
+            continue
+        y_val = float(y_raw)
+        badges: list[str] = []
+        if p.get("ada_compliant"):
+            badges.append("ADA")
+        if p.get("energy_star"):
+            badges.append("ENERGY STAR")
+        if p.get("venting_type"):
+            badges.append(str(p["venting_type"]).title())
+        if p.get("fuel_type"):
+            badges.append(str(p["fuel_type"]).title())
+
+        w_in = _pos_float(p.get("width_in"))
+        raw_points.append({
+            "sku": p["sku"],
+            "name": p["name"],
+            "imageUrl": _product_image_url(p),
+            "x": round(x_val, 2),
+            "y": round(y_val, 2),
+            "sizeMetric": _pos_float(p.get("cubic_feet")),
+            "priceUsd": round(x_val, 2),
+            "isPareto": False,
+            "inTarget": False,
+            "adaCompliant": bool(p.get("ada_compliant")),
+            "energyStar": bool(p.get("energy_star")),
+            "pinned": p["sku"] in pinned_skus,
+            "badges": badges[:3],
+            "summaryLine": f'{w_in:g}" W · {p.get("color") or "Commercial Finish"}' if w_in else str(p.get("color") or "Commercial Finish"),
+        })
+
+    if len(raw_points) < 2 and y_key != "energy_kwh_yr":
+        return _build_pareto_explorer_component(cat, products, crit, {**pstate, "yKey": "energy_kwh_yr"}, comp_id=comp_id)
+    if not raw_points:
+        return None
+
+    compute_pareto_frontier(raw_points, x_lower_better=True, y_lower_better=ym["lowerIsBetter"])
+
+    max_x_req = _pos_float(crit.get("max_price_usd"))
+    max_y_req = _pos_float(crit.get("max_noise_dba")) if y_key == "noise_dba" else None
+    for pt in raw_points:
+        ok_x = (pt["x"] <= max_x_req) if max_x_req is not None else True
+        ok_y = (pt["y"] <= max_y_req) if max_y_req is not None else True
+        pt["inTarget"] = bool((max_x_req is not None or max_y_req is not None) and ok_x and ok_y)
+
+    xs = [pt["x"] for pt in raw_points]
+    ys = [pt["y"] for pt in raw_points]
+    x_span = max(200.0, max(xs) - min(xs))
+    y_span = max(4.0, max(ys) - min(ys))
+    x_min = max(0.0, round(min(xs) - x_span * 0.12, -1))
+    x_max = round(max(xs + ([max_x_req] if max_x_req else [])) + x_span * 0.12, -1)
+    y_min = max(0.0, round(min(ys) - y_span * 0.15, 1))
+    y_max = round(max(ys + ([max_y_req] if max_y_req else [])) + y_span * 0.15, 1)
+
+    axis_presets = [{"id": "price_kwh", "label": "Price vs Energy (kWh/yr)", "xKey": "priceUsd", "yKey": "energy_kwh_yr"}]
+    if cat == "Dishwashers":
+        axis_presets.insert(0, {"id": "price_dba", "label": "Price vs Noise (dBA)", "xKey": "priceUsd", "yKey": "noise_dba"})
+    axis_presets.append({"id": "price_width", "label": "Price vs Width (in.)", "xKey": "priceUsd", "yKey": "width_in"})
+
+    target_box = None
+    if max_x_req is not None or max_y_req is not None:
+        tb_parts = []
+        if max_x_req is not None:
+            tb_parts.append(f"<=${max_x_req:,.0f}")
+        if max_y_req is not None:
+            tb_parts.append(f"<={max_y_req:g} dBA")
+        target_box = {"maxX": max_x_req, "maxY": max_y_req, "label": f"Target ({' · '.join(tb_parts)})"}
+
+    return {
+        "id": comp_id,
+        "component": "TradeoffParetoExplorer",
+        "title": f"{cat} Pareto Frontier · Price vs {ym['label']}",
+        "subtitle": "Click any dot to inspect specs, pin finalists, or add directly to your Building Suite BOM.",
+        "category": cat,
+        "xAxis": {"key": "priceUsd", "label": "Unit Price (USD)", "unit": "USD", "min": x_min, "max": x_max, "lowerIsBetter": True},
+        "yAxis": {"key": y_key, "label": ym["label"], "unit": ym["unit"], "min": y_min, "max": y_max, "lowerIsBetter": ym["lowerIsBetter"]},
+        "axisPresets": axis_presets,
+        "targetBox": target_box,
+        "points": raw_points,
+        "excludedCount": excluded,
+        "pinnedSkus": pinned_skus,
+        "actions": [
+            {"label": f"Compare Pinned ({len(pinned_skus)})" if pinned_skus else "Compare Top 3", "variant": "default", "actionName": "compare_models", "context": {}},
+        ],
+    }
+
+
+def build_pareto_surface(
+    category: str,
+    products: list[dict[str, Any]],
+    criteria: dict[str, Any] | None = None,
+    pareto_state: dict[str, Any] | None = None,
+    commentary: dict[str, Any] | None = None,
+    streaming_commentary: bool = False,
+    fallback_note: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Build complete A2UI v1.0 surface for TradeoffParetoExplorer."""
+    pareto_comp = _build_pareto_explorer_component(category, products, criteria, pareto_state)
+    if pareto_comp is None:
+        return build_discovery_surface(products[:5], criteria or {}, surface_id=surface_id)
+
+    patch = commentary if isinstance(commentary, dict) else {}
+    pareto_skus = [pt["sku"] for pt in pareto_comp["points"] if pt.get("isPareto")][:3]
+    hdr = {
+        "id": "hdr",
+        "component": "SectionHeader",
+        "eyebrow": _clean_str(patch.get("eyebrow"))[:90] or f"MULTI-CRITERIA PARETO MAP · {category.upper()}",
+        "title": _clean_str(patch.get("title"))[:120] or pareto_comp["title"],
+        "subtitle": _clean_str(patch.get("subtitle"))[:200] or (
+            f"Identified {len(pareto_skus)} Pareto-optimal leaders ({', '.join(pareto_skus)}) across {len(pareto_comp['points'])} verified models."
+            + (f" {fallback_note.strip()}" if fallback_note.strip() else "")
+        ),
+        "badge": "Streaming Brief..." if streaming_commentary else f"{len(pareto_comp['points'])} Plotted",
+        "badgeTone": "indigo" if streaming_commentary else "emerald",
+    }
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": surface_id,
+                "path": "/",
+                "value": {
+                    "stage": "discover",
+                    "pareto": {"category": category, "pinnedSkus": pareto_comp["pinnedSkus"]},
+                    "products": [{"sku": p["sku"], "name": p["name"]} for p in products[:5]],
+                },
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "paretoExplorer"]},
+                    hdr,
+                    pareto_comp,
+                ],
+            },
+        },
+    ]
+
+
+def _build_suite_elevation_component(
+    appliances: list[dict[str, Any]],
+    finish_family: str = "",
+    repo: CatalogRepository | None = None,
+    comp_id: str = "suiteElevation",
+) -> tuple[dict[str, Any], list[dict[str, Any]]]:
+    """Build SuiteElevationBoard props with proportional dimensions and finish harmony detection."""
+    harm = resolve_finish_harmony(appliances[:4], target_finish=finish_family or None, repo=repo)
+    aligned = harm["products"]
+    active_fam = harm["active_finish"]
+    total_w = 0.0
+    ui_apps: list[dict[str, Any]] = []
+
+    for idx, prod in enumerate(aligned):
+        w = _pos_float(prod.get("width_in"))
+        h = _pos_float(prod.get("height_in"))
+        d = _pos_float(prod.get("depth_in"))
+        total_w += (w if w is not None else 27.0)
+        fam = normalize_finish_family(prod.get("color"))
+        is_harm = fam in (active_fam, "black_glass")
+        rels = prod.get("relations") if isinstance(prod.get("relations"), dict) else {}
+        variants: list[dict[str, str]] = []
+        for cr in (rels.get("color_relation") or [])[:3]:
+            if isinstance(cr, dict) and cr.get("sku"):
+                variants.append({
+                    "sku": str(cr["sku"]),
+                    "color": str(cr.get("color") or cr["sku"]),
+                    "finishFamily": normalize_finish_family(cr.get("color")),
+                })
+        ui_apps.append({
+            "slotIndex": idx,
+            "category": prod.get("category") or "Appliance",
+            "sku": prod["sku"],
+            "name": prod["name"],
+            "imageUrl": _product_image_url(prod),
+            "widthIn": w,
+            "heightIn": h,
+            "depthIn": d,
+            "color": prod.get("color") or "Commercial Finish",
+            "finishFamily": fam,
+            "isHarmonized": is_harm,
+            "priceUsd": _effective_price(prod),
+            "colorVariants": variants,
+        })
+
+    swatches = [
+        {"value": k, "label": v["label"], "swatchHex": v["swatchHex"], "fullMatch": True}
+        for k, v in FINISH_FAMILIES.items()
+    ]
+    comp = {
+        "id": comp_id,
+        "component": "SuiteElevationBoard",
+        "title": f"Kitchen & Laundry Front Elevation ({len(ui_apps)}-Piece Suite)",
+        "subtitle": "Proportional front silhouette against 36\" US countertop datum with real finish harmony check.",
+        "harmonyStatus": harm["status"],
+        "harmonyLabel": harm["label"],
+        "harmonyMessage": harm["message"],
+        "activeFinishFamily": active_fam,
+        "finishSwatches": swatches,
+        "counterLineHeightIn": 36.0,
+        "totalLinearWidthIn": round(total_w, 1),
+        "appliances": ui_apps,
+        "actions": [
+            {"label": "Compare Suite Specs", "variant": "default", "actionName": "compare_models", "context": {}},
+            {"label": "Lock Finishes & Configure Building BOM", "variant": "primary", "actionName": "open_suite_bom", "context": {}},
+        ],
+    }
+    return comp, aligned
+
+
+def build_suite_elevation_surface(
+    appliances: list[dict[str, Any]],
+    finish_family: str = "",
+    repo: CatalogRepository | None = None,
+    commentary: dict[str, Any] | None = None,
+    streaming_commentary: bool = False,
+    fallback_note: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Build complete A2UI v1.0 surface for SuiteElevationBoard."""
+    comp, aligned = _build_suite_elevation_component(appliances, finish_family=finish_family, repo=repo)
+    patch = commentary if isinstance(commentary, dict) else {}
+    hdr = {
+        "id": "hdr",
+        "component": "SectionHeader",
+        "eyebrow": _clean_str(patch.get("eyebrow"))[:90] or "LG NORTH AMERICA B2B · SUITE ELEVATION & FINISH HARMONY",
+        "title": _clean_str(patch.get("title"))[:120] or comp["title"],
+        "subtitle": _clean_str(patch.get("subtitle"))[:200] or (
+            f"Total linear run {comp['totalLinearWidthIn']:.1f}\" · {comp['harmonyLabel']}."
+            + (f" {fallback_note.strip()}" if fallback_note.strip() else "")
+        ),
+        "badge": "Streaming Brief..." if streaming_commentary else comp["harmonyLabel"],
+        "badgeTone": "indigo" if streaming_commentary else ("emerald" if comp["harmonyStatus"] == "harmonized" else "crimson"),
+    }
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": surface_id,
+                "path": "/",
+                "value": {
+                    "stage": "discover",
+                    "elevation": {"finishFamily": comp["activeFinishFamily"], "totalLinearWidthIn": comp["totalLinearWidthIn"]},
+                    "products": [{"sku": p["sku"], "name": p["name"]} for p in aligned],
+                },
+            },
+        },
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "suiteElevation"]},
+                    hdr,
+                    comp,
+                ],
+            },
+        },
     ]
 
 
@@ -4178,6 +5428,10 @@ _BLUEPRINT_SURFACE_TYPES = {
     "COMPARISON_MATRIX": "Comparison Matrix",
     "TCO_SIMULATOR": "TCO & Volume Analysis",
     "DEEP_INSPECTOR": "Spec Inspector",
+    "UNIT_MIX_BOM": "Suite BOM & Quote",
+    "RFP_VE_BOARD": "RFP VE Substitution",
+    "PARETO_EXPLORER": "Pareto Trade-Off Map",
+    "SUITE_ELEVATION": "Kitchen Elevation",
 }
 
 _CLEARANCE_HINT_RE = re.compile(
@@ -4583,12 +5837,33 @@ def _resolve_ui_blueprint(
 
     has_clearance_cue = bool(_CLEARANCE_HINT_RE.search(user_message or ""))
     has_tco_cue = bool(_TCO_HINT_RE.search(user_message or ""))
+    has_pareto_cue = bool(_PARETO_HINT_RE.search(user_message or "") or criteria.get("pareto_hint"))
+    has_elevation_cue = bool(_ELEVATION_HINT_RE.search(user_message or "") or criteria.get("elevation_hint"))
+    has_unit_mix_cue = bool(criteria.get("unit_mix_spec") or criteria.get("bundle_mode") == "suite_bom")
+    multi_comp_count = len(criteria.get("multi_competitor_targets") or [])
 
     template = "PRODUCT_DISCOVERY"
     widget = "NONE"
     source = "deterministic"
 
-    if competitor is not None and items:
+    if multi_comp_count >= 2 or (criteria.get("rfp_hint") and (multi_comp_count >= 1 or competitor is not None)) or (
+        dec_tpl == "RFP_VE_BOARD" and dec_tpl_conf >= 0.55 and (multi_comp_count >= 1 or competitor is not None)
+    ):
+        template = "RFP_VE_BOARD"
+        widget = "DELTA_GAUGE"
+        source = "decision-1" if dec_tpl == "RFP_VE_BOARD" else "deterministic"
+    elif has_unit_mix_cue or (dec_tpl == "UNIT_MIX_BOM" and dec_tpl_conf >= 0.55 and len(items) >= 2):
+        template = "UNIT_MIX_BOM"
+        source = "decision-1" if dec_tpl == "UNIT_MIX_BOM" else "deterministic"
+    elif has_elevation_cue or (dec_tpl == "SUITE_ELEVATION" and dec_tpl_conf >= 0.55 and len(items) >= 2):
+        template = "SUITE_ELEVATION"
+        widget = "SUITE_ELEVATION_STRIP"
+        source = "decision-1" if dec_tpl == "SUITE_ELEVATION" else "deterministic"
+    elif (has_pareto_cue and items) or (dec_tpl == "PARETO_EXPLORER" and dec_tpl_conf >= 0.55 and items):
+        template = "PARETO_EXPLORER"
+        widget = "PARETO_SCATTER"
+        source = "decision-1" if dec_tpl == "PARETO_EXPLORER" else "deterministic"
+    elif competitor is not None and items:
         template = "CROSSWALK_SPLIT"
         widget = "DELTA_GAUGE"
         source = "decision-1" if dec_tpl == "CROSSWALK_SPLIT" else "deterministic"
@@ -4658,7 +5933,7 @@ def build_blueprint_scaffold_surface(
     tpl_raw = str((ans.get("ui_template") or {}).get("choice") or "PRODUCT_DISCOVERY")
     template = tpl_raw if tpl_raw in _BLUEPRINT_SURFACE_TYPES else "PRODUCT_DISCOVERY"
     wgt_raw = str((ans.get("visual_widget") or {}).get("choice") or "NONE")
-    widget = wgt_raw if wgt_raw in ("TCO_CHART", "CLEARANCE_SVG", "DELTA_GAUGE", "REBATE_CALLOUT", "NONE") else "NONE"
+    widget = wgt_raw if wgt_raw in ("TCO_CHART", "CLEARANCE_SVG", "DELTA_GAUGE", "REBATE_CALLOUT", "PARETO_SCATTER", "SUITE_ELEVATION_STRIP", "NONE") else "NONE"
     cat_raw = str((ans.get("primary_category") or {}).get("choice") or "")
     category = cat_raw if cat_raw in ALLOWED_CATEGORIES else ""
 
@@ -4667,6 +5942,10 @@ def build_blueprint_scaffold_surface(
             widget = "CLEARANCE_SVG"
         elif _TCO_HINT_RE.search(user_message or ""):
             widget = "TCO_CHART"
+        elif _PARETO_HINT_RE.search(user_message or ""):
+            widget = "PARETO_SCATTER"
+        elif _ELEVATION_HINT_RE.search(user_message or ""):
+            widget = "SUITE_ELEVATION_STRIP"
 
     surface_type = _BLUEPRINT_SURFACE_TYPES.get(template, "Product Discovery")
     stage = (
@@ -4680,6 +5959,10 @@ def build_blueprint_scaffold_surface(
         "TCO_SIMULATOR": "Calculating 5-Year Fleet TCO & Energy...",
         "COMPARISON_MATRIX": "Preparing Side-by-Side Commercial Matrix...",
         "DEEP_INSPECTOR": "Loading Commercial Spec Inspector...",
+        "UNIT_MIX_BOM": "Assembling Multi-Typology Suite BOM & Tier Quote...",
+        "RFP_VE_BOARD": "Value-Engineering Multi-Brand RFP Schedule...",
+        "PARETO_EXPLORER": "Plotting Multi-Criteria Pareto Frontier...",
+        "SUITE_ELEVATION": "Rendering Proportional Kitchen Elevation & Finishes...",
         "PRODUCT_DISCOVERY": "Matching Verified LG Commercial Models...",
     }
     widget_labels = {
@@ -4687,6 +5970,8 @@ def build_blueprint_scaffold_surface(
         "CLEARANCE_SVG": "90° Alcove SVG Blueprint",
         "DELTA_GAUGE": "Competitor Delta Bars",
         "REBATE_CALLOUT": "2026 ThinQ Rebates",
+        "PARETO_SCATTER": "2D Pareto Scatter Map",
+        "SUITE_ELEVATION_STRIP": "Proportional Front Elevation",
         "NONE": "Product Matrix Cards",
     }
     pills: list[dict[str, Any]] = []
@@ -4757,6 +6042,50 @@ def build_blueprint_surface(
     widget = blueprint.get("widget") or "NONE"
     stage = blueprint.get("stage") or "discover"
     patch = commentary if isinstance(commentary, dict) else {}
+
+    if template == "UNIT_MIX_BOM" and isinstance(session_state.get("activeSuite"), dict):
+        return build_unit_mix_surface(
+            session_state["activeSuite"],
+            commentary=patch,
+            streaming_commentary=streaming_commentary,
+            fallback_note=fallback_note,
+            surface_id=surface_id,
+        )
+
+    if template == "RFP_VE_BOARD" and isinstance(session_state.get("activeRfp"), dict):
+        return build_rfp_ve_surface(
+            session_state["activeRfp"],
+            repo=None,
+            commentary=patch,
+            streaming_commentary=streaming_commentary,
+            fallback_note=fallback_note,
+            surface_id=surface_id,
+        )
+
+    if template == "PARETO_EXPLORER" and isinstance(session_state.get("paretoState"), dict) and session_state["paretoState"].get("pool"):
+        ps = session_state["paretoState"]
+        return build_pareto_surface(
+            ps.get("category") or (criteria.get("categories") or ["Dishwashers"])[0],
+            ps["pool"],
+            criteria=criteria,
+            pareto_state=ps,
+            commentary=patch,
+            streaming_commentary=streaming_commentary,
+            fallback_note=fallback_note,
+            surface_id=surface_id,
+        )
+
+    if template == "SUITE_ELEVATION" and isinstance(session_state.get("activeElevation"), dict) and session_state["activeElevation"].get("appliances"):
+        ev = session_state["activeElevation"]
+        return build_suite_elevation_surface(
+            ev["appliances"],
+            finish_family=ev.get("finishFamily") or criteria.get("finish_family") or "",
+            repo=None,
+            commentary=patch,
+            streaming_commentary=streaming_commentary,
+            fallback_note=fallback_note,
+            surface_id=surface_id,
+        )
 
     if template == "DEEP_INSPECTOR" and top:
         msgs = build_product_detail_surface(top[0], surface_id=surface_id)
@@ -5247,6 +6576,10 @@ def is_rich_llm_surface(
         (c.get("component") == "CrosswalkSplitCard" and isinstance(c.get("deltas"), list))
         or (c.get("component") == "ClearanceFitDiagram" and bool(_clean_str(c.get("sku"))))
         or (c.get("component") == "TcoBarChart" and isinstance(c.get("series"), list) and len(c["series"]) > 0)
+        or (c.get("component") == "UnitMixSuiteMatrix" and isinstance(c.get("typologies"), list) and len(c["typologies"]) > 0)
+        or (c.get("component") == "RfpSubstitutionBoard" and isinstance(c.get("rows"), list) and len(c["rows"]) > 0)
+        or (c.get("component") == "TradeoffParetoExplorer" and isinstance(c.get("points"), list) and len(c["points"]) > 0)
+        or (c.get("component") == "SuiteElevationBoard" and isinstance(c.get("appliances"), list) and len(c["appliances"]) > 0)
         for c in comps
     )
 
@@ -5649,7 +6982,11 @@ async def call_decision_systemone(
                 "instructions": "Select the optimal A2UI visual layout template for this buyer request.",
                 "criteria": {
                     "PRODUCT_DISCOVERY": "Browse, filter, or shortlist LG commercial appliances",
-                    "CROSSWALK_SPLIT": "Compare or find LG equivalents for a competitor brand or competitor SKU (GE, Samsung, Bosch, Whirlpool, Frigidaire, KitchenAid)",
+                    "CROSSWALK_SPLIT": "Compare or find LG equivalents for ONE competitor brand or ONE competitor SKU",
+                    "RFP_VE_BOARD": "Value-engineer a mixed multi-brand or multi-SKU RFP / architect appliance schedule into an LG package",
+                    "UNIT_MIX_BOM": "Configure a multi-typology building BOM or full 4-piece appliance suite quote across studio, 1BR, 2BR, or ADA units",
+                    "PARETO_EXPLORER": "Plot or explore price vs noise dBA or energy kWh/yr trade-offs across multiple models on a scatter frontier",
+                    "SUITE_ELEVATION": "Preview a visual front elevation or harmonize matching appliance finishes across a kitchen/laundry suite",
                     "CLEARANCE_BLUEPRINT": "Verify alcove opening width, counter-depth, zero-clearance hinge, 90-degree door-swing, or cutout dimensions",
                     "COMPARISON_MATRIX": "Compare 2-3 specific LG models side-by-side across specs",
                     "TCO_SIMULATOR": "Analyze 5-year energy TCO, electricity cost, volume tier discounts, or multi-unit fleet cost",
@@ -5666,6 +7003,8 @@ async def call_decision_systemone(
                     "CLEARANCE_SVG": "Top-down alcove & 90-degree door-swing SVG blueprint",
                     "TCO_CHART": "5-year fleet TCO or volume tier pricing SVG chart",
                     "REBATE_CALLOUT": "2026 ThinQ rebate or catalog compliance advisory banner",
+                    "PARETO_SCATTER": "Interactive 2D Pareto scatter plot for price vs dBA/kWh",
+                    "SUITE_ELEVATION_STRIP": "Proportional kitchen front elevation & finish harmony strip",
                 },
             },
             "primary_category": {
@@ -5752,13 +7091,16 @@ _SLOT_EXTRACTOR_SCHEMA = {
         "competitor_brand": {"type": ["string", "null"], "enum": ["GE", "GE Profile", "Samsung", "Bosch", "Whirlpool", "Frigidaire", "KitchenAid", None]},
         "units": {"type": ["integer", "null"]},
         "reference_index": {"type": ["integer", "null"]},
+        "bundle_mode": {"type": ["string", "null"], "enum": ["single", "suite_bom", "rfp_ve", "elevation", "pareto", None]},
+        "finish_family": {"type": ["string", "null"], "enum": ["stainless", "black_stainless", "matte_black", "white", None]},
         "reset_slots": {"type": "boolean"},
         "clarifying_question": {"type": ["string", "null"]},
     },
     "required": [
         "intent", "categories", "width_in", "max_price_usd", "ada_compliant",
         "energy_star", "built_in", "fuel_type", "venting_type", "max_noise_dba",
-        "competitor_brand", "units", "reference_index", "reset_slots", "clarifying_question",
+        "competitor_brand", "units", "reference_index", "bundle_mode", "finish_family",
+        "reset_slots", "clarifying_question",
     ],
 }
 
@@ -6654,6 +7996,12 @@ def _merge_session_slots(
         "fts_terms": list(extracted.get("fts_terms") or []),
         "out_of_scope_match": bool(extracted.get("out_of_scope_match")),
         "partial_oos_terms": list(extracted.get("partial_oos_terms") or []),
+        "bundle_mode": patch.get("bundle_mode") or extracted.get("bundle_mode") or "",
+        "finish_family": patch.get("finish_family") or extracted.get("finish_family") or "",
+        "unit_mix_spec": list(extracted.get("unit_mix_spec") or []),
+        "pareto_hint": bool(extracted.get("pareto_hint")),
+        "elevation_hint": bool(extracted.get("elevation_hint")),
+        "rfp_hint": bool(extracted.get("rfp_hint")),
     }
 
     patch_cats = [c for c in (patch.get("categories") or []) if c in ALLOWED_CATEGORIES]
@@ -7054,6 +8402,357 @@ def _execute_action_fast_path(
     act_name = req.action.name
     ctx = req.action.context or {}
 
+    if act_name == "update_suite_mix":
+        suite = session_state.get("activeSuite") or build_default_typologies(repo, session_state.get("activeSlots") or {})
+        tid = _clean_str(ctx.get("typologyId"))
+        if tid and ctx.get("units") is not None:
+            new_u = max(1, min(500, int(ctx["units"])))
+            for typ in suite.get("typologies") or []:
+                if typ.get("id") == tid:
+                    typ["units"] = new_u
+        if ctx.get("installPlan") in INSTALL_RATES_USD:
+            suite["installPlan"] = ctx["installPlan"]
+        if ctx.get("warrantyPlan") in WARRANTY_RATES_USD:
+            suite["warrantyPlan"] = ctx["warrantyPlan"]
+        if "includeSiteSurvey" in ctx:
+            suite["includeSiteSurvey"] = bool(ctx["includeSiteSurvey"])
+        session_state["activeSuite"] = suite
+        session_state["stage"] = "discover"
+        msgs = build_unit_mix_surface(suite, repo=repo)
+        q_sum = calculate_b2b_bundle_quote(
+            suite["typologies"],
+            install_plan=suite.get("installPlan", "standard"),
+            warranty_plan=suite.get("warrantyPlan", "standard_1yr"),
+            include_site_survey=bool(suite.get("includeSiteSurvey")),
+        )
+        suite["lastBundleQuote"] = q_sum
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Suite BOM & Quote",
+            "data_source": "Deterministic Bundle BOM Engine",
+            "fast_path": True,
+            "reply": f"Updated suite BOM ({q_sum['totalUnits']} units, {q_sum['effectiveDiscountPct']}% off): ${q_sum['totalUsd']:,.2f} USD.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "swap_suite_slot":
+        suite = session_state.get("activeSuite") or build_default_typologies(repo, session_state.get("activeSlots") or {})
+        tid = _clean_str(ctx.get("typologyId"))
+        cat = _clean_str(ctx.get("category"))
+        new_sku = _clean_str(ctx.get("sku"))
+        new_prod = repo.get_lg_by_sku(new_sku, sqlite_only=True) if new_sku else None
+        if new_prod is not None:
+            for typ in suite.get("typologies") or []:
+                if tid and typ.get("id") != tid:
+                    continue
+                for sl in typ.get("slots") or []:
+                    if sl.get("category") == (cat or new_prod.get("category")):
+                        sl["product"] = new_prod
+                        alts = [a for a in (sl.get("alternatives") or []) if isinstance(a, dict) and a.get("sku") != new_prod["sku"]]
+                        sl["alternatives"] = [new_prod, *alts[:3]]
+            if isinstance(session_state.get("activeElevation"), dict):
+                apps = session_state["activeElevation"].get("appliances") or []
+                session_state["activeElevation"]["appliances"] = [
+                    new_prod if a.get("category") == (cat or new_prod.get("category")) else a
+                    for a in apps
+                ]
+        session_state["activeSuite"] = suite
+        session_state["stage"] = "discover"
+        if not tid and isinstance(session_state.get("activeElevation"), dict):
+            ev = session_state["activeElevation"]
+            msgs = build_suite_elevation_surface(ev["appliances"], finish_family="", repo=repo)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "discover",
+                "surfaceType": "Kitchen Elevation",
+                "data_source": "SQLite Elevation Engine",
+                "fast_path": True,
+                "reply": f"Swapped {cat or new_prod.get('category')} bay to {new_sku}.",
+                "a2ui_messages": msgs,
+            }
+        msgs = build_unit_mix_surface(suite, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Suite BOM & Quote",
+            "data_source": "Deterministic Bundle BOM Engine",
+            "fast_path": True,
+            "reply": f"Updated {cat} slot to {new_sku}.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "align_suite_finish":
+        target_finish = _clean_str(ctx.get("finishFamily")) or "stainless"
+        if target_finish not in FINISH_FAMILIES:
+            target_finish = "stainless"
+        suite = session_state.get("activeSuite")
+        if isinstance(suite, dict) and suite.get("typologies"):
+            for typ in suite["typologies"]:
+                prods = [sl["product"] for sl in (typ.get("slots") or []) if sl.get("product")]
+                harm = resolve_finish_harmony(prods, target_finish=target_finish, repo=repo)
+                for sl, aligned_p in zip([s for s in (typ.get("slots") or []) if s.get("product")], harm["products"]):
+                    sl["product"] = aligned_p
+                    alts = [a for a in (sl.get("alternatives") or []) if isinstance(a, dict) and a.get("sku") != aligned_p["sku"]]
+                    sl["alternatives"] = [aligned_p, *alts[:3]]
+            suite["finishFamily"] = target_finish
+            session_state["activeSuite"] = suite
+        if isinstance(session_state.get("activeElevation"), dict) and session_state["activeElevation"].get("appliances"):
+            ev = session_state["activeElevation"]
+            harm_ev = resolve_finish_harmony(ev["appliances"], target_finish=target_finish, repo=repo)
+            ev["appliances"] = harm_ev["products"]
+            ev["finishFamily"] = target_finish
+            session_state["activeElevation"] = ev
+            msgs = build_suite_elevation_surface(ev["appliances"], finish_family=target_finish, repo=repo)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "discover",
+                "surfaceType": "Kitchen Elevation",
+                "data_source": "SQLite Finish Harmonizer",
+                "fast_path": True,
+                "reply": f"Synchronized elevation finishes to {FINISH_FAMILIES[target_finish]['label']}.",
+                "a2ui_messages": msgs,
+            }
+        suite = suite or build_default_typologies(repo, session_state.get("activeSlots") or {})
+        suite["finishFamily"] = target_finish
+        session_state["activeSuite"] = suite
+        msgs = build_unit_mix_surface(suite, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Suite BOM & Quote",
+            "data_source": "SQLite Finish Harmonizer",
+            "fast_path": True,
+            "reply": f"Aligned building suite finishes to {FINISH_FAMILIES[target_finish]['label']}.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "open_suite_elevation":
+        apps: list[dict[str, Any]] = []
+        finish_fam = ""
+        if isinstance(session_state.get("activeSuite"), dict) and session_state["activeSuite"].get("typologies"):
+            suite = session_state["activeSuite"]
+            finish_fam = suite.get("finishFamily") or ""
+            rep_typ = next((t for t in suite["typologies"] if t.get("id") == "1br"), suite["typologies"][0])
+            apps = [sl["product"] for sl in (rep_typ.get("slots") or []) if sl.get("product")]
+        elif isinstance(session_state.get("activeRfp"), dict) and session_state["activeRfp"].get("rows"):
+            for r in session_state["activeRfp"]["rows"][:4]:
+                p = repo.get_lg_by_sku(str(r.get("lgSku") or ""), sqlite_only=True) or r.get("lgProduct")
+                if p is not None:
+                    apps.append(p)
+        if not apps:
+            for cat in ALLOWED_CATEGORIES:
+                cands, _ = repo.search_lg_products({"categories": [cat]}, limit=1)
+                if cands:
+                    apps.append(cands[0])
+        session_state["activeElevation"] = {"appliances": apps[:4], "finishFamily": finish_fam}
+        session_state["stage"] = "discover"
+        session_state["candidateSkus"] = [a["sku"] for a in apps[:4]]
+        msgs = build_suite_elevation_surface(apps[:4], finish_family=finish_fam, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Kitchen Elevation",
+            "data_source": "SQLite Elevation Engine",
+            "fast_path": True,
+            "reply": f"Opened proportional front elevation for {len(apps[:4])}-piece suite.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "open_suite_bom":
+        suite = session_state.get("activeSuite")
+        if not isinstance(suite, dict) or not suite.get("typologies"):
+            seed_apps = (session_state.get("activeElevation") or {}).get("appliances") or []
+            suite = build_default_typologies(repo, session_state.get("activeSlots") or {}, seed_products=seed_apps)
+        session_state["activeSuite"] = suite
+        session_state["stage"] = "discover"
+        msgs = build_unit_mix_surface(suite, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Suite BOM & Quote",
+            "data_source": "Deterministic Bundle BOM Engine",
+            "fast_path": True,
+            "reply": "Opened multi-typology building suite BOM & package quote.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "open_bundle_booking":
+        suite = session_state.get("activeSuite") or build_default_typologies(repo, session_state.get("activeSlots") or {})
+        q_sum = calculate_b2b_bundle_quote(
+            suite["typologies"],
+            install_plan=suite.get("installPlan", "standard"),
+            warranty_plan=suite.get("warrantyPlan", "standard_1yr"),
+            include_site_survey=bool(suite.get("includeSiteSurvey")),
+        )
+        first_prod = None
+        for typ in suite.get("typologies") or []:
+            for sl in typ.get("slots") or []:
+                if sl.get("product"):
+                    first_prod = sl["product"]
+                    break
+            if first_prod is not None:
+                break
+        first_prod = first_prod or repo.search_lg_products({}, limit=1)[0][0]
+        synth_quote = {
+            **calculate_b2b_quote(first_prod, q_sum["totalUnits"], suite.get("installPlan", "standard"), suite.get("warrantyPlan", "standard_1yr"), bool(suite.get("includeSiteSurvey"))),
+            "units": q_sum["totalUnits"],
+            "discountRatePct": q_sum["effectiveDiscountPct"],
+            "totalUsd": q_sum["totalUsd"],
+            "totalShippingWeightLbs": q_sum["totalShippingWeightLbs"] or 4200.0,
+            "totalCubicFeet": q_sum["totalCubicFeet"] or 560.0,
+        }
+        suite["lastBundleQuote"] = q_sum
+        session_state["activeSuite"] = suite
+        session_state["stage"] = "book"
+        session_state["selectedSku"] = first_prod["sku"]
+        session_state["lastQuote"] = synth_quote
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "book",
+            "surfaceType": "Consultation",
+            "data_source": "Deterministic Bundle Booking Flow",
+            "fast_path": True,
+            "reply": f"Ready to schedule package consultation for {q_sum['totalUnits']}-unit building suite (${q_sum['totalUsd']:,.2f} USD).",
+            "a2ui_messages": build_booking_surface(first_prod, synth_quote, bundle_summary=q_sum),
+        }
+
+    if act_name in ("update_rfp_units", "swap_rfp_row", "toggle_rfp_lock"):
+        rfp = session_state.get("activeRfp")
+        if not isinstance(rfp, dict) or not rfp.get("rows"):
+            targets = _extract_multi_competitor_targets("GE GNE27JYMFS Bosch SHV9PCM3N KitchenAid KFED500EBS Whirlpool WFW6605MC", repo=repo)
+            rfp = resolve_rfp_lines(targets, units=int(session_state.get("units") or 40), repo=repo)
+        if act_name == "update_rfp_units" and ctx.get("units") is not None:
+            rfp["units"] = max(1, min(500, int(ctx["units"])))
+        elif act_name == "swap_rfp_row":
+            rid = _clean_str(ctx.get("rowId"))
+            new_lg = _clean_str(ctx.get("lgSku"))
+            new_prod = repo.get_lg_by_sku(new_lg, sqlite_only=True) if new_lg else None
+            for row in rfp.get("rows") or []:
+                if row.get("rowId") == rid and new_prod is not None:
+                    row["lgSku"] = new_prod["sku"]
+                    row["lgProduct"] = new_prod
+        elif act_name == "toggle_rfp_lock":
+            rid = _clean_str(ctx.get("rowId"))
+            for row in rfp.get("rows") or []:
+                if row.get("rowId") == rid:
+                    row["locked"] = not bool(row.get("locked"))
+        session_state["activeRfp"] = rfp
+        session_state["stage"] = "discover"
+        msgs = build_rfp_ve_surface(rfp, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "RFP VE Substitution",
+            "data_source": "SQLite Multi-Brand VE Engine",
+            "fast_path": True,
+            "reply": f"Updated RFP value-engineering board ({rfp['units']} units).",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "promote_rfp_to_suite":
+        rfp = session_state.get("activeRfp") or {"units": 40, "rows": []}
+        seed_prods = []
+        for row in rfp.get("rows") or []:
+            p = repo.get_lg_by_sku(str(row.get("lgSku") or ""), sqlite_only=True) or row.get("lgProduct")
+            if p is not None:
+                seed_prods.append(p)
+        u_total = max(10, int(rfp.get("units") or 40))
+        suite = build_default_typologies(
+            repo,
+            {"units": u_total},
+            unit_mix_spec=[
+                {"id": "1br", "label": "Primary VE Suite", "badge": "From RFP Schedule", "units": u_total, "ada_only": False, "compact_24": False},
+            ],
+            seed_products=seed_prods,
+        )
+        session_state["activeSuite"] = suite
+        session_state["stage"] = "discover"
+        session_state["candidateSkus"] = [p["sku"] for p in seed_prods]
+        msgs = build_unit_mix_surface(suite, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Suite BOM & Quote",
+            "data_source": "Deterministic Bundle BOM Engine",
+            "fast_path": True,
+            "reply": f"Promoted {len(seed_prods)} RFP substitution lines into a {u_total}-unit Building Suite BOM.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name in ("switch_pareto_axes", "pin_pareto_sku", "add_to_suite_bom"):
+        ps = session_state.get("paretoState") or {"category": "Dishwashers", "yKey": "noise_dba", "pinnedSkus": []}
+        cat = _clean_str(ctx.get("category")) or ps.get("category") or "Dishwashers"
+        if cat not in ALLOWED_CATEGORIES:
+            cat = "Dishwashers"
+        if act_name == "switch_pareto_axes":
+            ps["category"] = cat
+            ps["yKey"] = _clean_str(ctx.get("yKey")) or "energy_kwh_yr"
+        elif act_name == "pin_pareto_sku":
+            sku = _clean_str(ctx.get("sku")).upper()
+            pinned = [str(s).upper() for s in (ps.get("pinnedSkus") or [])]
+            if sku:
+                if sku in pinned:
+                    pinned = [s for s in pinned if s != sku]
+                else:
+                    pinned = [*pinned[-2:], sku]
+            ps["pinnedSkus"] = pinned
+            if pinned:
+                session_state["candidateSkus"] = pinned
+        elif act_name == "add_to_suite_bom":
+            sku = _clean_str(ctx.get("sku")).upper()
+            added_prod = repo.get_lg_by_sku(sku, sqlite_only=True) if sku else None
+            suite = session_state.get("activeSuite") or build_default_typologies(repo, session_state.get("activeSlots") or {})
+            if added_prod is not None:
+                for typ in suite.get("typologies") or []:
+                    for sl in typ.get("slots") or []:
+                        if sl.get("category") == added_prod.get("category") and not typ.get("compact_24"):
+                            sl["product"] = added_prod
+                            alts = [a for a in (sl.get("alternatives") or []) if isinstance(a, dict) and a.get("sku") != added_prod["sku"]]
+                            sl["alternatives"] = [added_prod, *alts[:3]]
+            session_state["activeSuite"] = suite
+            session_state["stage"] = "discover"
+            msgs = build_unit_mix_surface(suite, repo=repo)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "discover",
+                "surfaceType": "Suite BOM & Quote",
+                "data_source": "Deterministic Bundle BOM Engine",
+                "fast_path": True,
+                "reply": f"Added {sku} into Building Suite BOM.",
+                "a2ui_messages": msgs,
+            }
+
+        pool = ps.get("pool")
+        if not isinstance(pool, list) or not pool or ps.get("category") != cat:
+            pool, _ = repo.search_lg_products({"categories": [cat]}, limit=30)
+            ps["pool"] = pool
+        ps["category"] = cat
+        session_state["paretoState"] = ps
+        session_state["stage"] = "discover"
+        msgs = build_pareto_surface(cat, pool, criteria=session_state.get("activeSlots") or {}, pareto_state=ps)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Pareto Trade-Off Map",
+            "data_source": "SQLite Pareto Frontier Engine",
+            "fast_path": True,
+            "reply": f"Updated {cat} Pareto explorer ({len(ps.get('pinnedSkus') or [])} pinned).",
+            "a2ui_messages": msgs,
+        }
+
     if act_name == "apply_filters":
         cats = ctx.get("categories") if isinstance(ctx.get("categories"), list) else []
         criteria = {
@@ -7157,7 +8856,10 @@ def _execute_action_fast_path(
         }
 
     if act_name == "submit_booking":
-        sku = _clean_str(ctx.get("sku") or session_state.get("selectedSku") or "LRFLC2716S")
+        raw_sku_ctx = _clean_str(ctx.get("sku") or session_state.get("selectedSku") or "LRFLC2716S")
+        is_bundle_booking = raw_sku_ctx == "MULTI-SUITE-BOM"
+        bundle_sum = (session_state.get("activeSuite") or {}).get("lastBundleQuote") if is_bundle_booking else None
+        sku = _clean_str(session_state.get("selectedSku") or "LRFLC2716S") if is_bundle_booking else raw_sku_ctx
         product = repo.get_lg_by_sku(sku) or repo.search_lg_products({}, limit=1)[0][0]
         quote_data = session_state.get("lastQuote") or calculate_b2b_quote(product, session_state.get("units", 10))
         channel_raw = ctx.get("channel") or "onsite"
@@ -7173,16 +8875,17 @@ def _execute_action_fast_path(
             "preferredDate": _clean_str(ctx.get("preferredDate")),
             "channel": channel,
         }
-        _QUOTE_STORE.set(booking_id, {"booking": confirmed, "quote": quote_data, "sku": product["sku"]}, sqlite_path=sqlite_path)
+        _QUOTE_STORE.set(booking_id, {"booking": confirmed, "quote": quote_data, "sku": raw_sku_ctx}, sqlite_path=sqlite_path)
         session_state["stage"] = "book"
         _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
         return {
             "session_id": session_id,
             "stage": "book",
+            "surfaceType": "Consultation",
             "data_source": "Shared Booking Store",
             "fast_path": True,
             "reply": f"Confirmed consultation {booking_id} (Quote {quote_id}).",
-            "a2ui_messages": build_booking_surface(product, quote_data, booking_confirmed=confirmed),
+            "a2ui_messages": build_booking_surface(product, quote_data, booking_confirmed=confirmed, bundle_summary=bundle_sum),
         }
 
     fresh = _new_session_state()
@@ -7285,7 +8988,28 @@ async def _prepare_nl_context(
             if criteria["intent"] == "competitor_match":
                 criteria["intent"] = "inspect"
 
-    if criteria.get("competitor_sku"):
+    multi_comp_targets = _extract_multi_competitor_targets(user_message, repo=repo, ttl_seconds=ttl_seconds)
+    criteria["multi_competitor_targets"] = multi_comp_targets
+    if criteria.get("rfp_hint") and not multi_comp_targets and criteria.get("competitor_brand"):
+        multi_comp_targets = [{"kind": "brand", "sku": "", "brand": criteria["competitor_brand"], "category": ""}]
+        criteria["multi_competitor_targets"] = multi_comp_targets
+
+    rfp_diag: dict[str, Any] | None = None
+    if len(multi_comp_targets) >= 2 or (criteria.get("rfp_hint") and multi_comp_targets):
+        rfp_state = resolve_rfp_lines(multi_comp_targets, criteria.get("units", 40), repo, ttl_seconds=ttl_seconds)
+        if rfp_state.get("rows"):
+            session_state["activeRfp"] = rfp_state
+            rfp_lg_items = [r["lgProduct"] for r in rfp_state["rows"] if isinstance(r.get("lgProduct"), dict)]
+            rfp_diag = {
+                "items": rfp_lg_items,
+                "source": f"SQLite Multi-Brand VE ({len(rfp_state['rows'])} Lines)",
+                "exact_count": len(rfp_lg_items),
+                "match_quality": "exact",
+                "relaxed_fields": [],
+                "facets": base_facets,
+            }
+            data_source = rfp_diag["source"]
+    elif criteria.get("competitor_sku"):
         comp_sku = criteria["competitor_sku"]
         competitor = repo.get_competitor_ref(comp_sku, ttl_seconds=ttl_seconds)
         if competitor is not None:
@@ -7328,7 +9052,9 @@ async def _prepare_nl_context(
     requested_sku_verified = True
     lg_skus = criteria.get("lg_skus") or ([criteria["lg_sku"]] if criteria.get("lg_sku") else [])
     diag: dict[str, Any]
-    if criteria.get("intent") == "compare" and len(lg_skus) >= 2:
+    if rfp_diag is not None:
+        diag = rfp_diag
+    elif criteria.get("intent") == "compare" and len(lg_skus) >= 2:
         matched_items: list[dict[str, Any]] = []
         lg_source = "SQLite LG Master"
         for sku_item in lg_skus[:3]:
@@ -7405,6 +9131,60 @@ async def _prepare_nl_context(
     turn_mode, next_axis = _decide_turn_mode(criteria, diag, competitor, decision_trace, slot_patch)
     clarifying_question = (slot_patch or {}).get("clarifying_question") or ""
     blueprint = _resolve_ui_blueprint(criteria, diag, competitor, decision_trace, user_message)
+
+    category_pool: list[dict[str, Any]] | None = None
+    if turn_mode == "RELAXED_TRADEOFF":
+        cat_for_pool = (criteria.get("categories") or [items[0].get("category") if items else "Dishwashers"])[0]
+        if cat_for_pool in ALLOWED_CATEGORIES:
+            category_pool, _ = repo.search_lg_products({"categories": [cat_for_pool]}, limit=25)
+
+    if blueprint["template"] == "UNIT_MIX_BOM":
+        suite_state = build_default_typologies(
+            repo,
+            criteria=criteria,
+            unit_mix_spec=criteria.get("unit_mix_spec") or None,
+            seed_products=items,
+        )
+        session_state["activeSuite"] = suite_state
+        _, _, suite_prods = _build_unit_mix_component(suite_state, repo=repo)
+        if suite_prods:
+            items = suite_prods
+    elif blueprint["template"] == "PARETO_EXPLORER":
+        p_cat = (criteria.get("categories") or [items[0].get("category") if items else "Dishwashers"])[0]
+        if p_cat not in ALLOWED_CATEGORIES:
+            p_cat = "Dishwashers"
+        p_pool, _ = repo.search_lg_products({"categories": [p_cat]}, limit=30)
+        session_state["paretoState"] = {
+            "category": p_cat,
+            "yKey": "noise_dba" if p_cat == "Dishwashers" else "energy_kwh_yr",
+            "pinnedSkus": (session_state.get("paretoState") or {}).get("pinnedSkus") or [],
+            "pool": p_pool or items,
+        }
+    elif blueprint["template"] == "SUITE_ELEVATION":
+        elev_apps: list[dict[str, Any]] = []
+        seen_cats: set[str] = set()
+        for it in items:
+            c = it.get("category")
+            if c in ALLOWED_CATEGORIES and c not in seen_cats:
+                seen_cats.add(c)
+                elev_apps.append(it)
+        for cat in ("Refrigeration", "Cooking", "Dishwashers", "Washers & Dryers"):
+            if len(elev_apps) >= 4:
+                break
+            if cat not in seen_cats and (not criteria.get("categories") or cat in criteria["categories"] or len(elev_apps) < 3):
+                cands, _ = repo.search_lg_products({"categories": [cat]}, limit=4)
+                if cands:
+                    target_f = criteria.get("finish_family") or ""
+                    picked = next((c for c in cands if target_f and normalize_finish_family(c.get("color")) == target_f), cands[0])
+                    elev_apps.append(picked)
+                    seen_cats.add(cat)
+        session_state["activeElevation"] = {
+            "appliances": elev_apps[:4],
+            "finishFamily": criteria.get("finish_family") or "",
+        }
+        if elev_apps:
+            items = elev_apps[:4]
+
     t_sql_done = time.perf_counter()
 
     session_state["candidateSkus"] = [p["sku"] for p in items]
@@ -7430,6 +9210,7 @@ async def _prepare_nl_context(
         "data_source": data_source,
         "items": items,
         "diag": diag,
+        "category_pool": category_pool,
         "turn_mode": turn_mode,
         "next_axis": next_axis,
         "blueprint": blueprint,
@@ -7556,7 +9337,11 @@ def _finalize_nl_turn(
             "decision_trace": decision_trace,
             "reply": reply_txt,
             "a2ui_messages": build_tradeoff_surface(
-                items, session_state.get("activeSlots") or {}, relaxed_list, facets
+                items,
+                session_state.get("activeSlots") or {},
+                relaxed_list,
+                facets,
+                category_pool=nl_ctx.get("category_pool"),
             ),
         }
 
@@ -7585,70 +9370,72 @@ def _finalize_nl_turn(
             ),
         }
 
-    if criteria["intent"] == "inspect" and items:
-        product = items[0]
-        reply_txt = f"Opened gallery, clearances, packages, and 2026 rebate inspector for {product['sku']}.{fallback_note}"
-        session_state.update({"stage": "inspect", "selectedSku": product["sku"]})
-        _record_history(session_state, user_message, "inspect", reply_txt)
-        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
-        return {
-            "session_id": session_id,
-            "stage": "inspect",
-            "data_source": data_source,
-            "fast_path": False,
-            "decision_trace": decision_trace,
-            "reply": reply_txt,
-            "a2ui_messages": build_product_detail_surface(product),
-        }
+    bp_tpl = (nl_ctx.get("blueprint") or {}).get("template") or ""
+    if bp_tpl not in ("UNIT_MIX_BOM", "RFP_VE_BOARD", "PARETO_EXPLORER", "SUITE_ELEVATION"):
+        if criteria["intent"] == "inspect" and items:
+            product = items[0]
+            reply_txt = f"Opened gallery, clearances, packages, and 2026 rebate inspector for {product['sku']}.{fallback_note}"
+            session_state.update({"stage": "inspect", "selectedSku": product["sku"]})
+            _record_history(session_state, user_message, "inspect", reply_txt)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "inspect",
+                "data_source": data_source,
+                "fast_path": False,
+                "decision_trace": decision_trace,
+                "reply": reply_txt,
+                "a2ui_messages": build_product_detail_surface(product),
+            }
 
-    if criteria["intent"] == "package_quote" and items:
-        product = items[0]
-        quote_data = calculate_b2b_quote(product, criteria.get("units", 10))
-        reply_txt = f"Prepared a {quote_data['units']}-unit B2B quote for {product['sku']} (${quote_data['totalUsd']:,.2f} USD).{fallback_note}"
-        session_state.update({"stage": "quote", "selectedSku": product["sku"], "lastQuote": quote_data})
-        _record_history(session_state, user_message, "quote", reply_txt)
-        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
-        return {
-            "session_id": session_id,
-            "stage": "quote",
-            "data_source": f"{data_source} · Deterministic USD Quote & TCO Engine",
-            "fast_path": True,
-            "decision_trace": decision_trace,
-            "reply": reply_txt,
-            "a2ui_messages": build_quote_surface(product, quote_data),
-        }
+        if criteria["intent"] == "package_quote" and items:
+            product = items[0]
+            quote_data = calculate_b2b_quote(product, criteria.get("units", 10))
+            reply_txt = f"Prepared a {quote_data['units']}-unit B2B quote for {product['sku']} (${quote_data['totalUsd']:,.2f} USD).{fallback_note}"
+            session_state.update({"stage": "quote", "selectedSku": product["sku"], "lastQuote": quote_data})
+            _record_history(session_state, user_message, "quote", reply_txt)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "quote",
+                "data_source": f"{data_source} · Deterministic USD Quote & TCO Engine",
+                "fast_path": True,
+                "decision_trace": decision_trace,
+                "reply": reply_txt,
+                "a2ui_messages": build_quote_surface(product, quote_data),
+            }
 
-    if criteria["intent"] == "booking" and items:
-        product = items[0]
-        quote_data = session_state.get("lastQuote") or calculate_b2b_quote(product, criteria.get("units", 10))
-        reply_txt = f"Opened B2B consultation scheduling for {product['sku']}.{fallback_note}"
-        session_state.update({"stage": "book", "selectedSku": product["sku"], "lastQuote": quote_data})
-        _record_history(session_state, user_message, "book", reply_txt)
-        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
-        return {
-            "session_id": session_id,
-            "stage": "book",
-            "data_source": f"{data_source} · Deterministic Booking Flow",
-            "fast_path": True,
-            "decision_trace": decision_trace,
-            "reply": reply_txt,
-            "a2ui_messages": build_booking_surface(product, quote_data),
-        }
+        if criteria["intent"] == "booking" and items:
+            product = items[0]
+            quote_data = session_state.get("lastQuote") or calculate_b2b_quote(product, criteria.get("units", 10))
+            reply_txt = f"Opened B2B consultation scheduling for {product['sku']}.{fallback_note}"
+            session_state.update({"stage": "book", "selectedSku": product["sku"], "lastQuote": quote_data})
+            _record_history(session_state, user_message, "book", reply_txt)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "book",
+                "data_source": f"{data_source} · Deterministic Booking Flow",
+                "fast_path": True,
+                "decision_trace": decision_trace,
+                "reply": reply_txt,
+                "a2ui_messages": build_booking_surface(product, quote_data),
+            }
 
-    if criteria["intent"] == "compare" and len(items) >= 2:
-        reply_txt = f"Side-by-side comparison of top {min(3, len(items))} LG models.{fallback_note}"
-        session_state["stage"] = "compare"
-        _record_history(session_state, user_message, "compare", reply_txt)
-        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
-        return {
-            "session_id": session_id,
-            "stage": "compare",
-            "data_source": data_source,
-            "fast_path": False,
-            "decision_trace": decision_trace,
-            "reply": reply_txt,
-            "a2ui_messages": build_compare_surface(items),
-        }
+        if criteria["intent"] == "compare" and len(items) >= 2:
+            reply_txt = f"Side-by-side comparison of top {min(3, len(items))} LG models.{fallback_note}"
+            session_state["stage"] = "compare"
+            _record_history(session_state, user_message, "compare", reply_txt)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "compare",
+                "data_source": data_source,
+                "fast_path": False,
+                "decision_trace": decision_trace,
+                "reply": reply_txt,
+                "a2ui_messages": build_compare_surface(items),
+            }
 
     bp = nl_ctx.get("blueprint")
     if bp and items:
@@ -7699,6 +9486,10 @@ def _new_session_state() -> dict[str, Any]:
         "lastQuote": None,
         "candidateSkus": [],
         "activeSlots": {},
+        "activeSuite": None,
+        "activeRfp": None,
+        "paretoState": None,
+        "activeElevation": None,
         "conversationHistory": [],
     }
 
@@ -7759,7 +9550,7 @@ async def _handle_turn_logic(req: Uc7TurnRequest, cfg: dict[str, Any]) -> dict[s
 
     if req.action is not None:
         res = _execute_action_fast_path(req, cfg, repo, session_id, session_state)
-        res.setdefault("surfaceType", STAGE_SURFACE_TYPES.get(res.get("stage", ""), "Workspace"))
+        res["surfaceType"] = _clean_str(res.get("surfaceType")) or STAGE_SURFACE_TYPES.get(res.get("stage", ""), "Workspace")
         return res
 
     nl_ctx = await _prepare_nl_context(req, cfg, repo, session_state)
@@ -7929,7 +9720,7 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             yield _sse_event("status", {"stage": "action", "message": f"Applying {body.action.name}..."})
             result = _execute_action_fast_path(body, cfg, repo, session_id, session_state)
             yield _sse_event("status", {"stage": result["stage"], "message": f"Source: {result['data_source']}"})
-            surface_type = STAGE_SURFACE_TYPES.get(result.get("stage", ""), "Workspace")
+            surface_type = _clean_str(result.get("surfaceType")) or STAGE_SURFACE_TYPES.get(result.get("stage", ""), "Workspace")
             yield _sse_event("reply", {
                 "session_id": result["session_id"],
                 "stage": result["stage"],
@@ -8013,8 +9804,10 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "reply": result["reply"],
             })
             for msg in result["a2ui_messages"]:
-                if scaffold_surface_created and "createSurface" in msg:
-                    continue
+                if scaffold_surface_created:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
+                    scaffold_surface_created = False
                 emitted_count += 1
                 yield _sse_event("a2ui_message", msg)
             yield _sse_event("done", {"session_id": result["session_id"], "count": emitted_count})
@@ -8048,8 +9841,10 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "timings_ms": nl_ctx.get("timings_ms"),
             })
             for msg in phase1_msgs:
-                if scaffold_surface_created and "createSurface" in msg:
-                    continue
+                if scaffold_surface_created:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
+                    scaffold_surface_created = False
                 emitted_count += 1
                 yield _sse_event("a2ui_message", msg)
 
@@ -8121,7 +9916,26 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 )
             else:
                 result = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
-                patch_msgs = [m for m in result["a2ui_messages"] if "updateComponents" in m]
+                p1_ids = {
+                    str(c.get("id"))
+                    for m in phase1_msgs
+                    if isinstance(m, dict) and isinstance(m.get("updateComponents"), dict)
+                    for c in (m["updateComponents"].get("components") or [])
+                    if isinstance(c, dict) and c.get("id")
+                }
+                final_ids = {
+                    str(c.get("id"))
+                    for m in result["a2ui_messages"]
+                    if isinstance(m, dict) and isinstance(m.get("updateComponents"), dict)
+                    for c in (m["updateComponents"].get("components") or [])
+                    if isinstance(c, dict) and c.get("id")
+                }
+                if p1_ids != final_ids:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
+                    patch_msgs = result["a2ui_messages"]
+                else:
+                    patch_msgs = [m for m in result["a2ui_messages"] if "updateComponents" in m]
                 for pmsg in patch_msgs:
                     emitted_count += 1
                     yield _sse_event("a2ui_message", pmsg)
@@ -8148,8 +9962,11 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             "message": f"Matched {len(nl_ctx['items'])} LG models ({nl_ctx['data_source']} · mode: {nl_ctx.get('turn_mode', 'DISCOVER')}) · Streaming A2UI from {model_name}...",
         })
         for preview_msg in build_streaming_preview_surface(nl_ctx["user_message"], nl_ctx["items"], model_name):
-            if scaffold_surface_created and "createSurface" in preview_msg:
-                continue
+            if scaffold_surface_created:
+                emitted_count += 1
+                yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
+                scaffold_surface_created = False
+            emitted_count += 1
             yield _sse_event("a2ui_message", preview_msg)
 
         queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()

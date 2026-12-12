@@ -5,7 +5,7 @@
   <meta charset="utf-8" />
   <meta content="width=device-width, initial-scale=1.0" name="viewport" />
   <title>LGE DEMO AI Workspace</title>
-  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;family=Plus+Jakarta+Sans:wght@500;600;700;800&amp;display=swap" rel="stylesheet" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL@20,400,1&amp;display=swap" rel="stylesheet" />
   <link href="style.css" rel="stylesheet" />
   <link href="uc7-a2ui.css" rel="stylesheet" />
@@ -484,14 +484,8 @@
 
       <section class="view-section" id="view-uc7" lang="en-US">
         <div class="uc7-shell">
-          <button type="button" class="uc7-admin-unfold-btn" id="uc7-adminUnfoldBtn" title="Show Studio & Demo Controls" aria-label="Show Studio Controls" hidden>
-            <span class="material-symbols-outlined" aria-hidden="true">tune</span>
-            <span>Studio Controls</span>
-          </button>
-
           <header class="uc7-admin-bar" id="uc7-adminBar">
             <div class="uc7-header-copy">
-              <span class="uc7-eyebrow">A2UI v1.0 · LG B2B</span>
               <h1>LG North America B2B A2UI Studio</h1>
             </div>
             <div class="uc7-header-controls">
@@ -506,19 +500,23 @@
                 <button type="button" class="uc7-mode-btn is-active" id="uc7-modePresetBtn">Local Preset</button>
                 <button type="button" class="uc7-mode-btn" id="uc7-modeLiveBtn">Live OCI FastAPI</button>
               </div>
-              <label class="uc7-live-skulytics-toggle" title="Cache-First SQLite (332 LG + 195 Competitor SKUs). Enable to fetch unlisted SKUs live from Skulytics v3 and persist to SQLite.">
+              <label class="uc7-live-skulytics-toggle" hidden title="Cache-First SQLite (332 LG + 195 Competitor SKUs). Enable to fetch unlisted SKUs live from Skulytics v3 and persist to SQLite.">
                 <input type="checkbox" id="uc7-liveSkulyticsCheck" />
                 <span>Live Skulytics</span>
               </label>
               <button type="button" class="uc7-inspector-toggle" id="uc7-inspectorToggleBtn" title="Toggle Live A2UI Stream Inspector">&lt;/&gt; Stream</button>
               <button type="button" class="uc7-admin-fold-btn" id="uc7-adminFoldBtn" title="Fold Studio Controls for clean demo presentation" aria-label="Fold Studio Controls">
-                <span class="material-symbols-outlined" aria-hidden="true">expand_less</span>
+                <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="18 15 12 9 6 15"></polyline></svg>
               </button>
             </div>
           </header>
 
           <div class="uc7-workspace">
-            <aside class="uc7-chat-pane" aria-label="AI Procurement Assistant">
+            <aside class="uc7-chat-pane" aria-label="AI Procurement Copilot">
+              <div class="uc7-chat-header">
+                <span class="uc7-chat-header-title">Procurement Copilot</span>
+                <span class="uc7-chat-header-meta">B2B Spec &amp; Quote</span>
+              </div>
               <div class="uc7-chat-scroll-wrap">
                 <div class="uc7-chat-scroll" id="uc7-chatScroll">
                   <div class="uc7-chat-feed" id="uc7-chatFeed" aria-live="polite"></div>
@@ -536,7 +534,7 @@
 
                 <form class="uc7-chat-form" id="uc7-chatForm">
                   <textarea class="uc7-chat-input" id="uc7-chatInput" rows="1"
-                    placeholder="Ask about LG models, specs, or quotes..." autocomplete="off"></textarea>
+                    placeholder="Ask LG specs or quotes..." autocomplete="off"></textarea>
                   <button type="submit" class="uc7-send-btn" id="uc7-sendBtn" aria-label="Send message" title="Send">
                     <svg class="uc7-send-icon" viewBox="0 0 24 24" width="18" height="18" fill="none" stroke="currentColor" stroke-width="2.4" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                       <line x1="5" y1="12" x2="19" y2="12"></line>
@@ -553,26 +551,31 @@
               <div class="uc7-stream-banner" id="uc7-streamBanner" aria-live="polite">
                 <div class="uc7-stream-left">
                   <span class="uc7-stream-dot" aria-hidden="true"></span>
+                  <span class="uc7-workspace-brand">LG Commercial Desk</span>
+                  <span class="uc7-brand-sep" aria-hidden="true">/</span>
                   <span class="uc7-turn-type-badge" id="uc7-turnTypeBadge">Concierge</span>
                   <div class="uc7-stage-pills" id="uc7-stagePills" hidden aria-hidden="true">
                     <span class="uc7-stage-pill" data-uc7-stage="routing">1. Routing</span>
                     <span class="uc7-stage-pill" data-uc7-stage="scaffold">2. Grounding</span>
                     <span class="uc7-stage-pill" data-uc7-stage="composing">3. Brief</span>
                   </div>
-                  <span class="uc7-stream-text" id="uc7-streamText">Interactive LG B2B workspace ready</span>
+                  <span class="uc7-stream-text" id="uc7-streamText">Verified LG commercial workspace ready</span>
                 </div>
                 <div class="uc7-stream-right">
                   <span class="uc7-stream-meta" id="uc7-streamMeta">0 blocks</span>
                   <span class="uc7-ribbon-sep" aria-hidden="true"></span>
                   <button type="button" class="uc7-ribbon-action-btn" id="uc7-copyEmailBtn" aria-label="Copy for Email" title="Copy current UI as Gmail/Outlook-safe HTML">
-                    <span class="material-symbols-outlined" aria-hidden="true">mail</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><rect x="2" y="4" width="20" height="16" rx="2"></rect><polyline points="22,6 12,13 2,6"></polyline></svg>
                     <span>Email</span>
                   </button>
                   <button type="button" class="uc7-ribbon-action-btn" id="uc7-exportHtmlBtn" aria-label="Export Quick Page" title="Export Standalone Quick Page (.html)">
-                    <span class="material-symbols-outlined" aria-hidden="true">download</span>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><path d="M21 15v4a2 2 0 0 1-2 2H5a2 2 0 0 1-2-2v-4"></path><polyline points="7 10 12 15 17 10"></polyline><line x1="12" y1="15" x2="12" y2="3"></line></svg>
                     <span>HTML</span>
                   </button>
-                  <button type="button" class="uc7-mini-stream-btn" id="uc7-streamToggleMiniBtn" title="Toggle Live A2UI Stream">&lt;/&gt;</button>
+                  <button type="button" class="uc7-admin-unfold-btn" id="uc7-adminUnfoldBtn" title="Show Studio & Demo Controls" aria-label="Show Studio Controls" hidden>
+                    <svg width="14" height="14" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><line x1="4" y1="21" x2="4" y2="14"></line><line x1="4" y1="10" x2="4" y2="3"></line><line x1="12" y1="21" x2="12" y2="12"></line><line x1="12" y1="8" x2="12" y2="3"></line><line x1="20" y1="21" x2="20" y2="16"></line><line x1="20" y1="12" x2="20" y2="3"></line><line x1="1" y1="14" x2="7" y2="14"></line><line x1="9" y1="8" x2="15" y2="8"></line><line x1="17" y1="16" x2="23" y2="16"></line></svg>
+                    <span>Studio Controls</span>
+                  </button>
                 </div>
               </div>
 
@@ -604,7 +607,7 @@
               <button type="button" class="uc7-image-modal-close" id="uc7-imageModalCloseBtn" aria-label="Close image preview">×</button>
             </div>
             <div class="uc7-image-modal-stage">
-              <img id="uc7-imageModalImg" alt="" />
+              <img id="uc7-imageModalImg" src="data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E" alt="" />
             </div>
             <div class="uc7-image-modal-foot">
               <span class="uc7-image-modal-hint">Click outside or press Esc to close</span>
