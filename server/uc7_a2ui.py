@@ -10697,20 +10697,11 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             tpl = (ans.get("ui_template") or {}).get("choice") or (ans.get("turn_intent") or {}).get("choice") or "DISCOVER"
             wgt = (ans.get("visual_widget") or {}).get("choice") or "NONE"
             is_adv = False if pref_tpl else (scope_ch == "ADVISORY_PRE_UI" or tpl == "CHAT_ONLY_ADVISORY")
-            trace_for_scaffold = trace
             if pref_tpl and pref_tpl != "GUIDED_INTAKE":
                 tpl = pref_tpl
-                trace_for_scaffold = {
-                    **trace,
-                    "answers": {
-                        **ans,
-                        "scope_status": {"choice": "IN_SCOPE", "confidence": 0.99},
-                        "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.99},
-                        "ui_template": {"choice": pref_tpl, "confidence": 0.99},
-                    },
-                }
             await prep_queue.put(("status", {
                 "stage": "advisory" if is_adv else "routing",
+                **({} if is_adv else {"phase": "grounding"}),
                 "surfaceType": "B2B Advisory" if is_adv else _BLUEPRINT_SURFACE_TYPES.get(tpl, ""),
                 **({"ui_action": "preserve"} if is_adv else {}),
                 "message": (
@@ -10720,19 +10711,6 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 ),
                 "decision_trace": trace,
             }))
-            if trace.get("_slot_pending") and not is_adv and pref_tpl != "GUIDED_INTAKE":
-                sc_meta, sc_msgs = build_blueprint_scaffold_surface(trace_for_scaffold, body.message or "")
-                if sc_meta and sc_msgs:
-                    await prep_queue.put(("stream_block", {
-                        "kind": "scaffold",
-                        "template": sc_meta["template"],
-                        "widget": sc_meta["widget"],
-                        "stage": sc_meta["stage"],
-                        "surfaceType": sc_meta["surfaceType"],
-                        "decision_ms": round((time.perf_counter() - t_turn_start) * 1000, 1),
-                    }))
-                    for smsg in sc_msgs:
-                        await prep_queue.put(("a2ui_message", smsg))
 
         prep_task = asyncio.create_task(_prepare_nl_context(body, cfg, repo, session_state, on_decision_ready=_on_decision))
         try:

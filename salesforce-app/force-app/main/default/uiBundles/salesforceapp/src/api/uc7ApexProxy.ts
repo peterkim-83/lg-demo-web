@@ -86,7 +86,7 @@ export interface Uc7StreamTokenResponse {
 }
 
 export interface Uc7LiveTurnCallbacks {
-  onStatus?: (data: { stage?: string; surfaceType?: string; ui_action?: 'preserve' | 'replace'; message?: string }) => void;
+  onStatus?: (data: { stage?: string; phase?: string; surfaceType?: string; ui_action?: 'preserve' | 'replace'; message?: string }) => void;
   onStreamProgress?: (data: { chars?: number; message?: string }) => void;
   onStreamBlock?: (data: Record<string, unknown>) => void;
   onChatDelta?: (delta: string) => void;

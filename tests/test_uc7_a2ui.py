@@ -2177,12 +2177,17 @@ def test_uc7_turn_true_two_phase_sse_ordering_and_inplace_patch(tmp_path, monkey
     assert "{" not in delta_text
     assert "20-unit fleet" in delta_text
 
-    # Phase 1A scaffold creates surface #1; Phase 1B deletes scaffold + creates hydrated surface #2; Phase 2 patches in-place
+    # No Phase 1A scaffold flash: Phase 1B creates hydrated surface #1 cleanly; Phase 2 patches in-place
     a2ui_payloads = [e[1] for e in events if e[0] == "a2ui_message"]
     delete_count = sum(1 for m in a2ui_payloads if "deleteSurface" in m)
     create_count = sum(1 for m in a2ui_payloads if "createSurface" in m)
-    assert delete_count == 1
-    assert create_count == 2
+    assert delete_count == 0
+    assert create_count == 1
+    assert not any(
+        "updateComponents" in m
+        and any(c.get("id") == "scaffoldCallout" for c in m["updateComponents"]["components"])
+        for m in a2ui_payloads
+    )
     assert any(
         "updateComponents" in m
         and any(c.get("component") == "TcoBarChart" for c in m["updateComponents"]["components"])
@@ -2511,21 +2516,21 @@ def test_true_3phase_progressive_hydration_scaffold_order(tmp_path, monkeypatch)
         return out
 
     events = asyncio.run(_collect())
-    scaffold_idx = next(i for i, (ev, dt) in enumerate(events) if ev == "stream_block" and dt.get("kind") == "scaffold")
+    grounding_idx = next(i for i, (ev, dt) in enumerate(events) if ev == "status" and dt.get("phase") == "grounding")
+    assert not any(ev == "stream_block" and dt.get("kind") == "scaffold" for ev, dt in events)
     blueprint_idx = next(i for i, (ev, dt) in enumerate(events) if ev == "stream_block" and dt.get("kind") == "blueprint")
     first_delta_idx = next(i for i, (ev, _) in enumerate(events) if ev == "chat_delta")
     reply_idx = next(i for i, (ev, _) in enumerate(events) if ev == "reply")
     done_idx = next(i for i, (ev, _) in enumerate(events) if ev == "done")
-    assert 0 < scaffold_idx < blueprint_idx < first_delta_idx < reply_idx < done_idx
+    assert 0 < grounding_idx < blueprint_idx < first_delta_idx < reply_idx < done_idx
 
     a2ui_msgs = [dt for ev, dt in events if ev == "a2ui_message"]
-    assert sum(1 for m in a2ui_msgs if "deleteSurface" in m) == 1
-    assert sum(1 for m in a2ui_msgs if "createSurface" in m) == 2
-    assert sum(1 for m in a2ui_msgs if "updateComponents" in m) == 3
-    del_idx = next(i for i, m in enumerate(a2ui_msgs) if "deleteSurface" in m)
+    assert sum(1 for m in a2ui_msgs if "deleteSurface" in m) == 0
+    assert sum(1 for m in a2ui_msgs if "createSurface" in m) == 1
+    assert sum(1 for m in a2ui_msgs if "updateComponents" in m) == 2
     uc_indices = [i for i, m in enumerate(a2ui_msgs) if "updateComponents" in m]
     cs_indices = [i for i, m in enumerate(a2ui_msgs) if "createSurface" in m]
-    assert cs_indices[0] < uc_indices[0] < del_idx < cs_indices[1] < uc_indices[1] < uc_indices[2]
+    assert cs_indices[0] < uc_indices[0] < uc_indices[1]
     assert events[done_idx][1]["count"] == len(a2ui_msgs)
 
 

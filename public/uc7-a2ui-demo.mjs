@@ -895,7 +895,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               } else if (ev.data.stage !== 'routing' && ev.data.stage !== 'action' && (ev.data.stage || ev.data.surfaceType)) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
-              if (ev.data.stage === 'routing') setPipelinePhase('routing');
+              if (ev.data.phase === 'grounding') setPipelinePhase('scaffold');
+              else if (ev.data.stage === 'routing') setPipelinePhase('routing');
               showStreamBanner(ev.data.message, `${state.latestComponentsMap.size || 0} blocks`, true);
               appendStreamLogLine(`[status] ${ev.data.message}`);
             } else if (ev.event === 'stream_progress') {
