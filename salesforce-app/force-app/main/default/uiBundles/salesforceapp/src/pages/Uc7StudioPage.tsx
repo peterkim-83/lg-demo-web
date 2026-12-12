@@ -9,6 +9,7 @@ import {
   fetchUc7CrmContext,
   type SfAccountSummary,
   type SfOpportunitySummary,
+  type Uc7AdvisoryBridge,
   type Uc7LiveTransportMode,
   type Uc7ProxyHealth,
   type Uc7ProxyTurnResponse
@@ -55,6 +56,7 @@ interface ChatItem {
   role: 'user' | 'assistant';
   text: string;
   badge?: string;
+  bridges?: Uc7AdvisoryBridge[];
   isStreaming?: boolean;
 }
 
@@ -508,6 +510,8 @@ export default function Uc7StudioPage() {
       let res: {
         stage: string;
         surfaceType?: string;
+        uiAction?: 'preserve' | 'replace';
+        advisoryBridges?: Uc7AdvisoryBridge[];
         dataSource: string;
         reply: string;
         a2ui_messages: Record<string, unknown>[];
@@ -537,8 +541,12 @@ export default function Uc7StudioPage() {
                 setStreamBannerText(evData.message);
                 setLiveStreamLines((prev) => [...prev.slice(-150), `[status] ${evData.message}`]);
               }
-              if (evData.stage) setStage(evData.stage);
-              if (evData.surfaceType) setSurfaceType(evData.surfaceType);
+              if (evData.ui_action === 'preserve') {
+                setPendingHydration(false);
+              } else {
+                if (evData.stage) setStage(evData.stage);
+                if (evData.surfaceType) setSurfaceType(evData.surfaceType);
+              }
             },
             onStreamProgress: (evData) => {
               const chars = Number(evData.chars || 0);
@@ -585,15 +593,27 @@ export default function Uc7StudioPage() {
             onReply: (evData) => {
               streamedMeta = evData;
               if (evData.session_id) liveSessionIdRef.current = evData.session_id;
-              if (evData.stage) setStage(evData.stage);
-              if (evData.surfaceType) setSurfaceType(evData.surfaceType);
+              const isPreserve = evData.ui_action === 'preserve';
+              if (isPreserve) {
+                setPendingHydration(false);
+              } else {
+                if (evData.stage) setStage(evData.stage);
+                if (evData.surfaceType) setSurfaceType(evData.surfaceType);
+              }
+              const replyBridges = Array.isArray(evData.advisory_bridges) ? evData.advisory_bridges.slice(0, 3) : [];
               if (evData.reply && streamingMsgId) {
                 const targetId = streamingMsgId;
                 replyRendered = true;
                 setChatItems((prev) =>
                   prev.map((m) =>
                     m.id === targetId
-                      ? { ...m, text: evData.reply, badge: evData.data_source || 'OCI Live FastAPI', isStreaming: false }
+                      ? {
+                          ...m,
+                          text: evData.reply,
+                          badge: evData.data_source || 'OCI Live FastAPI',
+                          bridges: replyBridges.length ? replyBridges : undefined,
+                          isStreaming: false
+                        }
                       : m
                   )
                 );
@@ -610,6 +630,8 @@ export default function Uc7StudioPage() {
         res = {
           stage: proxyRes.stage || 'discover',
           surfaceType: proxyRes.surfaceType,
+          uiAction: proxyRes.ui_action,
+          advisoryBridges: Array.isArray(proxyRes.advisory_bridges) ? proxyRes.advisory_bridges.slice(0, 3) : undefined,
           dataSource: proxyRes.data_source || 'OCI Live FastAPI',
           reply: proxyRes.reply || 'Updated LG B2B workspace.',
           a2ui_messages: Array.isArray(proxyRes.a2ui_messages) ? proxyRes.a2ui_messages : [],
@@ -622,10 +644,13 @@ export default function Uc7StudioPage() {
         res = action ? eng.handleAction(action) : eng.handlePrompt(message || '');
       }
 
+      const isPreserve = res.uiAction === 'preserve';
       const nextStage = res.stage || 'discover';
       const nextSurfaceType = res.surfaceType || STAGE_SURFACE_LABELS[nextStage] || 'Product Discovery';
-      setStage(nextStage);
-      setSurfaceType(nextSurfaceType);
+      if (!isPreserve) {
+        setStage(nextStage);
+        setSurfaceType(nextSurfaceType);
+      }
 
       if (res.decisionTrace) {
         const traceLine = formatDecisionTraceLine(res.decisionTrace);
@@ -641,7 +666,9 @@ export default function Uc7StudioPage() {
         ]);
       }
 
-      if (!res.streamedIncrementally) {
+      if (isPreserve) {
+        setPendingHydration(false);
+      } else if (!res.streamedIncrementally) {
         lastTurnMessagesRef.current = Array.isArray(res.a2ui_messages) ? [...res.a2ui_messages] : [];
         const waves = splitA2uiMessagesIntoWaves(res.a2ui_messages);
         setPendingHydration(false);
@@ -665,18 +692,27 @@ export default function Uc7StudioPage() {
         setPendingHydration(false);
       }
 
+      const finalBridges = res.advisoryBridges?.length ? res.advisoryBridges.slice(0, 3) : undefined;
       if (!replyRendered) {
         if (streamingMsgId) {
           const targetId = streamingMsgId;
           setChatItems((prev) =>
             prev.map((m) =>
-              m.id === targetId ? { ...m, text: res.reply, badge: res.dataSource, isStreaming: false } : m
+              m.id === targetId
+                ? { ...m, text: res.reply, badge: res.dataSource, bridges: finalBridges, isStreaming: false }
+                : m
             )
           );
         } else {
           setChatItems((prev) => [
             ...prev,
-            { id: `a_${Date.now()}_${Math.random()}`, role: 'assistant', text: res.reply, badge: res.dataSource }
+            {
+              id: `a_${Date.now()}_${Math.random()}`,
+              role: 'assistant',
+              text: res.reply,
+              badge: res.dataSource,
+              bridges: finalBridges
+            }
           ]);
         }
       }
@@ -685,7 +721,7 @@ export default function Uc7StudioPage() {
           ? (liveTransport === 'direct-sse' ? `Direct SSE · ${res.dataSource}` : `Apex Proxy (Fallback) · ${res.dataSource}`)
           : `Local UIBundle · ${res.dataSource}`
       );
-      setStreamBannerText(`${nextSurfaceType} · ${res.dataSource}`);
+      setStreamBannerText(isPreserve ? 'B2B Advisory · Canvas preserved' : `${nextSurfaceType} · ${res.dataSource}`);
       setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
       setIsStreaming(false);
     } catch (err) {
@@ -1244,6 +1280,25 @@ export default function Uc7StudioPage() {
                   <div className="uc7-msg-bubble">
                     <p>{item.text}</p>
                   </div>
+                  {item.role === 'assistant' && item.bridges && item.bridges.length > 0 && (
+                    <div className="uc7-msg-bridges" aria-label="Suggested A2UI workflows">
+                      {item.bridges.slice(0, 3).map((bridge) => (
+                        <button
+                          key={`${item.id}_${bridge.label}`}
+                          type="button"
+                          className="uc7-bridge-chip"
+                          disabled={busy}
+                          title={bridge.prompt}
+                          onClick={() => {
+                            void handleTurn({ message: bridge.prompt, userEcho: bridge.prompt });
+                          }}
+                        >
+                          <span className="uc7-bridge-chip-label">{bridge.label}</span>
+                          {bridge.badge && <span className="uc7-bridge-chip-badge">{bridge.badge}</span>}
+                        </button>
+                      ))}
+                    </div>
+                  )}
                 </div>
               ))}
             </div>

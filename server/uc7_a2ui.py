@@ -102,6 +102,7 @@ STAGE_SURFACE_TYPES = {
     "compare": "Comparison Matrix",
     "quote": "USD Quote",
     "book": "Consultation",
+    "advisory": "B2B Advisory",
 }
 
 COMPETITOR_BRAND_ALIASES = {
@@ -7011,10 +7012,11 @@ async def call_decision_systemone(
         "questions": {
             "scope_status": {
                 "type": "choice",
-                "instructions": "Is the user asking about supported North America kitchen/laundry appliances, asking a broad/underspecified project question, or asking about unsupported products (TV, HVAC, laptop, etc.)?",
+                "instructions": "Is the user asking about supported North America kitchen/laundry appliances, asking a consultative pre-UI/MEP/code/engineering advisory question, asking a broad/underspecified project question, or asking about unsupported products (TV, HVAC, laptop, etc.)?",
                 "criteria": {
-                    "IN_SCOPE": "Clearly references refrigeration, cooking, laundry/washers/dryers, dishwashers, appliance specs, competitor appliance brands/SKUs, or follow-up on previous candidates",
-                    "AMBIGUOUS": "Mentions a building/renovation/hotel/apartment project or vague appliance help without specifying a concrete category or spec",
+                    "IN_SCOPE": "Clearly requests browsing, filtering, comparing, quoting, or matching refrigeration, cooking, laundry, or dishwashers",
+                    "ADVISORY_PRE_UI": "Consultative B2B question about regional building codes (NYC LL154/LL97, CA Title 24), electrical 208V/240V/120V or IMC 504 venting feasibility, ADA/FHA Type A/B planning, submittal/VE strategy, or engineering verification on the active workspace where chat guidance is better than replacing the UI canvas",
+                    "AMBIGUOUS": "Mentions a building/renovation/hotel/apartment project or vague appliance help without concrete constraints or advisory/code questions",
                     "OUT_OF_SCOPE": "Requests televisions, HVAC/AC, laptops, monitors, vacuums, or non-appliance items",
                 },
             },
@@ -7033,6 +7035,7 @@ async def call_decision_systemone(
                     "TCO_SIMULATOR": "Analyze 5-year energy TCO, electricity cost, volume tier discounts, or multi-unit fleet cost",
                     "DEEP_INSPECTOR": "Inspect full photo gallery, finishes, installation manual, or 2026 rebates for one model",
                     "GUIDED_INTAKE": "Too broad or out-of-scope; guide buyer to narrow category or constraints first",
+                    "CHAT_ONLY_ADVISORY": "Preserve the current UI canvas unchanged and answer via consultative B2B chat rationale with up to 3 workflow bridge chips",
                 },
             },
             "visual_widget": {
@@ -7115,7 +7118,7 @@ _SLOT_EXTRACTOR_SCHEMA = {
     "properties": {
         "intent": {
             "type": "string",
-            "enum": ["recommend", "competitor_match", "inspect", "compare", "package_quote", "booking", "clarify", "out_of_scope"],
+            "enum": ["recommend", "competitor_match", "inspect", "compare", "package_quote", "booking", "clarify", "advisory", "out_of_scope"],
         },
         "categories": {
             "type": "array",
@@ -7134,6 +7137,10 @@ _SLOT_EXTRACTOR_SCHEMA = {
         "reference_index": {"type": ["integer", "null"]},
         "bundle_mode": {"type": ["string", "null"], "enum": ["single", "suite_bom", "rfp_ve", "elevation", "pareto", None]},
         "finish_family": {"type": ["string", "null"], "enum": ["stainless", "black_stainless", "matte_black", "white", None]},
+        "region_hint": {"type": ["string", "null"]},
+        "project_context": {"type": ["string", "null"]},
+        "mep_constraints": {"type": "array", "items": {"type": "string"}},
+        "missing_info_topics": {"type": "array", "items": {"type": "string"}},
         "reset_slots": {"type": "boolean"},
         "clarifying_question": {"type": ["string", "null"]},
     },
@@ -7141,6 +7148,7 @@ _SLOT_EXTRACTOR_SCHEMA = {
         "intent", "categories", "width_in", "max_price_usd", "ada_compliant",
         "energy_star", "built_in", "fuel_type", "venting_type", "max_noise_dba",
         "competitor_brand", "units", "reference_index", "bundle_mode", "finish_family",
+        "region_hint", "project_context", "mep_constraints", "missing_info_topics",
         "reset_slots", "clarifying_question",
     ],
 }
@@ -7154,9 +7162,10 @@ Domain translation rules:
 - "whisper quiet" / "ultra-quiet" / "open-plan suite" -> max_noise_dba: 42 (when Dishwashers).
 - "tight alcove" / "narrow hallway" / "flush" / "counter-depth" / "zero clearance" -> built_in: true.
 - "first model" / "second option" / "third one" -> reference_index: 0 / 1 / 2.
+- If user asks a consultative strategy, building-code (NYC LL154/LL97, CA Title 24), IMC 504 venting, 208V/240V/120V electrical, ADA/FHA feasibility, submittal, or MEP verification question without explicitly asking to render/show/quote/compare models -> intent: "advisory" and populate region_hint, project_context, mep_constraints, and missing_info_topics.
 - If user asks for TVs, HVAC/air conditioners, laptops, or non-kitchen/laundry products -> intent: "out_of_scope".
 - If project is broad with no clear category -> intent: "clarify" and provide 1 concise English clarifying_question.
-- Leave unspecified constraints as null (or [] for categories)."""
+- Leave unspecified constraints as null (or [] for arrays)."""
 
 
 async def call_slot_extractor_llm(
@@ -7987,6 +7996,533 @@ async def fetch_commentary_patch_llm(
     return prose or _clean_str((patch or {}).get("subtitle")) or "Grounded LG B2B workspace updated.", patch
 
 
+_ADVISORY_DELIMITER = "---ADVISORY_META---"
+_MAX_ADVISORY_CHAT_CHARS = 1100
+_MAX_ADVISORY_BRIDGES = 3
+_ADVISORY_ALLOWED_TEMPLATES = frozenset({
+    "PRODUCT_DISCOVERY",
+    "CROSSWALK_SPLIT",
+    "RFP_VE_BOARD",
+    "UNIT_MIX_BOM",
+    "PARETO_EXPLORER",
+    "SUITE_ELEVATION",
+    "CLEARANCE_BLUEPRINT",
+    "COMPARISON_MATRIX",
+    "TCO_SIMULATOR",
+    "DEEP_INSPECTOR",
+    "GUIDED_INTAKE",
+})
+_ADVISORY_BOUNDARY_RE = re.compile(
+    r"(?:\r?\n)?\s*---\s*ADVISORY[_\s-]?META\s*---|(?:\r?\n\s*(?:```(?:json)?\s*)?|\A\s*(?:```(?:json)?\s*)?)\{\s*\"(?:inferredSlots|missingInputs|suggestedBridges)\"",
+    re.IGNORECASE,
+)
+
+_ADVISORY_DOMAIN_KB = {
+    "electrification_codes": (
+        "NYC Local Law 154 bans on-site fossil fuel combustion in covered new builds and major renovations; "
+        "NYC Local Law 97 penalizes high-rise operational carbon emissions; California Title 24 Part 6 requires "
+        "all-electric or electric-ready circuits and prioritizes high-efficiency heat pump and ENERGY STAR metrics."
+    ),
+    "venting_imc_504": (
+        "IMC Section 504 caps conventional dryer exhaust ducts at 35 ft (minus 5 ft per 90-degree mitered elbow) "
+        "and IMC 504.2 prohibits fire/smoke dampers inside dryer exhaust ducts, making long high-rise shaft runs "
+        "difficult. IMC 504.1 exempts listed condensing/ventless heat pump dryers from exterior exhaust ducting; "
+        "verify condensate drain routing (standpipe tie-in vs internal collection tank)."
+    ),
+    "electrical_208v_240v": (
+        "Commercial and high-rise multifamily risers typically supply 3-phase 208V/120V rather than residential "
+        "single-phase 240V/120V. Operating a 240V-only heating element on 208V reduces heating output by ~25%. "
+        "Specify dual-rated 208/240V ranges (typically 40A-50A) and check 120V plug-in ventless heat pump "
+        "options for concrete retrofits."
+    ),
+    "accessibility_ada_fha": (
+        "2010 ADA Standards and Fair Housing Act Type A/B require operable appliance controls within 15-48 inches "
+        "AFF, 30x48-inch clear floor space for forward/parallel approach, and 60-inch galley turning clearances. "
+        "Prefer front-control slide-in induction ranges (no reach across hot elements) and 24-inch compact "
+        "dishwashers or ventless laundry pairs."
+    ),
+    "b2b_procurement_ve": (
+        "Coordinate architectural submittal cut-sheets before rough-in; match existing cabinet cutout widths in "
+        "VE substitutions to avoid millwork redesign; leverage LG fleet tier discounts (up to 18% volume + 2% "
+        "3-category full-suite bonus = 20% cap) and consolidated 2026 ThinQ commercial warranty coverage."
+    ),
+}
+
+_ADVISORY_SYSTEM = f"""You are the LG North America Commercial B2B Pre-UI Engineering & Procurement Advisor.
+The user's current UI canvas is PRESERVED unchanged on screen. Your job is consultative B2B guidance BEFORE or BETWEEN catalog UI screens.
+Respond in 100% English (USD for any currency). Your output has TWO parts separated by the exact line {_ADVISORY_DELIMITER}:
+
+1. FIRST, write a sharp, authoritative B2B advisory response in plain English prose (strictly <= 950 characters, concise paragraphs only, NO markdown headings, NO markdown tables, NO JSON):
+   - Give concrete engineering/regulatory/procurement rationale grounded in North America multifamily codes (NYC LL154/LL97, CA Title 24, IMC 504, 208V vs 240V vs 120V MEP, 2010 ADA / FHA Type A/B, submittal & VE best practices) and crm_context / active_workspace_summary when present.
+   - Reference ONLY verified SQLite category counts from live_catalog_summary or models already present in active_workspace_summary. NEVER invent SKU numbers, exact prices, or unverified dimensions.
+   - End with 1-2 targeted clarifying questions to gather missing project inputs (e.g., unit count/mix, 208V vs 240V riser, drain hookup, ADA Type A share, alcove width).
+2. THEN output a line containing ONLY:
+{_ADVISORY_DELIMITER}
+3. THEN output ONE compact valid JSON object (no markdown fences) with keys:
+{{"inferredSlots":{{"categories":["Cooking"|"Refrigeration"|"Washers & Dryers"|"Dishwashers"],"fuel_type":null|"induction"|"electric"|"gas"|"dual fuel","venting_type":null|"ventless"|"vented","ada_compliant":null|true|false,"region_hint":null|"...","mep_constraints":["..."]}},"missingInputs":["..."],"suggestedBridges":[{{"label":"<=36 char button label","template":"UNIT_MIX_BOM|RFP_VE_BOARD|PRODUCT_DISCOVERY|CROSSWALK_SPLIT|CLEARANCE_BLUEPRINT|PARETO_EXPLORER|SUITE_ELEVATION|TCO_SIMULATOR|COMPARISON_MATRIX|DEEP_INSPECTOR|GUIDED_INTAKE","badge":"<=18 char tag","prompt":"Complete English prompt to open that UI workflow"}}]}}
+Provide 2 or 3 high-value suggestedBridges (strictly <= 3) strictly within LG's 4 commercial appliance categories."""
+
+
+def _build_active_workspace_summary(session_state: dict[str, Any]) -> dict[str, Any]:
+    summary: dict[str, Any] = {
+        "stage": session_state.get("stage") or "concierge",
+        "selectedSku": session_state.get("selectedSku"),
+        "candidateSkus": (session_state.get("candidateSkus") or [])[:5],
+    }
+    suite = session_state.get("activeSuite")
+    if isinstance(suite, dict) and suite.get("typologies"):
+        typs = []
+        total_units = 0
+        for typ in suite.get("typologies") or []:
+            if not isinstance(typ, dict):
+                continue
+            u = int(typ.get("units") or 0)
+            total_units += u
+            slots = [
+                f"{s.get('category')}:{(s.get('product') or {}).get('sku') or s.get('sku') or ''}"
+                for s in (typ.get("slots") or [])
+                if isinstance(s, dict)
+            ]
+            typs.append({"id": typ.get("id"), "units": u, "slots": slots})
+        summary["activeSuite"] = {
+            "totalUnits": total_units,
+            "finishFamily": suite.get("finishFamily"),
+            "typologies": typs,
+        }
+    rfp = session_state.get("activeRfp")
+    if isinstance(rfp, dict) and rfp.get("rows"):
+        summary["activeRfp"] = {
+            "units": rfp.get("units"),
+            "lines": len(rfp.get("rows") or []),
+        }
+    return summary
+
+
+def _sanitize_advisory_meta(raw_meta: Any, facets: dict[str, Any] | None = None) -> dict[str, Any]:
+    meta = raw_meta if isinstance(raw_meta, dict) else {}
+    raw_slots = meta.get("inferredSlots") if isinstance(meta.get("inferredSlots"), dict) else {}
+
+    clean_cats: list[str] = []
+    for c in raw_slots.get("categories") or []:
+        c_str = _clean_str(c)
+        if c_str in ALLOWED_CATEGORIES and c_str not in clean_cats:
+            clean_cats.append(c_str)
+
+    fuel_raw = _clean_str(raw_slots.get("fuel_type")).lower()
+    fuel_val = fuel_raw if fuel_raw in ("induction", "electric", "gas", "dual fuel") else None
+    vent_raw = _clean_str(raw_slots.get("venting_type")).lower()
+    vent_val = vent_raw if vent_raw in ("ventless", "vented") else None
+    ada_raw = raw_slots.get("ada_compliant")
+    ada_val = ada_raw if isinstance(ada_raw, bool) else None
+    region_val = _clean_str(raw_slots.get("region_hint"))[:64] or None
+    mep_list = [
+        _clean_str(item)[:48]
+        for item in (raw_slots.get("mep_constraints") or [])
+        if _clean_str(item)
+    ][:6]
+
+    missing_list = [
+        _clean_str(item)[:48]
+        for item in (meta.get("missingInputs") or [])
+        if _clean_str(item)
+    ][:4]
+
+    bridges: list[dict[str, str]] = []
+    seen_prompts: set[str] = set()
+    for raw_b in meta.get("suggestedBridges") or []:
+        if not isinstance(raw_b, dict):
+            continue
+        tpl = _clean_str(raw_b.get("template")).upper()
+        if tpl not in _ADVISORY_ALLOWED_TEMPLATES:
+            continue
+        label = _clean_str(raw_b.get("label"))[:42]
+        prompt = _clean_str(raw_b.get("prompt"))[:240]
+        if not label or not prompt or prompt.lower() in seen_prompts:
+            continue
+        seen_prompts.add(prompt.lower())
+        badge = _clean_str(raw_b.get("badge"))[:22] or tpl.replace("_", " ").title()[:22]
+        bridges.append({
+            "label": label,
+            "template": tpl,
+            "badge": badge,
+            "prompt": prompt,
+        })
+        if len(bridges) >= _MAX_ADVISORY_BRIDGES:
+            break
+
+    return {
+        "inferredSlots": {
+            "categories": clean_cats,
+            "fuel_type": fuel_val,
+            "venting_type": vent_val,
+            "ada_compliant": ada_val,
+            "region_hint": region_val,
+            "mep_constraints": mep_list,
+        },
+        "missingInputs": missing_list,
+        "suggestedBridges": bridges,
+        "catalogCounts": (facets or {}).get("by_category") or {},
+    }
+
+
+def _parse_advisory_response(full_text: str) -> tuple[str, dict[str, Any] | None]:
+    raw = str(full_text or "").strip()
+    if not raw:
+        return "", None
+    if _ADVISORY_DELIMITER in raw:
+        prose_part, json_part = raw.split(_ADVISORY_DELIMITER, 1)
+        prose = prose_part.strip()
+        cleaned_json = _strip_code_fence(json_part.strip())
+        try:
+            meta = json.loads(cleaned_json)
+            return prose, (meta if isinstance(meta, dict) else None)
+        except ValueError:
+            return prose, None
+    m = _ADVISORY_BOUNDARY_RE.search(raw)
+    if m:
+        prose = raw[: m.start()].strip()
+        tail = raw[m.start() :]
+        brace_idx = tail.find("{")
+        if brace_idx != -1:
+            try:
+                meta = json.loads(_strip_code_fence(tail[brace_idx:].strip()))
+                if isinstance(meta, dict):
+                    return prose, meta
+            except ValueError:
+                pass
+        return prose, None
+    return raw, None
+
+
+def _build_fallback_advisory_response(
+    user_message: str,
+    criteria: dict[str, Any],
+    facets: dict[str, Any] | None,
+    session_state: dict[str, Any],
+    advisory_ctx: dict[str, Any] | None = None,
+) -> tuple[str, dict[str, Any]]:
+    msg_low = (user_message or "").lower()
+    adv = advisory_ctx or session_state.get("advisoryContext") or {}
+    by_cat = (facets or {}).get("by_category") or {}
+    ventless_cnt = int((facets or {}).get("ventless_laundry_count") or 17)
+    ind_cnt = int((facets or {}).get("induction_cooking_count") or 8)
+    has_suite = bool((session_state.get("activeSuite") or {}).get("typologies"))
+
+    notes: list[str] = []
+    inferred_cats: list[str] = list(criteria.get("categories") or [])
+    mep: list[str] = list(adv.get("mep_constraints") or [])
+    bridges: list[dict[str, str]] = []
+
+    if any(k in msg_low for k in ("154", "ll97", "all-electric", "gas ban", "nyc", "brooklyn", "manhattan", "title 24", "induction", "electrif")):
+        notes.append(
+            f"For all-electric mandates such as NYC Local Law 154 or California Title 24, eliminate gas ranges in favor of induction cooking ({ind_cnt} verified LG models in catalog) paired with ENERGY STAR refrigeration and dishwashers."
+        )
+        if "Cooking" not in inferred_cats:
+            inferred_cats.append("Cooking")
+        if "all_electric" not in mep:
+            mep.append("all_electric")
+    if any(k in msg_low for k in ("duct", "vent", "imc", "504", "retrofit", "heat pump", "high-rise", "high rise", "laundry")):
+        notes.append(
+            f"Under IMC Section 504 (35-ft max exhaust duct, fire dampers prohibited in dryer ducts), listed ventless heat pump laundry units ({ventless_cnt} verified LG models) are exempt from exterior ductwork—just confirm standpipe drain hookups."
+        )
+        if "Washers & Dryers" not in inferred_cats:
+            inferred_cats.append("Washers & Dryers")
+        if "no_exterior_duct" not in mep:
+            mep.append("no_exterior_duct")
+    if any(k in msg_low for k in ("208v", "240v", "120v", "electrical", "voltage", "riser", "mep", "amp")):
+        notes.append(
+            "Because commercial multifamily risers often supply 3-phase 208V (which cuts 240V-only heating output by ~25%), verify dual-rated 208/240V cut-sheets for 40A-50A ranges or consider 120V plug-in heat pump dryers for retrofits."
+        )
+        if "verify_208v" not in mep:
+            mep.append("verify_208v")
+    if any(k in msg_low for k in ("ada", "fha", "type a", "type b", "senior", "accessible", "wheelchair")):
+        notes.append(
+            "For 2010 ADA and Fair Housing Type A/B compliance, verify 15-48 inch AFF control reach, 30x48-inch clear floor space, front-control slide-in ranges, and 24-inch compact dishwasher/laundry footprints."
+        )
+        if "ada_type_a" not in mep:
+            mep.append("ada_type_a")
+
+    if not notes:
+        total_lg = sum(int(v or 0) for v in by_cat.values()) or 332
+        notes.append(
+            f"Across LG's {total_lg} verified North America commercial models (Refrigeration, Cooking, Laundry, Dishwashers), we can align your spec to regional electrification codes, 208/240V MEP risers, and fleet discounts up to 20%."
+        )
+
+    if has_suite:
+        bridges.extend([
+            {
+                "label": "Preview Kitchen Elevation",
+                "template": "SUITE_ELEVATION",
+                "badge": "Elevation",
+                "prompt": "Show a 4-piece kitchen visual elevation for our current suite package",
+            },
+            {
+                "label": "Schedule Engineering Consult",
+                "template": "DEEP_INSPECTOR",
+                "badge": "Consultation",
+                "prompt": "Schedule a B2B engineering consultation for our current suite package",
+            },
+        ])
+    else:
+        bridges.extend([
+            {
+                "label": "Build All-Electric Suite BOM",
+                "template": "UNIT_MIX_BOM",
+                "badge": "Suite BOM",
+                "prompt": "Build an all-electric multifamily appliance suite BOM with induction cooking and ventless heat pump laundry",
+            },
+            {
+                "label": f"Browse {ventless_cnt} Ventless Laundry",
+                "template": "PRODUCT_DISCOVERY",
+                "badge": f"{ventless_cnt} Verified",
+                "prompt": "Show ventless heat pump washers and dryers for high-rise retrofit with no exterior ducts",
+            },
+            {
+                "label": "Browse Induction Cooking",
+                "template": "PRODUCT_DISCOVERY",
+                "badge": f"{ind_cnt} Verified",
+                "prompt": "Show all-electric induction ranges for multifamily decarbonization",
+            },
+        ])
+
+    questions = (
+        "To narrow into the right catalog layout, could you confirm your approximate unit count/typology mix and whether risers are 208V or 240V (plus any ADA Type A unit share)?"
+        if not has_suite
+        else "Would you like to check front-elevation dimensions on this suite or schedule an engineer review for cut-sheets and 208V verification?"
+    )
+    prose = f"{' '.join(notes[:2])} {questions}"[:_MAX_ADVISORY_CHAT_CHARS]
+    sanitized = _sanitize_advisory_meta(
+        {
+            "inferredSlots": {
+                "categories": inferred_cats,
+                "fuel_type": "induction" if "all_electric" in mep else criteria.get("fuel_type"),
+                "venting_type": "ventless" if "no_exterior_duct" in mep else criteria.get("venting_type"),
+                "ada_compliant": True if "ada_type_a" in mep else criteria.get("ada_compliant"),
+                "region_hint": adv.get("region_hint"),
+                "mep_constraints": mep,
+            },
+            "missingInputs": ["unit_count", "electrical_voltage", "ada_share"],
+            "suggestedBridges": bridges[:_MAX_ADVISORY_BRIDGES],
+        },
+        facets=facets,
+    )
+    return prose, sanitized
+
+
+async def stream_advisory_llm(
+    cfg: dict[str, Any],
+    user_message: str,
+    criteria: dict[str, Any],
+    facets: dict[str, Any] | None,
+    session_state: dict[str, Any],
+    on_chat_delta: Callable[[str], Awaitable[None]] | None = None,
+    stream_meta: dict[str, Any] | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    """Stream consultative B2B Pre-UI chat guidance + up to 3 workflow bridges without mutating the canvas."""
+    dec = cfg.get("decisionLlm") or {}
+    api_key = dec.get("apiKey") or ""
+    endpoint = dec.get("endpoint") or ""
+    model = dec.get("slotModel") or DEFAULT_DECISION_SLOT_MODEL
+    if not api_key or not endpoint or not model:
+        return None, None
+
+    url = endpoint if endpoint.endswith("/chat/completions") else f"{endpoint}/chat/completions"
+    payload = {
+        "user_message": user_message,
+        "crm_context": session_state.get("crmContext"),
+        "advisory_context": session_state.get("advisoryContext") or {},
+        "active_criteria": {
+            k: v for k, v in (criteria or {}).items()
+            if v not in (None, "", [], False) and k in (
+                "categories", "fuel_type", "venting_type", "ada_compliant",
+                "energy_star", "width_in", "max_price_usd", "units", "finish_family",
+            )
+        },
+        "live_catalog_summary": {
+            "by_category": (facets or {}).get("by_category") or {},
+            "ventless_laundry_count": (facets or {}).get("ventless_laundry_count"),
+            "induction_cooking_count": (facets or {}).get("induction_cooking_count"),
+            "ada_count": (facets or {}).get("ada_count"),
+            "energy_star_count": (facets or {}).get("energy_star_count"),
+        },
+        "active_workspace_summary": _build_active_workspace_summary(session_state),
+        "domain_knowledge_pack": _ADVISORY_DOMAIN_KB,
+        "conversation_history": (session_state.get("conversationHistory") or [])[-6:],
+    }
+    body = {
+        "model": model,
+        "reasoning_effort": "none",
+        "max_completion_tokens": 900,
+        "stream": bool(on_chat_delta),
+        **({"stream_options": {"include_usage": True}} if on_chat_delta else {}),
+        "messages": [
+            {"role": "system", "content": _ADVISORY_SYSTEM},
+            {"role": "user", "content": json.dumps(payload, ensure_ascii=False)},
+        ],
+    }
+
+    keep_tail = 48
+    pending = ""
+    found_marker = False
+    emitted_chars = 0
+    full_chunks: list[str] = []
+
+    async def _handle_delta(delta: str) -> None:
+        nonlocal pending, found_marker, emitted_chars
+        full_chunks.append(delta)
+        if found_marker:
+            return
+        pending += delta
+        m_bound = _ADVISORY_BOUNDARY_RE.search(pending)
+        if m_bound:
+            before = pending[: m_bound.start()]
+            rem = max(0, _MAX_ADVISORY_CHAT_CHARS - emitted_chars)
+            if before and rem > 0 and on_chat_delta:
+                clip = before[:rem]
+                emitted_chars += len(clip)
+                await on_chat_delta(clip)
+            pending = ""
+            found_marker = True
+        elif len(pending) > keep_tail:
+            emit = pending[:-keep_tail]
+            pending = pending[-keep_tail:]
+            rem = max(0, _MAX_ADVISORY_CHAT_CHARS - emitted_chars)
+            if emit and rem > 0 and on_chat_delta:
+                clip = emit[:rem]
+                emitted_chars += len(clip)
+                await on_chat_delta(clip)
+            if emitted_chars >= _MAX_ADVISORY_CHAT_CHARS:
+                pending = ""
+                found_marker = True
+
+    try:
+        async with httpx.AsyncClient(timeout=max(float(dec.get("timeoutSeconds") or 10), 18.0)) as client:
+            if on_chat_delta and hasattr(client, "stream"):
+                async with client.stream(
+                    "POST",
+                    url,
+                    headers={"Content-Type": "application/json", "api-key": api_key},
+                    json=body,
+                ) as resp:
+                    if getattr(resp, "status_code", 200) == 400:
+                        err_b = await resp.aread()
+                        err_low = err_b.decode("utf-8", errors="ignore").lower()
+                        if "reasoning" in err_low or "stream_options" in err_low or "max_completion_tokens" in err_low:
+                            drop_keys = set()
+                            if "reasoning" in err_low:
+                                drop_keys.add("reasoning_effort")
+                            if "stream_options" in err_low:
+                                drop_keys.add("stream_options")
+                            if "max_completion_tokens" in err_low:
+                                drop_keys.add("max_completion_tokens")
+                            body_no_r = {k: v for k, v in body.items() if k not in drop_keys}
+                            async with client.stream(
+                                "POST",
+                                url,
+                                headers={"Content-Type": "application/json", "api-key": api_key},
+                                json=body_no_r,
+                            ) as resp2:
+                                resp2.raise_for_status()
+                                async for line in resp2.aiter_lines():
+                                    if not line or not line.startswith("data:"):
+                                        continue
+                                    p_str = line[5:].strip()
+                                    if not p_str or p_str == "[DONE]":
+                                        continue
+                                    try:
+                                        ev = json.loads(p_str)
+                                    except ValueError:
+                                        continue
+                                    if isinstance(ev.get("usage"), dict) and stream_meta is not None:
+                                        stream_meta["usage"] = ev["usage"]
+                                    delta = (((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
+                                    if delta:
+                                        await _handle_delta(delta)
+                        else:
+                            resp.raise_for_status()
+                    else:
+                        resp.raise_for_status()
+                        ctype = (resp.headers.get("content-type") or "").lower()
+                        if "text/event-stream" in ctype:
+                            async for line in resp.aiter_lines():
+                                if not line or not line.startswith("data:"):
+                                    continue
+                                p_str = line[5:].strip()
+                                if not p_str or p_str == "[DONE]":
+                                    continue
+                                try:
+                                    ev = json.loads(p_str)
+                                except ValueError:
+                                    continue
+                                if isinstance(ev.get("usage"), dict) and stream_meta is not None:
+                                    stream_meta["usage"] = ev["usage"]
+                                delta = (((ev.get("choices") or [{}])[0].get("delta") or {}).get("content") or "")
+                                if delta:
+                                    await _handle_delta(delta)
+                        else:
+                            raw_b = await resp.aread()
+                            data = json.loads(raw_b.decode("utf-8"))
+                            content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                            full_chunks.append(content)
+            else:
+                non_stream_body = {k: v for k, v in body.items() if k != "stream_options"}
+                non_stream_body["stream"] = False
+                resp = await client.post(
+                    url,
+                    headers={"Content-Type": "application/json", "api-key": api_key},
+                    json=non_stream_body,
+                )
+                if resp.status_code == 400:
+                    b2 = {k: v for k, v in non_stream_body.items() if k not in ("reasoning_effort", "max_completion_tokens")}
+                    resp = await client.post(
+                        url,
+                        headers={"Content-Type": "application/json", "api-key": api_key},
+                        json=b2,
+                    )
+                resp.raise_for_status()
+                data = resp.json()
+                content = ((data.get("choices") or [{}])[0].get("message") or {}).get("content") or ""
+                full_chunks.append(content)
+    except (httpx.HTTPError, ValueError, KeyError, IndexError):
+        return None, None
+
+    if not found_marker and pending.strip():
+        m_tail = _ADVISORY_BOUNDARY_RE.search(pending)
+        tail_prose = pending[: m_tail.start()] if m_tail else pending
+        if tail_prose.strip() and not tail_prose.lstrip().startswith(("{", "```")):
+            rem = max(0, _MAX_ADVISORY_CHAT_CHARS - emitted_chars)
+            if rem > 0 and on_chat_delta:
+                await on_chat_delta(tail_prose[:rem])
+
+    prose, raw_meta = _parse_advisory_response("".join(full_chunks))
+    if not prose and raw_meta is None:
+        return None, None
+    sanitized = _sanitize_advisory_meta(raw_meta, facets=facets)
+    if stream_meta is not None:
+        stream_meta["composerModel"] = model
+        stream_meta["surfaceType"] = "B2B Advisory"
+    return prose or "Let me know your unit mix and electrical riser details so I can build a tailored LG package.", sanitized
+
+
+async def fetch_advisory_llm(
+    cfg: dict[str, Any],
+    user_message: str,
+    criteria: dict[str, Any],
+    facets: dict[str, Any] | None,
+    session_state: dict[str, Any],
+    stream_meta: dict[str, Any] | None = None,
+) -> tuple[str | None, dict[str, Any] | None]:
+    return await stream_advisory_llm(
+        cfg=cfg,
+        user_message=user_message,
+        criteria=criteria,
+        facets=facets,
+        session_state=session_state,
+        on_chat_delta=None,
+        stream_meta=stream_meta,
+    )
+
+
 def _merge_session_slots(
     session_state: dict[str, Any],
     extracted: dict[str, Any],
@@ -8147,17 +8683,30 @@ def _merge_session_slots(
     return merged
 
 
+_EXPLICIT_UI_RENDER_RE = re.compile(
+    r"\b(show\s+me|show\s+all|list\s+|compare\s+|quote\s+|plot\s+|build\s+a|configure\s+|value[- ]engineer|crosswalk|elevation|schedule\s+a|book\s+a)\b",
+    re.IGNORECASE,
+)
+_ADVISORY_CUE_RE = re.compile(
+    r"\b(local\s+law|ll\s*154|ll\s*97|title\s*24|imc\s*504|208v|240v|120v|submittal|cut[- ]sheet|fair\s+housing|fha\b|type\s+a\b|type\s+b\b|how\s+should\s+we|what\s+should\s+(?:we|our)|should\s+we\s+use|best\s+way\s+to\s+structure|what\s+do\s+we\s+need\s+to\s+verify|electrical\s+engineer|mep\s+engineer|net[- ]?(?:30|60)|lead\s+time)\b",
+    re.IGNORECASE,
+)
+
+
 def _decide_turn_mode(
     criteria: dict[str, Any],
     diag: dict[str, Any],
     competitor: dict[str, Any] | None,
     decision_trace: dict[str, Any] | None,
     slot_patch: dict[str, Any] | None,
+    user_message: str = "",
 ) -> tuple[str, str]:
     """Combine DB cardinality diagnostics + Decision-1 SystemOne signals into a grounded UX mode."""
     ans = (decision_trace or {}).get("answers") or {}
     scope_choice = (ans.get("scope_status") or {}).get("choice")
     scope_conf = float((ans.get("scope_status") or {}).get("confidence") or 0.0)
+    ui_tpl_choice = (ans.get("ui_template") or {}).get("choice")
+    ui_tpl_conf = float((ans.get("ui_template") or {}).get("confidence") or 0.0)
     clarify_choice = (ans.get("needs_clarification") or {}).get("choice")
     next_axis = (ans.get("next_narrowing_axis") or {}).get("choice") or "CATEGORY"
 
@@ -8177,6 +8726,21 @@ def _decide_turn_mode(
 
     if criteria.get("out_of_scope_match") or (scope_choice == "OUT_OF_SCOPE" and scope_conf >= 0.7 and not has_hard_filter):
         return "OUT_OF_SCOPE", next_axis
+
+    has_explicit_sku = bool(criteria.get("lg_sku") or criteria.get("competitor_sku") or competitor is not None)
+    has_explicit_ui_render = bool(_EXPLICIT_UI_RENDER_RE.search(user_message or ""))
+
+    if criteria.get("intent") in ("package_quote", "booking", "inspect", "compare") and diag.get("items") and has_explicit_sku:
+        return "DISCOVER", next_axis
+
+    is_advisory_signal = (
+        (scope_choice == "ADVISORY_PRE_UI" and scope_conf >= 0.65)
+        or (ui_tpl_choice == "CHAT_ONLY_ADVISORY" and ui_tpl_conf >= 0.65)
+        or ((slot_patch or {}).get("intent") == "advisory" and not has_explicit_ui_render)
+        or (bool(_ADVISORY_CUE_RE.search(user_message or "")) and not has_explicit_ui_render)
+    )
+    if is_advisory_signal and not has_explicit_sku:
+        return "ADVISORY", next_axis
 
     if diag.get("match_quality") == "relaxed" and diag.get("relaxed_fields"):
         return "RELAXED_TRADEOFF", next_axis
@@ -8988,7 +9552,28 @@ async def _prepare_nl_context(
                 if on_decision_ready:
                     await on_decision_ready(decision_trace)
 
+    prev_active_slots = json.loads(json.dumps(session_state.get("activeSlots") or {}))
+    prev_units = session_state.get("units", 10)
+    prev_units_explicit = bool(session_state.get("units_explicit", False))
     criteria = _merge_session_slots(session_state, extracted, slot_patch)
+    if isinstance(slot_patch, dict):
+        adv_ctx = dict(session_state.get("advisoryContext") or {})
+        if _clean_str(slot_patch.get("region_hint")):
+            adv_ctx["region_hint"] = _clean_str(slot_patch.get("region_hint"))
+        if _clean_str(slot_patch.get("project_context")):
+            adv_ctx["project_context"] = _clean_str(slot_patch.get("project_context"))
+        if isinstance(slot_patch.get("mep_constraints"), list) and slot_patch.get("mep_constraints"):
+            existing_mep = list(adv_ctx.get("mep_constraints") or [])
+            for item in slot_patch.get("mep_constraints") or []:
+                c_item = _clean_str(item)
+                if c_item and c_item not in existing_mep:
+                    existing_mep.append(c_item)
+            adv_ctx["mep_constraints"] = existing_mep[:8]
+        if isinstance(slot_patch.get("missing_info_topics"), list) and slot_patch.get("missing_info_topics"):
+            adv_ctx["missing_info_topics"] = [
+                _clean_str(x) for x in (slot_patch.get("missing_info_topics") or []) if _clean_str(x)
+            ][:6]
+        session_state["advisoryContext"] = adv_ctx
     dec_answers = (decision_trace or {}).get("answers") or {}
 
     # Consume Decision-1 primary_category when neither Tier 0 nor slot extractor inferred a category
@@ -9169,17 +9754,24 @@ async def _prepare_nl_context(
     if data_source == "SQLite LG Master":
         data_source = lg_source
 
-    turn_mode, next_axis = _decide_turn_mode(criteria, diag, competitor, decision_trace, slot_patch)
+    turn_mode, next_axis = _decide_turn_mode(
+        criteria, diag, competitor, decision_trace, slot_patch, user_message=user_message
+    )
     clarifying_question = (slot_patch or {}).get("clarifying_question") or ""
     blueprint = _resolve_ui_blueprint(criteria, diag, competitor, decision_trace, user_message)
 
     category_pool: list[dict[str, Any]] | None = None
-    if turn_mode == "RELAXED_TRADEOFF":
+    if turn_mode == "ADVISORY":
+        # Preserve existing active workspace slots & surface state untouched during pre-UI advisory
+        session_state["activeSlots"] = prev_active_slots
+        session_state["units"] = prev_units
+        session_state["units_explicit"] = prev_units_explicit
+    elif turn_mode == "RELAXED_TRADEOFF":
         cat_for_pool = (criteria.get("categories") or [items[0].get("category") if items else "Dishwashers"])[0]
         if cat_for_pool in ALLOWED_CATEGORIES:
             category_pool, _ = repo.search_lg_products({"categories": [cat_for_pool]}, limit=25)
 
-    if blueprint["template"] == "UNIT_MIX_BOM":
+    if turn_mode != "ADVISORY" and blueprint["template"] == "UNIT_MIX_BOM":
         suite_state = build_default_typologies(
             repo,
             criteria=criteria,
@@ -9190,7 +9782,7 @@ async def _prepare_nl_context(
         _, _, suite_prods = _build_unit_mix_component(suite_state, repo=repo)
         if suite_prods:
             items = suite_prods
-    elif blueprint["template"] == "PARETO_EXPLORER":
+    elif turn_mode != "ADVISORY" and blueprint["template"] == "PARETO_EXPLORER":
         p_cat = (criteria.get("categories") or [items[0].get("category") if items else "Dishwashers"])[0]
         if p_cat not in ALLOWED_CATEGORIES:
             p_cat = "Dishwashers"
@@ -9201,7 +9793,7 @@ async def _prepare_nl_context(
             "pinnedSkus": (session_state.get("paretoState") or {}).get("pinnedSkus") or [],
             "pool": p_pool or items,
         }
-    elif blueprint["template"] == "SUITE_ELEVATION":
+    elif turn_mode != "ADVISORY" and blueprint["template"] == "SUITE_ELEVATION":
         elev_apps: list[dict[str, Any]] = []
         seen_cats: set[str] = set()
         for it in items:
@@ -9228,10 +9820,11 @@ async def _prepare_nl_context(
 
     t_sql_done = time.perf_counter()
 
-    session_state["candidateSkus"] = [p["sku"] for p in items]
-    if criteria.get("units_explicit"):
-        session_state["units"] = criteria.get("units", 10)
-        session_state["units_explicit"] = True
+    if turn_mode != "ADVISORY":
+        session_state["candidateSkus"] = [p["sku"] for p in items]
+        if criteria.get("units_explicit"):
+            session_state["units"] = criteria.get("units", 10)
+            session_state["units_explicit"] = True
     session_state["_turnMode"] = turn_mode
     session_state["_lastDecisionTrace"] = decision_trace
     session_state["_lastFacets"] = diag["facets"]
@@ -9270,6 +9863,43 @@ def _record_history(session_state: dict[str, Any], user_message: str, stage: str
         "reply": reply[:160],
     })
     session_state["conversationHistory"] = hist[-6:]
+
+
+def _finalize_advisory_turn(
+    cfg: dict[str, Any],
+    session_id: str,
+    session_state: dict[str, Any],
+    nl_ctx: dict[str, Any],
+    reply_txt: str,
+    adv_meta: dict[str, Any],
+    data_source: str,
+) -> dict[str, Any]:
+    sqlite_path = cfg["sqlitePath"]
+    user_message = nl_ctx["user_message"]
+    inferred = adv_meta.get("inferredSlots") if isinstance(adv_meta.get("inferredSlots"), dict) else {}
+    adv_ctx = dict(session_state.get("advisoryContext") or {})
+    for k, v in inferred.items():
+        if v not in (None, "", []):
+            adv_ctx[k] = v
+    session_state["advisoryContext"] = adv_ctx
+    # Preserve existing active workspace stage when already in a workflow; only mark advisory in history
+    _record_history(session_state, user_message, "advisory", reply_txt)
+    _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+    bridges = list(adv_meta.get("suggestedBridges") or [])[:_MAX_ADVISORY_BRIDGES]
+    return {
+        "session_id": session_id,
+        "stage": "advisory",
+        "surfaceType": "B2B Advisory",
+        "ui_action": "preserve",
+        "data_source": data_source,
+        "fast_path": False,
+        "decision_trace": nl_ctx.get("decision_trace"),
+        "timings_ms": nl_ctx.get("timings_ms"),
+        "reply": reply_txt,
+        "advisory_bridges": bridges,
+        "advisory_meta": adv_meta,
+        "a2ui_messages": [],
+    }
 
 
 def _finalize_nl_turn(
@@ -9531,6 +10161,7 @@ def _new_session_state() -> dict[str, Any]:
         "activeRfp": None,
         "paretoState": None,
         "activeElevation": None,
+        "advisoryContext": {},
         "conversationHistory": [],
     }
 
@@ -9595,6 +10226,34 @@ async def _handle_turn_logic(req: Uc7TurnRequest, cfg: dict[str, Any]) -> dict[s
         return res
 
     nl_ctx = await _prepare_nl_context(req, cfg, repo, session_state)
+    if nl_ctx.get("turn_mode") == "ADVISORY":
+        adv_stream_meta: dict[str, Any] = {}
+        facets = (nl_ctx.get("diag") or {}).get("facets") or {}
+        adv_reply, adv_meta = await fetch_advisory_llm(
+            cfg=cfg,
+            user_message=nl_ctx["user_message"],
+            criteria=nl_ctx["criteria"],
+            facets=facets,
+            session_state=session_state,
+            stream_meta=adv_stream_meta,
+        )
+        if not adv_reply or adv_meta is None:
+            adv_reply, adv_meta = _build_fallback_advisory_response(
+                nl_ctx["user_message"], nl_ctx["criteria"], facets, session_state
+            )
+            adv_source = "SQLite B2B Advisory Engine"
+        else:
+            adv_source = f"B2B Domain Advisory · {adv_stream_meta.get('composerModel') or DEFAULT_DECISION_SLOT_MODEL}"
+        return _finalize_advisory_turn(
+            cfg=cfg,
+            session_id=session_id,
+            session_state=session_state,
+            nl_ctx=nl_ctx,
+            reply_txt=adv_reply,
+            adv_meta=adv_meta,
+            data_source=adv_source,
+        )
+
     if _is_deterministic_turn(nl_ctx) or nl_ctx.get("turn_mode") == "NARROW_WITH_PREVIEW":
         res = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
         res["surfaceType"] = STAGE_SURFACE_TYPES.get(res["stage"], "Workspace")
@@ -9916,15 +10575,22 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
 
         async def _on_decision(trace: dict[str, Any]) -> None:
             ans = trace.get("answers") or {}
+            scope_ch = (ans.get("scope_status") or {}).get("choice") or ""
             tpl = (ans.get("ui_template") or {}).get("choice") or (ans.get("turn_intent") or {}).get("choice") or "DISCOVER"
             wgt = (ans.get("visual_widget") or {}).get("choice") or "NONE"
+            is_adv = scope_ch == "ADVISORY_PRE_UI" or tpl == "CHAT_ONLY_ADVISORY"
             await prep_queue.put(("status", {
-                "stage": "routing",
-                "surfaceType": _BLUEPRINT_SURFACE_TYPES.get(tpl, ""),
-                "message": f"Decision-1 selected {tpl} (widget: {wgt}) · Resolving SQLite matches...",
+                "stage": "advisory" if is_adv else "routing",
+                "surfaceType": "B2B Advisory" if is_adv else _BLUEPRINT_SURFACE_TYPES.get(tpl, ""),
+                **({"ui_action": "preserve"} if is_adv else {}),
+                "message": (
+                    "Consulting North America B2B domain guidance..."
+                    if is_adv
+                    else f"Decision-1 selected {tpl} (widget: {wgt}) · Resolving SQLite matches..."
+                ),
                 "decision_trace": trace,
             }))
-            if trace.get("_slot_pending"):
+            if trace.get("_slot_pending") and not is_adv:
                 sc_meta, sc_msgs = build_blueprint_scaffold_surface(trace, body.message or "")
                 if sc_meta and sc_msgs:
                     await prep_queue.put(("stream_block", {
@@ -9961,6 +10627,88 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
         finally:
             if not prep_task.done():
                 prep_task.cancel()
+
+        if nl_ctx.get("turn_mode") == "ADVISORY":
+            yield _sse_event("status", {
+                "stage": "advisory",
+                "surfaceType": "B2B Advisory",
+                "ui_action": "preserve",
+                "message": "Consulting B2B domain guidance...",
+            })
+            adv_queue: asyncio.Queue[str] = asyncio.Queue()
+            adv_stream_meta: dict[str, Any] = {}
+            facets = (nl_ctx.get("diag") or {}).get("facets") or {}
+
+            async def _on_adv_delta(chunk: str) -> None:
+                await adv_queue.put(chunk)
+
+            adv_task = asyncio.create_task(
+                stream_advisory_llm(
+                    cfg=cfg,
+                    user_message=nl_ctx["user_message"],
+                    criteria=nl_ctx["criteria"],
+                    facets=facets,
+                    session_state=session_state,
+                    on_chat_delta=_on_adv_delta,
+                    stream_meta=adv_stream_meta,
+                )
+            )
+            t_adv_start = time.perf_counter()
+            try:
+                while not adv_task.done():
+                    try:
+                        chunk = await asyncio.wait_for(adv_queue.get(), timeout=0.05)
+                        yield _sse_event("chat_delta", {"delta": chunk})
+                    except asyncio.TimeoutError:
+                        pass
+                while not adv_queue.empty():
+                    yield _sse_event("chat_delta", {"delta": adv_queue.get_nowait()})
+                adv_reply, adv_meta = await adv_task
+            finally:
+                if not adv_task.done():
+                    adv_task.cancel()
+
+            if not adv_reply or adv_meta is None:
+                adv_reply, adv_meta = _build_fallback_advisory_response(
+                    nl_ctx["user_message"], nl_ctx["criteria"], facets, session_state
+                )
+                adv_source = "SQLite B2B Advisory Engine"
+            else:
+                adv_source = f"B2B Domain Advisory · {adv_stream_meta.get('composerModel') or DEFAULT_DECISION_SLOT_MODEL}"
+
+            timings = dict(nl_ctx.get("timings_ms") or {})
+            timings["advisory_ms"] = round((time.perf_counter() - t_adv_start) * 1000, 1)
+            timings["total_ms"] = round((time.perf_counter() - t_turn_start) * 1000, 1)
+            nl_ctx["timings_ms"] = timings
+            result = _finalize_advisory_turn(
+                cfg=cfg,
+                session_id=session_id,
+                session_state=session_state,
+                nl_ctx=nl_ctx,
+                reply_txt=adv_reply,
+                adv_meta=adv_meta,
+                data_source=adv_source,
+            )
+            yield _sse_event("status", {
+                "stage": "advisory",
+                "surfaceType": "B2B Advisory",
+                "ui_action": "preserve",
+                "message": f"Source: {result['data_source']}",
+            })
+            yield _sse_event("reply", {
+                "session_id": result["session_id"],
+                "stage": "advisory",
+                "surfaceType": "B2B Advisory",
+                "ui_action": "preserve",
+                "data_source": result["data_source"],
+                "fast_path": False,
+                "decision_trace": result.get("decision_trace"),
+                "timings_ms": result.get("timings_ms"),
+                "reply": result["reply"],
+                "advisory_bridges": result.get("advisory_bridges") or [],
+            })
+            yield _sse_event("done", {"session_id": result["session_id"], "count": 0, "ui_action": "preserve"})
+            return
 
         if _is_deterministic_turn(nl_ctx) or nl_ctx.get("turn_mode") == "NARROW_WITH_PREVIEW":
             result = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)

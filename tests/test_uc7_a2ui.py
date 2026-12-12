@@ -2888,3 +2888,228 @@ def test_stream_token_mint_verify_origin_scope_and_rate_limit(tmp_path, monkeypa
         assert rl_exc.value.status_code == 429
     finally:
         uc7._STREAM_RATE_BUCKETS.clear()
+
+
+def test_advisory_chat_only_branch_preserves_canvas_and_caps_bridges(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({
+            "llm": {"apiKey": ""},
+            "decisionLlm": {
+                "endpoint": "https://frproject.openai.azure.com/openai/v1",
+                "model": "Decision-1",
+                "slotModel": "gpt-5.4-mini",
+                "apiKey": "dec-key",
+            },
+            "sqlitePath": str(db_path),
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+
+    adv_meta_json = json.dumps({
+        "inferredSlots": {
+            "categories": ["Cooking", "Washers & Dryers", "InvalidCategory"],
+            "fuel_type": "induction",
+            "venting_type": "ventless",
+            "ada_compliant": None,
+            "region_hint": "Brooklyn, NY",
+            "mep_constraints": ["ll154_all_electric", "imc_504_no_duct", "verify_208v"],
+        },
+        "missingInputs": ["unit_count", "electrical_voltage"],
+        "suggestedBridges": [
+            {"label": "Build All-Electric BOM", "template": "UNIT_MIX_BOM", "badge": "Suite BOM", "prompt": "Build an all-electric multifamily suite BOM"},
+            {"label": "Bogus Bad Template", "template": "NON_EXISTENT_TPL", "badge": "Bad", "prompt": "Should be stripped"},
+            {"label": "Browse Ventless Laundry", "template": "PRODUCT_DISCOVERY", "badge": "17 Verified", "prompt": "Show ventless heat pump washers and dryers"},
+            {"label": "Browse Induction Ranges", "template": "PRODUCT_DISCOVERY", "badge": "Induction", "prompt": "Show all-electric induction ranges"},
+            {"label": "Fourth Extra Bridge", "template": "PARETO_EXPLORER", "badge": "Extra", "prompt": "Plot dishwashers pareto"},
+        ],
+    })
+    # Split right inside ---ADVISORY_META--- delimiter to test streaming guard
+    stream_chunks = [
+        "Under NYC Local Law 154, fossil fuel cooking is prohibited in new builds, ",
+        "so induction cooking plus IMC 504.1-exempt ventless heat pump laundry is recommended. ",
+        "Could you confirm your unit mix and 208V vs 240V riser?\n---ADVISORY_",
+        "META---\n",
+        adv_meta_json[:60],
+        adv_meta_json[60:],
+    ]
+
+    class _FakeAdvStreamResp:
+        def __init__(self):
+            self.status_code = 200
+            self.headers = {"content-type": "text/event-stream"}
+
+        def raise_for_status(self):
+            return None
+
+        async def aiter_lines(self):
+            for c in stream_chunks:
+                yield f"data: {json.dumps({'choices': [{'delta': {'content': c}}]})}"
+            yield "data: [DONE]"
+
+    class _FakeAdvStreamCtx:
+        async def __aenter__(self):
+            return _FakeAdvStreamResp()
+
+        async def __aexit__(self, *_a):
+            return False
+
+    class _AdvisoryAsyncClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/systemone"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "answers": {
+                            "scope_status": {"choice": "ADVISORY_PRE_UI", "confidence": 0.94},
+                            "ui_template": {"choice": "CHAT_ONLY_ADVISORY", "confidence": 0.92},
+                            "visual_widget": {"choice": "NONE", "confidence": 0.90},
+                            "primary_category": {"choice": "Cooking", "confidence": 0.80},
+                            "needs_clarification": {"choice": "YES_CLARIFY", "confidence": 0.88},
+                            "next_narrowing_axis": {"choice": "FUEL_TYPE", "confidence": 0.85},
+                        }
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            # Slot extractor or non-stream advisory fallback
+            if json and isinstance(json.get("messages"), list) and "Pre-UI Engineering" in (json["messages"][0].get("content") or ""):
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": f"Advisory non-stream reply.\n---ADVISORY_META---\n{adv_meta_json}"}}]},
+                    request=httpx.Request("POST", url),
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{
+                        "message": {
+                            "content": __import__("json").dumps({
+                                "intent": "advisory",
+                                "categories": ["Cooking", "Washers & Dryers"],
+                                "width_in": None,
+                                "max_price_usd": None,
+                                "ada_compliant": None,
+                                "energy_star": None,
+                                "built_in": None,
+                                "fuel_type": "induction",
+                                "venting_type": "ventless",
+                                "max_noise_dba": None,
+                                "competitor_brand": None,
+                                "units": None,
+                                "reference_index": None,
+                                "bundle_mode": None,
+                                "finish_family": None,
+                                "region_hint": "Brooklyn, NY",
+                                "project_context": "high-rise multifamily",
+                                "mep_constraints": ["ll154_all_electric", "no_exterior_duct"],
+                                "missing_info_topics": ["unit_count", "voltage"],
+                                "reset_slots": False,
+                                "clarifying_question": None,
+                            })
+                        }
+                    }]
+                },
+                request=httpx.Request("POST", url),
+            )
+
+        def stream(self, method, url, headers=None, json=None):
+            return _FakeAdvStreamCtx()
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _AdvisoryAsyncClient)
+
+    # Seed an active BOM workspace on session first to verify ADVISORY preserves it intact
+    sess_id = "sess_adv_preserve"
+    repo = uc7.CatalogRepository(str(db_path))
+    suite_state = uc7.build_default_typologies(repo, {"units": 90})
+    seed_state = uc7._new_session_state()
+    seed_state["stage"] = "discover"
+    seed_state["activeSuite"] = suite_state
+    seed_state["activeSlots"] = {"categories": ["Cooking"], "units": 90}
+    uc7._SESSION_STORE.set(sess_id, seed_state, 1800, sqlite_path=str(db_path))
+
+    # 1. SSE path: 0 a2ui_message events, 0 scaffold events, no delimiter leak in chat_delta, <= 3 valid bridges
+    req = uc7.Uc7TurnRequest(
+        session_id=sess_id,
+        message="We are developing a 140-unit high-rise in Brooklyn with no gas lines and no exterior dryer ducts. How should we structure the appliance package?",
+        stream=True,
+    )
+    sse_resp = asyncio.run(uc7.uc7_turn(req, _DummyRequest("text/event-stream"), _user={}))
+
+    async def _collect():
+        evs = []
+        async for chunk in sse_resp.body_iterator:
+            for block in chunk.strip().split("\n\n"):
+                lines = block.splitlines()
+                ev_name = next((l[6:].strip() for l in lines if l.startswith("event:")), "")
+                data_raw = next((l[5:].strip() for l in lines if l.startswith("data:")), "{}")
+                evs.append((ev_name, json.loads(data_raw)))
+        return evs
+
+    events = asyncio.run(_collect())
+    ev_names = [n for n, _ in events]
+    assert "a2ui_message" not in ev_names
+    assert not any(n == "stream_block" and p.get("kind") == "scaffold" for n, p in events)
+
+    streamed_text = "".join(p.get("delta", "") for n, p in events if n == "chat_delta")
+    assert "NYC Local Law 154" in streamed_text
+    assert "---ADVISORY" not in streamed_text
+    assert "inferredSlots" not in streamed_text
+
+    reply_payload = next(p for n, p in events if n == "reply")
+    assert reply_payload["ui_action"] == "preserve"
+    assert reply_payload["stage"] == "advisory"
+    assert reply_payload["surfaceType"] == "B2B Advisory"
+    bridges = reply_payload["advisory_bridges"]
+    assert len(bridges) == 3
+    assert all(b["template"] in uc7._ADVISORY_ALLOWED_TEMPLATES for b in bridges)
+    assert not any(b["template"] == "NON_EXISTENT_TPL" for b in bridges)
+
+    done_payload = next(p for n, p in events if n == "done")
+    assert done_payload["count"] == 0
+    assert done_payload["ui_action"] == "preserve"
+
+    # 2. Verify activeSuite & activeSlots were preserved, while advisoryContext accumulated slots
+    saved = uc7._SESSION_STORE.get(sess_id, sqlite_path=str(db_path))
+    assert saved["stage"] == "discover"
+    assert saved["activeSuite"] == suite_state
+    assert saved["activeSlots"] == {"categories": ["Cooking"], "units": 90}
+    assert saved["advisoryContext"]["region_hint"] == "Brooklyn, NY"
+    assert "Cooking" in saved["advisoryContext"]["categories"]
+
+    # 3. Non-SSE JSON path (_handle_turn_logic) returns identical contract
+    json_res = asyncio.run(uc7._handle_turn_logic(
+        uc7.Uc7TurnRequest(
+            session_id=sess_id,
+            message="What should our MEP engineer verify for a 208V riser before locking this BOM?",
+            stream=False,
+        ),
+        uc7.load_uc7_config(),
+    ))
+    assert json_res["ui_action"] == "preserve"
+    assert json_res["a2ui_messages"] == []
+    assert len(json_res["advisory_bridges"]) == 3
+
+    # 4. Deterministic fallback advisory response returns English rationale + <=3 bridges
+    fb_prose, fb_meta = uc7._build_fallback_advisory_response(
+        "NYC Local Law 154 high-rise with 208V riser and IMC 504 no exterior dryer ducts",
+        {"categories": []},
+        repo.get_facets({}),
+        seed_state,
+    )
+    assert "IMC Section 504" in fb_prose or "Local Law 154" in fb_prose
+    assert 1 <= len(fb_meta["suggestedBridges"]) <= 3

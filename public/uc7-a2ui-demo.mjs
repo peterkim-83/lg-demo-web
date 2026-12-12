@@ -546,7 +546,38 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     return { item, body };
   }
 
-  function finalizeStreamingChatBubble(ref, text, badge = '') {
+  function attachAdvisoryBridges(itemEl, bridges) {
+    if (!itemEl || !Array.isArray(bridges) || !bridges.length) return;
+    const valid = bridges.filter((b) => b && b.label && b.prompt).slice(0, 3);
+    if (!valid.length) return;
+    const wrap = document.createElement('div');
+    wrap.className = 'uc7-msg-bridges';
+    wrap.setAttribute('aria-label', 'Suggested A2UI workflows');
+    for (const b of valid) {
+      const btn = document.createElement('button');
+      btn.type = 'button';
+      btn.className = 'uc7-bridge-chip';
+      btn.title = b.prompt;
+      const lbl = document.createElement('span');
+      lbl.className = 'uc7-bridge-chip-label';
+      lbl.textContent = b.label;
+      btn.appendChild(lbl);
+      if (b.badge) {
+        const tag = document.createElement('span');
+        tag.className = 'uc7-bridge-chip-badge';
+        tag.textContent = b.badge;
+        btn.appendChild(tag);
+      }
+      btn.addEventListener('click', () => {
+        if (state.busy) return;
+        handleTurn({ message: b.prompt, userEcho: b.prompt });
+      });
+      wrap.appendChild(btn);
+    }
+    itemEl.appendChild(wrap);
+  }
+
+  function finalizeStreamingChatBubble(ref, text, badge = '', bridges = []) {
     if (!ref) return;
     ref.item.classList.remove('is-streaming-chat');
     if (text) {
@@ -558,10 +589,13 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       tag.textContent = badge;
       ref.item.insertBefore(tag, ref.item.firstChild);
     }
+    if (!ref.item.querySelector('.uc7-msg-bridges')) {
+      attachAdvisoryBridges(ref.item, bridges);
+    }
     scrollChatToBottom();
   }
 
-  function appendChatMessage(role, text, badge = '') {
+  function appendChatMessage(role, text, badge = '', bridges = []) {
     if (!dom.chatFeed) return;
     clearEmptyStarters();
     const item = document.createElement('div');
@@ -580,6 +614,10 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     body.textContent = text;
     bubble.appendChild(body);
     item.appendChild(bubble);
+
+    if (role === 'assistant') {
+      attachAdvisoryBridges(item, bridges);
+    }
 
     if (badge && role !== 'assistant') {
       const tag = document.createElement('span');
@@ -842,7 +880,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
           onEvent: (ev) => {
             if (ev.event === 'status' && ev.data?.message) {
               setStatus(ev.data.message);
-              if (ev.data.stage || ev.data.surfaceType) {
+              if (ev.data.ui_action === 'preserve') {
+                dom.surfaceHost?.classList.remove('is-pending-hydration');
+              } else if (ev.data.stage || ev.data.surfaceType) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
               if (ev.data.stage === 'routing') setPipelinePhase('routing');
@@ -896,15 +936,19 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
                   `[timings] decision=${tm.decision_ms ?? '-'}ms · slot=${tm.slot_ms ?? '-'}ms · sqlite=${tm.sqlite_ms ?? '-'}ms · commentary=${tm.commentary_ms ?? '-'}ms · total=${tm.total_ms ?? '-'}ms`
                 );
               }
-              if (ev.data?.stage || ev.data?.surfaceType) {
+              const isPreserve = ev.data?.ui_action === 'preserve';
+              if (isPreserve) {
+                dom.surfaceHost?.classList.remove('is-pending-hydration');
+              } else if (ev.data?.stage || ev.data?.surfaceType) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
+              const bridges = Array.isArray(ev.data?.advisory_bridges) ? ev.data.advisory_bridges.slice(0, 3) : [];
               if (ev.data?.reply && !replyRendered) {
                 replyRendered = true;
                 if (streamingBubble) {
-                  finalizeStreamingChatBubble(streamingBubble, ev.data.reply, ev.data.data_source || 'OCI FastAPI');
+                  finalizeStreamingChatBubble(streamingBubble, ev.data.reply, ev.data.data_source || 'OCI FastAPI', bridges);
                 } else {
-                  appendChatMessage('assistant', ev.data.reply, ev.data.data_source || 'OCI FastAPI');
+                  appendChatMessage('assistant', ev.data.reply, ev.data.data_source || 'OCI FastAPI', bridges);
                 }
               }
             } else if (ev.event === 'a2ui_message') {
@@ -924,22 +968,25 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
           const line = formatDecisionTraceLine(result.decision_trace);
           if (line) appendStreamLogLine(line);
         }
+        const metaBridges = Array.isArray(meta?.advisory_bridges) ? meta.advisory_bridges.slice(0, 3) : [];
         if (meta?.reply && !replyRendered) {
           if (streamingBubble) {
-            finalizeStreamingChatBubble(streamingBubble, meta.reply, meta.data_source || 'OCI FastAPI');
+            finalizeStreamingChatBubble(streamingBubble, meta.reply, meta.data_source || 'OCI FastAPI', metaBridges);
           } else {
-            appendChatMessage('assistant', meta.reply, meta.data_source || 'OCI FastAPI');
+            appendChatMessage('assistant', meta.reply, meta.data_source || 'OCI FastAPI', metaBridges);
           }
         } else if (streamingBubble) {
-          finalizeStreamingChatBubble(streamingBubble, streamingBubble.body.textContent, meta?.data_source || 'OCI FastAPI');
+          finalizeStreamingChatBubble(streamingBubble, streamingBubble.body.textContent, meta?.data_source || 'OCI FastAPI', metaBridges);
         }
         if (state.turnValidationError) {
           setStatus(`A2UI Validation Notice: ${state.turnValidationError}`, true);
+        } else if (meta?.ui_action === 'preserve') {
+          setStatus(`Live OCI FastAPI · ${meta?.data_source || 'B2B Advisory'}`);
         } else {
           setStatus(`Live OCI FastAPI · ${meta?.data_source || 'Completed'}`);
         }
         finishStreamBanner(
-          meta?.data_source || 'OCI FastAPI',
+          meta?.ui_action === 'preserve' ? 'B2B Advisory · Canvas preserved' : (meta?.data_source || 'OCI FastAPI'),
           `${state.latestComponentsMap.size} blocks`
         );
       }

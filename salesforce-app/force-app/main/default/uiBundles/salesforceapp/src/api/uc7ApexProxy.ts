@@ -54,10 +54,19 @@ export interface Uc7ProxyTurnRequest {
   crm_context?: Record<string, unknown>;
 }
 
+export interface Uc7AdvisoryBridge {
+  label: string;
+  template: string;
+  prompt: string;
+  badge?: string;
+}
+
 export interface Uc7ProxyTurnResponse {
   session_id: string;
   stage: string;
   surfaceType?: string;
+  ui_action?: 'preserve' | 'replace';
+  advisory_bridges?: Uc7AdvisoryBridge[];
   data_source: string;
   fast_path?: boolean;
   decision_trace?: Record<string, unknown>;
@@ -76,7 +85,7 @@ export interface Uc7StreamTokenResponse {
 }
 
 export interface Uc7LiveTurnCallbacks {
-  onStatus?: (data: { stage?: string; surfaceType?: string; message?: string }) => void;
+  onStatus?: (data: { stage?: string; surfaceType?: string; ui_action?: 'preserve' | 'replace'; message?: string }) => void;
   onStreamProgress?: (data: { chars?: number; message?: string }) => void;
   onStreamBlock?: (data: Record<string, unknown>) => void;
   onChatDelta?: (delta: string) => void;
@@ -268,7 +277,9 @@ async function executeDirectSseTurn(
   const dispatchEvent = (ev: { event: string; data: Record<string, unknown> }) => {
     frameState.receivedAnyFrame = true;
     if (ev.event === 'status') {
-      callbacks?.onStatus?.(ev.data as { stage?: string; surfaceType?: string; message?: string });
+      callbacks?.onStatus?.(
+        ev.data as { stage?: string; surfaceType?: string; ui_action?: 'preserve' | 'replace'; message?: string }
+      );
     } else if (ev.event === 'stream_progress') {
       callbacks?.onStreamProgress?.(ev.data as { chars?: number; message?: string });
     } else if (ev.event === 'stream_block') {
@@ -299,6 +310,8 @@ async function executeDirectSseTurn(
     session_id: replyMeta?.session_id || payload.session_id || '',
     stage: replyMeta?.stage || 'discover',
     surfaceType: replyMeta?.surfaceType,
+    ui_action: replyMeta?.ui_action,
+    advisory_bridges: Array.isArray(replyMeta?.advisory_bridges) ? replyMeta.advisory_bridges : undefined,
     data_source: replyMeta?.data_source || 'OCI Live FastAPI',
     fast_path: replyMeta?.fast_path,
     decision_trace: replyMeta?.decision_trace,

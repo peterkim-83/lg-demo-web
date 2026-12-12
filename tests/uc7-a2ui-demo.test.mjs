@@ -972,3 +972,17 @@ test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal f
   const bookTurn = engine.handlePrompt(bookingPrompt);
   assertValidWithRealProcessor(MessageProcessor, [lgB2bCatalog, basicCatalog], STRICT_VALIDATION, bookTurn.a2ui_messages, 'booking-deferred-tf');
 });
+
+test('UC7 Pre-UI ADVISORY preserve contract and <=3 bridge chips in WebApp demo', async () => {
+  const [demoSrc, cssSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8')
+  ]);
+  assert.match(demoSrc, /ui_action\s*===\s*'preserve'/);
+  assert.match(demoSrc, /advisory_bridges/);
+  assert.match(demoSrc, /\.slice\(0,\s*3\)/);
+  assert.match(demoSrc, /attachAdvisoryBridges/);
+  assert.match(cssSrc, /#view-uc7 \.uc7-msg-bridges/);
+  assert.match(cssSrc, /#view-uc7 \.uc7-bridge-chip/);
+  assert.equal(/[가-힣]/.test(demoSrc), false);
+});
