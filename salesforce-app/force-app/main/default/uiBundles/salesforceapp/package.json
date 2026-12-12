@@ -15,7 +15,8 @@
     "preview": "vite preview",
     "test": "vitest",
     "graphql:codegen": "graphql-codegen",
-    "graphql:schema": "node scripts/get-graphql-schema.mjs"
+    "graphql:schema": "node scripts/get-graphql-schema.mjs",
+    "sync:uc7": "node ../../../../../scripts/sync-uc7-from-public.mjs"
   },
   "dependencies": {
     "@salesforce/platform-sdk": "^10.6.0",

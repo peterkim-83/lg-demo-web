@@ -8,6 +8,7 @@ private class Uc7A2uiProxyRestTest {
         public String lastEndpoint;
         public String lastBody;
         public String lastSfUserHeader;
+        public String lastSfOrgIdHeader;
 
         public MockHttp(Integer statusCode, String body) {
             this.statusCode = statusCode;
@@ -19,6 +20,7 @@ private class Uc7A2uiProxyRestTest {
             this.lastEndpoint = req.getEndpoint();
             this.lastBody = req.getBody();
             this.lastSfUserHeader = req.getHeader('X-Salesforce-User');
+            this.lastSfOrgIdHeader = req.getHeader('X-Salesforce-Org-Id');
             if (this.throwCalloutException) {
                 throw new System.CalloutException('Missing ApiKey parameter');
             }
@@ -150,5 +152,44 @@ private class Uc7A2uiProxyRestTest {
         Uc7A2uiProxyRest.handlePost();
         Test.stopTest();
         System.assertEquals(400, RestContext.response.statusCode);
+    }
+
+    @IsTest
+    static void testPostStreamTokenSuccess() {
+        MockHttp mock = new MockHttp(
+            200,
+            '{"token":"uc7sf.abc.sig","expiresAt":1899999999,"ttlSeconds":600,"scope":"uc7:turn:stream","ociBaseUrl":"https://api.peter-n8n.duckdns.org"}'
+        );
+        Test.setMock(HttpCalloutMock.class, mock);
+        setupRestContext('POST', '/services/apexrest/uc7/a2ui/stream-token', '{}');
+
+        Test.startTest();
+        Uc7A2uiProxyRest.handlePost();
+        Test.stopTest();
+
+        System.assertEquals(200, RestContext.response.statusCode);
+        System.assertEquals('POST', mock.lastMethod);
+        System.assert(mock.lastEndpoint.endsWith('/uc7/a2ui/auth/stream-token'));
+        System.assertEquals(UserInfo.getUserName(), mock.lastSfUserHeader);
+        System.assertEquals(UserInfo.getOrganizationId(), mock.lastSfOrgIdHeader);
+        Map<String, Object> parsed = (Map<String, Object>) JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+        System.assertEquals('uc7sf.abc.sig', parsed.get('token'));
+        System.assertEquals('uc7:turn:stream', parsed.get('scope'));
+    }
+
+    @IsTest
+    static void testPostStreamTokenCalloutError() {
+        MockHttp mock = new MockHttp(500, '');
+        mock.throwCalloutException = true;
+        Test.setMock(HttpCalloutMock.class, mock);
+        setupRestContext('POST', '/services/apexrest/uc7/a2ui/stream-token', '{}');
+
+        Test.startTest();
+        Uc7A2uiProxyRest.handlePost();
+        Test.stopTest();
+
+        System.assertEquals(502, RestContext.response.statusCode);
+        Map<String, Object> parsed = (Map<String, Object>) JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+        System.assertEquals('CALLOUT_ERROR', parsed.get('code'));
     }
 }

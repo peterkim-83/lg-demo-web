@@ -2791,3 +2791,100 @@ def test_bundle_bom_rfp_pareto_elevation_engines_and_fast_paths(tmp_path, monkey
     ok_trd, errs_trd = uc7.validate_a2ui_v1_messages(trd_msgs)
     assert ok_trd, errs_trd
     assert any(c["component"] == "TradeoffParetoExplorer" for c in trd_msgs[2]["updateComponents"]["components"])
+
+
+def test_stream_token_mint_verify_origin_scope_and_rate_limit(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "uc7_stream_auth.db"
+    sync_mod.seed_builtin_db(db_path)
+    monkeypatch.setenv("UC7_A2UI_SQLITE_PATH", str(db_path))
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(tmp_path / "missing.json"))
+    monkeypatch.setenv("UC7_SERVICE_API_KEY", "sf-master-secret-999")
+    monkeypatch.setenv("UC7_STREAM_TOKEN_TTL_SECONDS", "600")
+    monkeypatch.delenv("UC7_ALLOWED_SF_ORIGINS", raising=False)
+
+    class _Req:
+        def __init__(self, headers):
+            self.headers = headers
+
+    uc7._STREAM_RATE_BUCKETS.clear()
+    try:
+        # 1. Mint succeeds with valid X-UC7-Service-Key
+        mint_resp = asyncio.run(uc7.uc7_mint_stream_token(_Req({
+            "X-UC7-Service-Key": "sf-master-secret-999",
+            "X-Salesforce-User": "asse@pde.com",
+            "X-Salesforce-Org-Id": "00DdJ000000WqZlUAK",
+        })))
+        assert mint_resp.status_code == 200
+        minted = mint_resp.body
+        token = minted["token"]
+        assert token.startswith("uc7sf.")
+        assert minted["scope"] == "uc7:turn:stream"
+        assert minted["ttlSeconds"] == 600
+        assert minted["ociBaseUrl"] == "https://api.peter-n8n.duckdns.org"
+        assert "sf-master-secret-999" not in token
+
+        # 2. Mint rejects missing/wrong service key AND rejects using minted Bearer token to re-mint
+        for bad_hdrs in (
+            {},
+            {"X-UC7-Service-Key": "wrong-key"},
+            {"Authorization": f"Bearer {token}"},
+        ):
+            with pytest.raises(uc7.HTTPException) as exc:
+                asyncio.run(uc7.uc7_mint_stream_token(_Req(bad_hdrs)))
+            assert exc.value.status_code == 401
+
+        # 3. verify_uc7_caller + uc7_turn accept minted Bearer token with allowed Origin (SSE stream=True)
+        caller = uc7.verify_uc7_caller(_Req({
+            "Authorization": f"Bearer {token}",
+            "Origin": "https://asset3-dev-ed--c.develop.my.salesforce.app",
+        }))
+        assert caller["auth_type"] == "salesforce_stream_token"
+        assert caller["caller"] == "asse@pde.com"
+        assert caller["org_id"] == "00DdJ000000WqZlUAK"
+
+        sse_req = _DummyRequest("text/event-stream")
+        sse_resp = asyncio.run(uc7.uc7_turn(
+            uc7.Uc7TurnRequest(message="Show 36-inch counter-depth refrigerators", stream=True),
+            sse_req,
+            caller,
+        ))
+        assert sse_resp.media_type == "text/event-stream"
+
+        # 4. Disallowed Origin -> 403; expired/tampered token -> 401; catalog scope -> 403
+        with pytest.raises(uc7.HTTPException) as bad_origin:
+            uc7.verify_uc7_caller(_Req({
+                "Authorization": f"Bearer {token}",
+                "Origin": "https://evil.example.com",
+            }))
+        assert bad_origin.value.status_code == 403
+
+        cfg = uc7.load_uc7_config()
+        expired = uc7.mint_uc7_stream_token(cfg, "asse@pde.com", "00DdJ000000WqZlUAK", now_ts=1000)["token"]
+        with pytest.raises(uc7.HTTPException) as exp_exc:
+            uc7.verify_uc7_stream_token(expired, cfg, origin="https://asset3-dev-ed--c.develop.my.salesforce.app", now_ts=2000)
+        assert exp_exc.value.status_code == 401
+
+        tampered = token[:-4] + ("AAAA" if not token.endswith("AAAA") else "BBBB")
+        with pytest.raises(uc7.HTTPException) as sig_exc:
+            uc7.verify_uc7_caller(_Req({"Authorization": f"Bearer {tampered}"}))
+        assert sig_exc.value.status_code == 401
+
+        with pytest.raises(uc7.HTTPException) as scope_exc:
+            asyncio.run(uc7.uc7_catalog(caller))
+        assert scope_exc.value.status_code == 403
+
+        # 5. Health reports streamTokenSupported=True
+        health_resp = asyncio.run(uc7.uc7_health())
+        assert health_resp.body["streamTokenSupported"] is True
+
+        # 6. Rate-limit helper enforces 60 req/60s -> 429
+        uc7._STREAM_RATE_BUCKETS.clear()
+        for _ in range(uc7.UC7_STREAM_RATE_LIMIT_MAX):
+            uc7.verify_uc7_stream_token(token, cfg, origin="https://asset3-dev-ed--c.develop.my.salesforce.app")
+        with pytest.raises(uc7.HTTPException) as rl_exc:
+            uc7.verify_uc7_stream_token(token, cfg, origin="https://asset3-dev-ed--c.develop.my.salesforce.app")
+        assert rl_exc.value.status_code == 429
+    finally:
+        uc7._STREAM_RATE_BUCKETS.clear()

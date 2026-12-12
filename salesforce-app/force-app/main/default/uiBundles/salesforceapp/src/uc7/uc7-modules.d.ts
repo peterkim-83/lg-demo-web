@@ -45,11 +45,32 @@ declare module '@/uc7/uc7-a2ui-presets.mjs' {
     getState: () => Record<string, unknown>;
     handlePrompt: (message: string) => Uc7TurnResult;
     handleAction: (action: { name: string; surfaceId?: string; context?: Record<string, unknown> }) => Uc7TurnResult;
+    snapshot?: () => unknown;
+    restore?: (snap: unknown) => void;
+  }
+  export interface Uc7SseEvent {
+    event: string;
+    data: Record<string, unknown>;
   }
   export const UC7_SURFACE_ID: string;
   export const UC7_PRESET_PROMPTS: Uc7PresetPrompt[];
   export function buildUc7ConciergeSurface(surfaceId?: string): Record<string, unknown>[];
   export function createUc7LocalEngine(): Uc7LocalEngine;
+  export function parseUc7SseBuffer(buffer: string, onEvent: (ev: Uc7SseEvent) => void): string;
+  export function createUc7LiveClient(opts: {
+    apiBaseUrl: string;
+    fetchImpl?: typeof fetch;
+    getIdToken: () => Promise<string | null>;
+  }): {
+    sendTurn: (opts: {
+      sessionId?: string;
+      message?: string | null;
+      action?: { name: string; surfaceId?: string; context?: Record<string, unknown> } | null;
+      allowLiveSkulytics?: boolean;
+      reasoningEffort?: string;
+      onEvent?: (ev: Uc7SseEvent) => void;
+    }) => Promise<Record<string, unknown>>;
+  };
 }
 
 declare module '@/uc7/uc7-a2ui-export.mjs' {

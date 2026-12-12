@@ -142,6 +142,31 @@ global with sharing class Uc7A2uiProxyRest {
             return;
         }
 
+        if (subPath == 'stream-token') {
+            HttpRequest req = new HttpRequest();
+            req.setEndpoint(NAMED_CREDENTIAL + '/uc7/a2ui/auth/stream-token');
+            req.setMethod('POST');
+            req.setHeader('Content-Type', 'application/json');
+            req.setHeader('Accept', 'application/json');
+            req.setHeader('X-Salesforce-User', UserInfo.getUserName());
+            req.setHeader('X-Salesforce-Org-Id', UserInfo.getOrganizationId());
+            req.setTimeout(15000);
+            req.setBody('{}');
+
+            try {
+                HttpResponse resp = new Http().send(req);
+                writeRawJson(resp.getStatusCode(), resp.getBody());
+            } catch (System.CalloutException e) {
+                writeJson(502, new Map<String, Object>{
+                    'error' => e.getMessage(),
+                    'code' => 'CALLOUT_ERROR',
+                    'hint' => 'Verify External Credential UC7_OCI_FastAPI_Cred ApiKey parameter and OCI availability.'
+                });
+            }
+            return;
+        }
+
+        // @deprecated-in-phase2: Graceful Fallback only when browser Direct SSE is unavailable.
         if (subPath == 'turn') {
             payload.put('stream', false);
             HttpRequest req = new HttpRequest();

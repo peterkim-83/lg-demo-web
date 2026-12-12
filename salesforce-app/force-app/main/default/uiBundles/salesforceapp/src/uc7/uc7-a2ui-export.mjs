@@ -73,8 +73,8 @@ export function resolveA2uiExpression(val, dataModel = {}, itemCtx = null) {
 
 function inlineMarkdownToHtml(text) {
   let out = escapeHtml(text);
-  out = out.replace(/`([^`]+)`/g, '<code style="background:#f1f5f9;padding:1px 5px;border-radius:4px;font-family:Consolas,monospace;font-size:12px;color:#0f172a;">$1</code>');
-  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#0f172a;">$1</strong>');
+  out = out.replace(/`([^`]+)`/g, '<code style="background:#efece6;padding:1px 5px;border-radius:4px;font-family:JetBrains Mono,ui-monospace,monospace;font-size:12px;color:#141619;">$1</code>');
+  out = out.replace(/\*\*([^*]+)\*\*/g, '<strong style="color:#141619;">$1</strong>');
   return out;
 }
 
@@ -85,7 +85,7 @@ function markdownToEmailHtml(mdText, variant = 'body') {
 
   const flushList = () => {
     if (!listItems.length) return;
-    blocks.push(`<ul style="margin:6px 0 8px 18px;padding:0;color:#334155;font-size:13px;line-height:1.5;">${listItems.join('')}</ul>`);
+    blocks.push(`<ul style="margin:6px 0 8px 18px;padding:0;color:#3e434d;font-size:13px;line-height:1.5;">${listItems.join('')}</ul>`);
     listItems = [];
   };
 
@@ -97,17 +97,17 @@ function markdownToEmailHtml(mdText, variant = 'body') {
     }
     if (line.startsWith('### ')) {
       flushList();
-      blocks.push(`<div style="margin:6px 0 4px 0;font-size:15px;font-weight:700;color:#0f172a;">${inlineMarkdownToHtml(line.slice(4))}</div>`);
+      blocks.push(`<div style="margin:6px 0 4px 0;font-size:15px;font-weight:600;color:#141619;">${inlineMarkdownToHtml(line.slice(4))}</div>`);
     } else if (line.startsWith('## ')) {
       flushList();
-      blocks.push(`<div style="margin:4px 0 6px 0;font-size:18px;font-weight:700;color:#0f172a;">${inlineMarkdownToHtml(line.slice(3))}</div>`);
+      blocks.push(`<div style="margin:4px 0 6px 0;font-size:18px;font-weight:600;color:#141619;">${inlineMarkdownToHtml(line.slice(3))}</div>`);
     } else if (line.startsWith('- ')) {
       listItems.push(`<li style="margin:2px 0;">${inlineMarkdownToHtml(line.slice(2))}</li>`);
     } else {
       flushList();
       const style = variant === 'caption'
-        ? 'margin:3px 0;font-size:12px;line-height:1.45;color:#64748b;'
-        : 'margin:4px 0;font-size:14px;line-height:1.5;color:#1e293b;';
+        ? 'margin:3px 0;font-size:12px;line-height:1.45;color:#5c626e;'
+        : 'margin:4px 0;font-size:14px;line-height:1.5;color:#141619;';
       blocks.push(`<div style="${style}">${inlineMarkdownToHtml(line)}</div>`);
     }
   }
@@ -141,26 +141,26 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     if (!url || url.startsWith('data:image/svg+xml')) {
       const skuHint = itemCtx?.sku || getAtPointer(dataModel, '/selectedProduct/sku') || 'LG B2B';
       return (
-        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:120px;height:76px;background:#0f172a;border-radius:8px;text-align:center;">` +
-        `<tr><td style="padding:10px;color:#ffffff;font-family:Arial,sans-serif;font-size:11px;font-weight:700;">` +
-        `<span style="display:inline-block;background:#a50034;color:#ffffff;padding:2px 8px;border-radius:999px;font-size:10px;margin-bottom:4px;">LG B2B</span><br/>` +
+        `<table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:116px;height:78px;background:#f6f5f2;border:1px solid #d6d4ce;border-radius:6px;text-align:center;">` +
+        `<tr><td style="padding:10px;color:#141619;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-size:12px;font-weight:600;">` +
+        `<span style="display:inline-block;background:#efece6;border:1px solid #d6d4ce;color:#3e434d;padding:2px 6px;border-radius:4px;font-size:12px;margin-bottom:4px;">LG B2B</span><br/>` +
         `${escapeHtml(skuHint)}</td></tr></table>`
       );
     }
     if (/^https?:\/\//i.test(url)) {
       const alt = escapeHtml(resolveA2uiExpression(comp.description, dataModel, itemCtx) || 'LG Product');
-      return `<img src="${escapeHtml(url)}" alt="${alt}" width="132" style="display:block;max-width:132px;height:auto;border-radius:8px;border:1px solid #e2e8f0;" />`;
+      return `<img src="${escapeHtml(url)}" alt="${alt}" width="120" style="display:block;max-width:120px;height:auto;border-radius:6px;border:1px solid #d6d4ce;" />`;
     }
     return '';
   }
 
   if (type === 'Icon') {
     const label = comp.name === 'check' ? '&#10003;' : '&#9679;';
-    return `<span style="display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:999px;background:#10b981;color:#ffffff;font-size:13px;font-weight:700;">${label}</span>`;
+    return `<span style="display:inline-block;width:22px;height:22px;line-height:22px;text-align:center;border-radius:4px;background:#0d6e52;color:#ffffff;font-size:13px;font-weight:700;">${label}</span>`;
   }
 
   if (type === 'Divider') {
-    return '<hr style="border:none;border-top:1px solid #e2e8f0;margin:10px 0;" />';
+    return '<hr style="border:none;border-top:1px solid #d6d4ce;margin:10px 0;" />';
   }
 
   if (type === 'Card') {
@@ -168,7 +168,7 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     if (!inner) return '';
     return (
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ` +
-      `style="width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">` +
+      `style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
       `<tr><td style="padding:14px 16px;">${inner}</td></tr></table>`
     );
   }
@@ -227,8 +227,8 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
         if (!body) return '';
         return (
           `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ` +
-          `style="width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;">` +
-          `<tr><td style="padding:8px 14px;background:#f1f5f9;border-bottom:1px solid #e2e8f0;font-size:13px;font-weight:700;color:#0f172a;">${title}</td></tr>` +
+          `style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+          `<tr><td style="padding:8px 14px;background:#f6f5f2;border-bottom:1px solid #d6d4ce;font-size:13px;font-weight:600;color:#141619;">${title}</td></tr>` +
           `<tr><td style="padding:12px 14px;">${body}</td></tr></table>`
         );
       })
@@ -240,8 +240,8 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     if (!contentHtml) return '';
     return (
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ` +
-      `style="width:100%;background:#fff7ed;border:1px solid #fed7aa;border-radius:8px;margin:6px 0;">` +
-      `<tr><td style="padding:10px 12px;font-size:13px;color:#7c2d12;">${contentHtml}</td></tr></table>`
+      `style="width:100%;background:#fef6ec;border:1px solid #f6cca3;border-radius:8px;margin:6px 0;">` +
+      `<tr><td style="padding:10px 12px;font-size:13px;color:#b45309;">${contentHtml}</td></tr></table>`
     );
   }
 
@@ -266,64 +266,226 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     const label = escapeHtml(resolveA2uiExpression(comp.label, dataModel, itemCtx) || type);
     const value = formatReadOnlyValue(resolveA2uiExpression(comp.value, dataModel, itemCtx));
     return (
-      `<div style="font-size:12px;line-height:1.5;color:#334155;padding:3px 0;">` +
-      `<strong style="color:#0f172a;">${label}:</strong> ${escapeHtml(value)}</div>`
+      `<div style="font-size:12px;line-height:1.5;color:#3e434d;padding:3px 0;">` +
+      `<strong style="color:#141619;">${label}:</strong> ${escapeHtml(value)}</div>`
     );
   }
 
   if (type === 'SectionHeader') {
-    const eyebrow = comp.eyebrow ? `<div style="font-size:10px;font-weight:700;letter-spacing:0.06em;color:#a50034;text-transform:uppercase;margin-bottom:3px;">${escapeHtml(comp.eyebrow)}</div>` : '';
-    const title = `<div style="font-size:17px;font-weight:700;color:#0f172a;">${escapeHtml(comp.title || '')}</div>`;
-    const sub = comp.subtitle ? `<div style="font-size:13px;color:#475569;margin-top:4px;">${escapeHtml(comp.subtitle)}</div>` : '';
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;"><tr><td style="padding:14px 16px;">${eyebrow}${title}${sub}</td></tr></table>`;
+    const title = `<div style="font-size:18px;font-weight:600;color:#141619;">${escapeHtml(comp.title || '')}</div>`;
+    const sub = comp.subtitle ? `<div style="font-size:13px;color:#3e434d;margin-top:4px;">${escapeHtml(comp.subtitle)}</div>` : '';
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;border-bottom:1px solid #d6d4ce;margin-bottom:12px;"><tr><td style="padding:4px 0 12px;">${title}${sub}</td></tr></table>`;
   }
 
   if (type === 'KpiStrip') {
     const items = Array.isArray(comp.items) ? comp.items : [];
     if (!items.length) return '';
     const cells = items.map((it) => {
-      const cap = it?.caption ? `<div style="font-size:11px;color:#64748b;margin-top:2px;">${escapeHtml(it.caption)}</div>` : '';
-      return `<td style="padding:10px 12px;background:#ffffff;border:1px solid #e2e8f0;border-radius:8px;vertical-align:top;"><div style="font-size:11px;color:#64748b;font-weight:600;">${escapeHtml(it?.label || '')}</div><div style="font-size:17px;font-weight:700;color:#0f172a;margin-top:3px;">${escapeHtml(it?.value || '')}</div>${cap}</td>`;
+      const cap = it?.caption ? `<div style="font-size:12px;color:#5c626e;margin-top:2px;">${escapeHtml(it.caption)}</div>` : '';
+      return `<td style="padding:10px 12px;background:#ffffff;border:1px solid #d6d4ce;border-radius:6px;vertical-align:top;"><div style="font-size:12px;color:#5c626e;font-weight:600;">${escapeHtml(it?.label || '')}</div><div style="font-size:16px;font-weight:700;color:#141619;font-variant-numeric:tabular-nums;margin-top:3px;">${escapeHtml(it?.value || '')}</div>${cap}</td>`;
     }).join('<td style="width:8px;"></td>');
     return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;margin-bottom:10px;"><tr>${cells}</tr></table>`;
   }
 
   if (type === 'SpecTable') {
     const rows = Array.isArray(comp.rows) ? comp.rows : [];
-    const header = comp.title ? `<div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">${escapeHtml(comp.title)}</div>` : '';
+    const header = comp.title ? `<div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:4px;">${escapeHtml(comp.title)}</div>` : '';
+    const subHdr = comp.subtitle ? `<div style="font-size:12px;color:#5c626e;margin-bottom:8px;">${escapeHtml(comp.subtitle)}</div>` : '';
     const rowHtml = rows.map((r) => {
-      const bg = r?.highlight ? 'background:#f8fafc;font-weight:700;' : '';
-      return `<tr><td style="padding:7px 4px;border-bottom:1px solid #f1f5f9;font-size:12.5px;color:#64748b;${bg}">${escapeHtml(r?.label || '')}</td><td align="right" style="padding:7px 4px;border-bottom:1px solid #f1f5f9;font-size:12.5px;font-weight:600;color:#0f172a;${bg}">${escapeHtml(r?.value ?? '')}</td></tr>`;
+      const bg = r?.highlight ? 'background:#f6f5f2;font-weight:700;' : '';
+      return `<tr><td style="padding:7px 4px;border-bottom:1px solid #e5e3dc;font-size:12.5px;color:#5c626e;${bg}">${escapeHtml(r?.label || '')}</td><td align="right" style="padding:7px 4px;border-bottom:1px solid #e5e3dc;font-size:12.5px;font-weight:600;color:#141619;font-variant-numeric:tabular-nums;${bg}">${escapeHtml(r?.value ?? '')}</td></tr>`;
     }).join('');
     const linkBtns = (Array.isArray(comp.actions) ? comp.actions : [])
       .filter((a) => typeof a?.url === 'string' && /^https?:\/\//i.test(a.url))
       .map((a) => `<a href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;padding:6px 12px;background:#a50034;color:#ffffff;text-decoration:none;border-radius:6px;font-size:12px;font-weight:600;">${escapeHtml(a.label || 'Open Document')}</a>`)
       .join(' ');
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;"><tr><td style="padding:14px 16px;">${header}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rowHtml}</table>${linkBtns}</td></tr></table>`;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;"><tr><td style="padding:14px 16px;">${header}${subHdr}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #d6d4ce;">${rowHtml}</table>${linkBtns}</td></tr></table>`;
   }
 
   if (type === 'ProductCard') {
-    const imgUrl = typeof comp.imageUrl === 'string' && /^https?:\/\//i.test(comp.imageUrl) ? comp.imageUrl : '';
-    const imgCell = imgUrl ? `<td width="110" style="width:110px;padding-right:14px;vertical-align:top;"><img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(comp.sku || 'LG')}" width="104" style="display:block;max-width:104px;height:auto;border:1px solid #e2e8f0;border-radius:8px;" /></td>` : '';
+    const rawUrl = typeof comp.imageUrl === 'string' ? comp.imageUrl.trim() : '';
+    const imgUrl = /^https?:\/\//i.test(rawUrl) ? rawUrl : '';
+    const imgCell = imgUrl
+      ? `<td width="110" style="width:110px;padding-right:14px;vertical-align:top;"><img src="${escapeHtml(imgUrl)}" alt="${escapeHtml(comp.sku || 'LG')}" width="104" style="display:block;max-width:104px;height:auto;border:1px solid #d6d4ce;border-radius:6px;" /></td>`
+      : (rawUrl.startsWith('data:image/svg+xml')
+        ? `<td width="110" style="width:110px;padding-right:14px;vertical-align:top;"><table role="presentation" cellpadding="0" cellspacing="0" border="0" style="width:104px;height:88px;background:#f6f5f2;border:1px solid #d6d4ce;border-radius:6px;text-align:center;"><tr><td style="padding:8px;font-size:12px;font-weight:700;color:#141619;">${escapeHtml(comp.sku || 'LG')}<br/><span style="font-size:12px;font-weight:500;color:#5c626e;">Spec Unit</span></td></tr></table></td>`
+        : '');
     const specLine = (Array.isArray(comp.specs) ? comp.specs : []).map((s) => `<strong>${escapeHtml(s.label)}:</strong> ${escapeHtml(s.value)}`).join(' · ');
     const openLinks = (Array.isArray(comp.actions) ? comp.actions : [])
       .filter((a) => typeof a?.url === 'string' && /^https?:\/\//i.test(a.url))
       .map((a) => `<a href="${escapeHtml(a.url)}" target="_blank" rel="noopener noreferrer" style="display:inline-block;margin-top:8px;color:#a50034;font-size:12px;font-weight:600;">${escapeHtml(a.label || 'Spec PDF')}</a>`)
       .join(' ');
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;"><tr><td style="padding:14px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${imgCell}<td style="vertical-align:top;"><div style="font-size:11px;font-weight:700;color:#475569;">${escapeHtml(comp.sku || '')}</div><div style="font-size:14.5px;font-weight:700;color:#0f172a;margin:3px 0;">${escapeHtml(comp.name || '')}</div><div style="font-size:13.5px;font-weight:700;color:#0f172a;">${escapeHtml(comp.priceLabel || '')} ${comp.streetLowLabel ? `· <span style="color:#047857;">${escapeHtml(comp.streetLowLabel)}</span>` : ''}</div>${specLine ? `<div style="font-size:12px;color:#475569;margin-top:6px;">${specLine}</div>` : ''}${openLinks}</td></tr></table></td></tr></table>`;
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;"><tr><td style="padding:14px 16px;"><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>${imgCell}<td style="vertical-align:top;"><div style="font-size:12px;font-weight:700;color:#3e434d;">${escapeHtml(comp.sku || '')}${comp.statusLabel ? ` · <span style="color:#0d6e52;font-weight:600;">${escapeHtml(comp.statusLabel)}</span>` : ''}</div><div style="font-size:15px;font-weight:600;color:#141619;margin:3px 0;">${escapeHtml(comp.name || '')}</div><div style="font-size:13.5px;font-weight:700;color:#141619;font-variant-numeric:tabular-nums;">${escapeHtml(comp.priceLabel || '')} ${comp.streetLowLabel ? `· <span style="color:#0d6e52;">${escapeHtml(comp.streetLowLabel)}</span>` : ''}</div>${specLine ? `<div style="font-size:12px;color:#3e434d;margin-top:6px;padding-top:6px;border-top:1px solid #e5e3dc;">${specLine}</div>` : ''}${openLinks}</td></tr></table></td></tr></table>`;
   }
 
   if (type === 'ComparisonMatrix') {
     const models = Array.isArray(comp.models) ? comp.models : [];
     const rows = Array.isArray(comp.rows) ? comp.rows : [];
-    const ths = models.map((m) => `<th align="left" style="padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#0f172a;">${escapeHtml(m.sku || '')}<br/><span style="font-weight:400;color:#64748b;">${escapeHtml(m.priceLabel || '')}</span></th>`).join('');
-    const trs = rows.map((r) => `<tr><td style="padding:7px 8px;border-bottom:1px solid #f1f5f9;font-size:12px;color:#64748b;font-weight:600;">${escapeHtml(r.label || '')}</td>${models.map((_, idx) => `<td style="padding:7px 8px;border-bottom:1px solid #f1f5f9;font-size:12px;color:#0f172a;">${escapeHtml((r.values || [])[idx] ?? '—')}</td>`).join('')}</tr>`).join('');
-    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #e2e8f0;border-radius:10px;margin-bottom:10px;"><tr><td style="padding:14px 16px;"><div style="font-size:14px;font-weight:700;color:#0f172a;margin-bottom:8px;">${escapeHtml(comp.title || 'Comparison Matrix')}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><th align="left" style="padding:8px;border-bottom:1px solid #e2e8f0;font-size:12px;color:#64748b;">Spec</th>${ths}</tr>${trs}</table></td></tr></table>`;
+    const ths = models.map((m) => `<th align="left" style="padding:8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#141619;">${escapeHtml(m.sku || '')}<br/><span style="font-weight:400;color:#5c626e;">${escapeHtml(m.priceLabel || '')}</span></th>`).join('');
+    const trs = rows.map((r) => `<tr><td style="padding:7px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#5c626e;font-weight:600;background:#f6f5f2;">${escapeHtml(r.label || '')}</td>${models.map((_, idx) => `<td style="padding:7px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#141619;font-variant-numeric:tabular-nums;">${escapeHtml((r.values || [])[idx] ?? '—')}</td>`).join('')}</tr>`).join('');
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;"><tr><td style="padding:14px 16px;"><div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:8px;">${escapeHtml(comp.title || 'Comparison Matrix')}</div><table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><th align="left" style="padding:8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#5c626e;background:#f6f5f2;">Spec</th>${ths}</tr>${trs}</table></td></tr></table>`;
   }
 
   if (type === 'BadgeGroup') {
-    const badges = (Array.isArray(comp.items) ? comp.items : []).map((it) => `<span style="display:inline-block;padding:2px 8px;border:1px solid #e2e8f0;border-radius:999px;font-size:11px;color:#334155;background:#f1f5f9;margin-right:5px;">${escapeHtml(it?.text || '')}</span>`).join('');
+    const badges = (Array.isArray(comp.items) ? comp.items : []).map((it) => `<span style="display:inline-block;padding:2px 8px;border:1px solid #d6d4ce;border-radius:4px;font-size:12px;color:#3e434d;background:#efece6;margin-right:5px;">${escapeHtml(it?.text || '')}</span>`).join('');
     return badges ? `<div style="margin:4px 0;">${badges}</div>` : '';
+  }
+
+  if (type === 'InteractivePromptGrid') {
+    const items = Array.isArray(comp.items) ? comp.items : [];
+    if (!items.length) return '';
+    const hdr = comp.title ? `<div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:2px;">${escapeHtml(comp.title)}</div>` : '';
+    const sub = comp.subtitle ? `<div style="font-size:12px;color:#5c626e;margin-bottom:8px;">${escapeHtml(comp.subtitle)}</div>` : '';
+    const rowsHtml = items.map((it) => {
+      const badge = it?.badge
+        ? `<span style="display:inline-block;padding:2px 7px;border:1px solid #d6d4ce;border-radius:4px;font-size:12px;font-weight:600;color:#3e434d;background:#efece6;">${escapeHtml(it.badge)}</span>`
+        : '';
+      const desc = it?.description
+        ? `<div style="font-size:12px;color:#5c626e;margin-top:2px;">${escapeHtml(it.description)}</div>`
+        : '';
+      return `<tr><td style="padding:8px 4px;border-bottom:1px solid #e5e3dc;vertical-align:top;"><div style="font-size:13px;font-weight:600;color:#141619;">${escapeHtml(it?.title || '')}</div>${desc}</td><td align="right" style="padding:8px 4px;border-bottom:1px solid #e5e3dc;vertical-align:top;white-space:nowrap;">${badge}</td></tr>`;
+    }).join('');
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;"><tr><td style="padding:14px 16px;">${hdr}${sub}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #d6d4ce;">${rowsHtml}</table></td></tr></table>`;
+  }
+
+  if (type === 'CrosswalkSplitCard') {
+    const c = comp.competitor || {};
+    const l = comp.lgProduct || {};
+    const deltasHtml = (Array.isArray(comp.deltas) ? comp.deltas : [])
+      .map((d) => {
+        const isWarn = d?.tone === 'warning' || (String(d?.label || '').toLowerCase().includes('acoustic') && String(d?.deltaText || '').trim().startsWith('+'));
+        const valColor = isWarn ? '#b45309' : (d?.tone === 'accent' ? '#a50034' : '#0d6e52');
+        const bg = isWarn ? '#fef6ec' : '#f6f5f2';
+        return `<td style="padding:8px;background:${bg};border:1px solid #e5e3dc;border-radius:6px;vertical-align:top;"><div style="font-size:12px;color:#5c626e;">${escapeHtml(d.label || '')}</div><div style="font-size:13px;font-weight:700;color:${valColor};font-variant-numeric:tabular-nums;">${escapeHtml(d.deltaText || '')}</div></td>`;
+      })
+      .join('<td style="width:6px;"></td>');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:8px;">${escapeHtml(comp.title || 'Competitor Crosswalk')}</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr>` +
+      `<td width="49%" style="padding:10px;background:#f6f5f2;border:1px solid #d6d4ce;border-radius:6px;vertical-align:top;"><div style="font-size:12px;font-weight:600;color:#5c626e;">${escapeHtml(c.brand || 'Competitor')} Baseline</div><div style="font-size:14px;font-weight:700;color:#141619;margin-top:2px;">${escapeHtml(c.sku || '')}</div><div style="font-size:12px;color:#3e434d;">${escapeHtml(c.priceLabel || '')}</div></td>` +
+      `<td width="2%"></td>` +
+      `<td width="49%" style="padding:10px;background:#ffffff;border:1px solid #d6d4ce;border-radius:6px;vertical-align:top;"><div style="font-size:12px;font-weight:600;color:#a50034;">LG Commercial Upgrade</div><div style="font-size:14px;font-weight:700;color:#141619;margin-top:2px;">${escapeHtml(l.sku || '')}</div><div style="font-size:12px;color:#0d6e52;">${escapeHtml(l.priceLabel || '')}</div></td>` +
+      `</tr></table>` +
+      (deltasHtml ? `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;"><tr>${deltasHtml}</tr></table>` : '') +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'ClearanceFitDiagram') {
+    const dims = `${comp.widthIn ? `${comp.widthIn}" W` : 'W: N/A'} × ${comp.depthIn ? `${comp.depthIn}" D` : 'D: N/A'}${comp.heightIn ? ` × ${comp.heightIn}" H` : ''}`;
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || `Clearance Blueprint · ${comp.sku || ''}`)}</div>` +
+      `<div style="font-size:12.5px;color:#1e40af;font-weight:700;margin-top:4px;font-variant-numeric:tabular-nums;">${escapeHtml(comp.statusLabel || '')} · ${escapeHtml(dims)}</div>` +
+      `<div style="font-size:12px;color:#3e434d;margin-top:4px;">${escapeHtml(comp.marginText || '')}${comp.clearanceText ? ` · ${escapeHtml(comp.clearanceText)}` : ''}</div>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'TcoBarChart') {
+    const rowsHtml = (Array.isArray(comp.series) ? comp.series : [])
+      .map((s) => `<tr><td style="padding:6px 4px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#141619;">${escapeHtml(s.label || '')}${s.badge ? ` (${escapeHtml(s.badge)})` : ''}</td><td align="right" style="padding:6px 4px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#a50034;font-variant-numeric:tabular-nums;">$${Math.round(Number(s.totalUsd || 0)).toLocaleString('en-US')} USD</td></tr>`)
+      .join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:4px;">${escapeHtml(comp.title || 'TCO Analysis')}</div>` +
+      (comp.subtitle ? `<div style="font-size:12px;color:#5c626e;margin-bottom:8px;">${escapeHtml(comp.subtitle)}</div>` : '') +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #d6d4ce;">${rowsHtml}</table>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'ComplianceCallout') {
+    const toneStyles = comp.tone === 'positive'
+      ? { bg: '#edf7f3', border: '#9cd7c3' }
+      : (comp.tone === 'warning'
+        ? { bg: '#fef6ec', border: '#f6cca3' }
+        : (comp.tone === 'crimson'
+          ? { bg: '#fdf2f4', border: '#f5a8bc' }
+          : { bg: '#eff4ff', border: '#aec0f2' }));
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:${toneStyles.bg};border:1px solid ${toneStyles.border};border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:11px 16px;">` +
+      `<div style="font-size:13.5px;font-weight:600;color:#141619;">${escapeHtml(comp.title || '')}</div>` +
+      (comp.message ? `<div style="font-size:12px;color:#3e434d;margin-top:3px;">${escapeHtml(comp.message)}</div>` : '') +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'UnitMixSuiteMatrix') {
+    const typs = Array.isArray(comp.typologies) ? comp.typologies : [];
+    const sum = comp.summary || {};
+    const typRows = typs.map((t) => {
+      const slotList = (Array.isArray(t.slots) ? t.slots : []).map((s) => `${escapeHtml(s.category || '')}: <strong>${escapeHtml(s.sku || '')}</strong>`).join(' · ');
+      return `<tr><td style="padding:8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#141619;"><strong>${escapeHtml(t.label || '')}</strong> (${Number(t.units || 0)} units)<br/><span style="color:#5c626e;font-size:12px;">${slotList}</span></td><td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#0d6e52;white-space:nowrap;font-variant-numeric:tabular-nums;">$${Math.round(Number(t.subtotalNetUsd || 0)).toLocaleString('en-US')}</td></tr>`;
+    }).join('');
+    const fmt2 = (v) => `$${Number(v || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}`;
+    const installLbl = sum.installPlan === 'white_glove' ? 'White Glove' : (sum.installPlan === 'drop_ship' ? 'Drop Ship' : 'Standard');
+    const warrantyLbl = sum.warrantyPlan === 'pro_5yr' ? 'Pro 5-Yr' : (sum.warrantyPlan === 'pro_3yr' ? 'Pro 3-Yr' : '1-Yr Included');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'Building Suite BOM')}</div>` +
+      `<div style="font-size:12px;color:#5c626e;margin:3px 0 8px;">${Number(sum.totalUnits || 0)} Units · ${Number(sum.totalAppliances || 0)} Appliances · ${Number(sum.effectiveDiscountPct || 0)}% Combined Discount</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #d6d4ce;">${typRows}</table>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;background:#f6f5f2;border:1px solid #d6d4ce;border-radius:6px;">` +
+      `<tr><td style="padding:5px 10px;font-size:12px;color:#3e434d;border-bottom:1px solid #e5e3dc;">1. Equipment Net (${Number(sum.totalUnits || 0)}u · ${Number(sum.effectiveDiscountPct || 0)}% Off)</td><td align="right" style="padding:5px 10px;font-size:12px;font-weight:600;color:#141619;border-bottom:1px solid #e5e3dc;font-variant-numeric:tabular-nums;">${fmt2(sum.equipmentNetUsd)}</td></tr>` +
+      `<tr><td style="padding:5px 10px;font-size:12px;color:#3e434d;border-bottom:1px solid #e5e3dc;">2. Commercial Installation (${escapeHtml(installLbl)})</td><td align="right" style="padding:5px 10px;font-size:12px;font-weight:600;color:#141619;border-bottom:1px solid #e5e3dc;font-variant-numeric:tabular-nums;">+${fmt2(sum.installFeeUsd)}</td></tr>` +
+      `<tr><td style="padding:5px 10px;font-size:12px;color:#3e434d;border-bottom:1px solid #e5e3dc;">3. Commercial Warranty (${escapeHtml(warrantyLbl)})${Number(sum.surveyFeeUsd || 0) > 0 ? ' + Site Survey' : ''}</td><td align="right" style="padding:5px 10px;font-size:12px;font-weight:600;color:#141619;border-bottom:1px solid #e5e3dc;font-variant-numeric:tabular-nums;">+${fmt2(Number(sum.warrantyFeeUsd || 0) + Number(sum.surveyFeeUsd || 0))}</td></tr>` +
+      `<tr><td style="padding:5px 10px;font-size:12px;color:#3e434d;border-bottom:1px solid #d6d4ce;">4. Estimated Sales Tax (8.25%)</td><td align="right" style="padding:5px 10px;font-size:12px;font-weight:600;color:#141619;border-bottom:1px solid #d6d4ce;font-variant-numeric:tabular-nums;">+${fmt2(sum.taxUsd)}</td></tr>` +
+      `<tr><td style="padding:7px 10px;font-size:13px;font-weight:700;color:#141619;">Locked Project Total (USD)</td><td align="right" style="padding:7px 10px;font-size:13px;font-weight:700;color:#a50034;font-variant-numeric:tabular-nums;">${fmt2(sum.totalUsd)} USD</td></tr>` +
+      `</table></td></tr></table>`
+    );
+  }
+
+  if (type === 'RfpSubstitutionBoard') {
+    const rows = Array.isArray(comp.rows) ? comp.rows : [];
+    const totals = comp.totals || {};
+    const rowsHtml = rows.map((r) => {
+      const c = r.competitor || {};
+      const l = r.lgMatch || {};
+      const verdicts = Array.isArray(r.verdicts) ? r.verdicts : [];
+      const hasWarn = verdicts.some((v) => v?.tone === 'warning');
+      const vTxt = verdicts.map((v) => escapeHtml(v.text || '')).join(' · ');
+      return `<tr><td style="padding:7px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#3e434d;">${escapeHtml(c.brand || '')} <strong>${escapeHtml(c.sku || '')}</strong></td><td style="padding:7px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#141619;font-variant-numeric:tabular-nums;"><strong>${escapeHtml(l.sku || '')}</strong> ($${Math.round(Number(l.netPriceUsd || 0)).toLocaleString('en-US')}/u)</td><td style="padding:7px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:${hasWarn ? '#b45309' : '#0d6e52'};font-weight:600;">${vTxt}</td></tr>`;
+    }).join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'RFP Value-Engineering Board')}</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;"><tr><th align="left" style="padding:6px 8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#5c626e;">Architect Spec</th><th align="left" style="padding:6px 8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#a50034;">LG Upgrade</th><th align="left" style="padding:6px 8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#5c626e;">VE Impact</th></tr>${rowsHtml}</table>` +
+      `<div style="margin-top:8px;font-size:12.5px;font-weight:700;color:#141619;font-variant-numeric:tabular-nums;">LG Package Net: $${Math.round(Number(totals.lgPackageNetUsd || 0)).toLocaleString('en-US')} USD (${Number(totals.projectUnits || 0)} Units)</div>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'TradeoffParetoExplorer') {
+    const pts = (Array.isArray(comp.points) ? comp.points : []).filter((pt) => pt.isPareto);
+    const rowsHtml = pts.map((pt) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#a50034;">${escapeHtml(pt.sku || '')}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#141619;font-variant-numeric:tabular-nums;">$${Math.round(Number(pt.priceUsd || pt.x || 0)).toLocaleString('en-US')}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#0d6e52;font-variant-numeric:tabular-nums;">${escapeHtml(String(pt.y ?? ''))} ${escapeHtml(comp.yAxis?.unit || '')}</td></tr>`).join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:6px;">${escapeHtml(comp.title || 'Pareto Frontier')}</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0"><tr><th align="left" style="padding:6px 8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#5c626e;">Pareto SKU</th><th align="left" style="padding:6px 8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#5c626e;">List USD</th><th align="left" style="padding:6px 8px;border-bottom:1px solid #d6d4ce;font-size:12px;color:#5c626e;">${escapeHtml(comp.yAxis?.label || 'Metric')}</th></tr>${rowsHtml}</table>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'SuiteElevationBoard') {
+    const apps = Array.isArray(comp.appliances) ? comp.appliances : [];
+    const rowsHtml = apps.map((a) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#5c626e;">${escapeHtml(a.category || '')}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#141619;">${escapeHtml(a.sku || '')}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#1e40af;font-variant-numeric:tabular-nums;">${a.widthIn ? `${a.widthIn}"W` : 'N/A'} × ${a.heightIn ? `${a.heightIn}"H` : 'N/A'}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#3e434d;">${escapeHtml(a.color || '')}</td></tr>`).join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'Suite Elevation')}</div>` +
+      `<div style="font-size:12px;color:#0d6e52;font-weight:600;margin:3px 0 8px;">${escapeHtml(comp.harmonyLabel || '')} · Linear Run ${Number(comp.totalLinearWidthIn || 0).toFixed(1)}"</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rowsHtml}</table>` +
+      `</td></tr></table>`
+    );
   }
 
   return '';
@@ -345,13 +507,13 @@ export function compileA2uiSurfaceToEmailHtml({
   const stageBadge = escapeHtml(String(stage || 'discover').toUpperCase());
 
   return (
-    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:680px;font-family:Arial,Helvetica,sans-serif;background:#f8fafc;border:1px solid #cbd5e1;border-radius:12px;">` +
-    `<tr><td style="padding:16px 20px;background:#0f172a;color:#ffffff;border-radius:12px 12px 0 0;">` +
-    `<div style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:#fda4af;text-transform:uppercase;">LG North America Commercial · ${stageBadge}</div>` +
-    `<div style="font-size:17px;font-weight:700;margin-top:4px;">${escapeHtml(title)}</div>` +
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:680px;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,'Segoe UI',sans-serif;font-variant-numeric:tabular-nums;background:#f6f5f2;border:1px solid #d6d4ce;border-radius:8px;">` +
+    `<tr><td style="padding:16px 20px;background:#181b20;color:#ffffff;border-bottom:1px solid #2c313a;border-radius:8px 8px 0 0;">` +
+    `<div style="font-size:12px;font-weight:600;color:#ecebe7;">LG North America Commercial · <span style="display:inline-block;padding:1px 6px;border-radius:4px;background:#a50034;color:#ffffff;">${stageBadge}</span></div>` +
+    `<div style="font-size:17px;font-weight:600;margin-top:4px;color:#ffffff;">${escapeHtml(title)}</div>` +
     `</td></tr>` +
-    `<tr><td style="padding:16px 20px;">${bodyHtml || '<p style="color:#475569;font-size:14px;">No active surface content.</p>'}</td></tr>` +
-    `<tr><td style="padding:10px 20px;background:#f1f5f9;color:#64748b;font-size:11px;border-top:1px solid #e2e8f0;border-radius:0 0 12px 12px;">` +
+    `<tr><td style="padding:16px 20px;">${bodyHtml || '<p style="color:#3e434d;font-size:14px;">No active surface content.</p>'}</td></tr>` +
+    `<tr><td style="padding:10px 20px;background:#efece6;color:#5c626e;font-size:12px;border-top:1px solid #d6d4ce;border-radius:0 0 8px 8px;">` +
     `Generated from LG B2B A2UI v1.0 Studio Snapshot</td></tr></table>`
   );
 }
@@ -443,6 +605,75 @@ function renderPlainNode(compId, compMap, dataModel, itemCtx, visited, lines) {
     if (comp.title) lines.push(comp.title);
     for (const m of comp.models || []) lines.push(`- ${m.sku}: ${m.name} (${m.priceLabel || ''})`);
     for (const r of comp.rows || []) lines.push(`  ${r.label}: ${(r.values || []).join(' | ')}`);
+    return;
+  }
+  if (type === 'InteractivePromptGrid') {
+    if (comp.title) lines.push(comp.title);
+    for (const it of comp.items || []) {
+      lines.push(`- ${it?.title || ''}${it?.badge ? ` [${it.badge}]` : ''}${it?.description ? `: ${it.description}` : ''}`);
+    }
+    return;
+  }
+  if (type === 'CrosswalkSplitCard') {
+    const c = comp.competitor || {};
+    const l = comp.lgProduct || {};
+    lines.push(`${comp.title || 'Competitor Crosswalk'}: ${c.brand || ''} ${c.sku || ''} (${c.priceLabel || ''}) → LG ${l.sku || ''} (${l.priceLabel || ''})`);
+    for (const d of comp.deltas || []) lines.push(`  - ${d.label}: ${d.deltaText} (${d.caption || ''})`);
+    return;
+  }
+  if (type === 'ClearanceFitDiagram') {
+    lines.push(`${comp.title || 'Clearance Blueprint'} [${comp.statusLabel || comp.fitStatus || ''}]`);
+    lines.push(`  - Cabinet: ${comp.widthIn || 'N/A'}" W x ${comp.depthIn || 'N/A'}" D · Opening: ${comp.targetOpeningIn || 'Verify'}"`);
+    if (comp.marginText) lines.push(`  - ${comp.marginText}`);
+    return;
+  }
+  if (type === 'TcoBarChart') {
+    if (comp.title) lines.push(comp.title);
+    for (const s of comp.series || []) {
+      lines.push(`- ${s.label}: $${Math.round(Number(s.totalUsd || 0)).toLocaleString('en-US')} USD (${s.sublabel || ''})`);
+    }
+    return;
+  }
+  if (type === 'ComplianceCallout') {
+    lines.push(`[${comp.badge || 'Notice'}] ${comp.title || ''}${comp.message ? ` — ${comp.message}` : ''}`);
+    return;
+  }
+  if (type === 'UnitMixSuiteMatrix') {
+    const sum = comp.summary || {};
+    lines.push(`${comp.title || 'Unit-Mix Suite BOM'} [${sum.effectiveDiscountPct || 0}% Off]`);
+    for (const t of comp.typologies || []) {
+      const skus = (t.slots || []).map((s) => `${s.category}: ${s.sku}`).join(' | ');
+      lines.push(`- ${t.label} (${t.units}u): ${skus} → $${Math.round(Number(t.subtotalNetUsd || 0)).toLocaleString('en-US')}`);
+    }
+    lines.push(`1. Equipment Net: $${Number(sum.equipmentNetUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`);
+    lines.push(`2. Commercial Installation: +$${Number(sum.installFeeUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`);
+    lines.push(`3. Commercial Warranty: +$${Number(Number(sum.warrantyFeeUsd || 0) + Number(sum.surveyFeeUsd || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })}`);
+    lines.push(`4. Estimated Sales Tax (8.25%): +$${Number(sum.taxUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}`);
+    lines.push(`Locked Total: $${Number(sum.totalUsd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD (${sum.totalUnits || 0} units / ${sum.totalAppliances || 0} appliances)`);
+    return;
+  }
+  if (type === 'RfpSubstitutionBoard') {
+    const totals = comp.totals || {};
+    lines.push(comp.title || 'RFP Value-Engineering Board');
+    for (const r of comp.rows || []) {
+      const vTxt = (r.verdicts || []).map((v) => v.text).join(', ');
+      lines.push(`- ${r.competitor?.brand || ''} ${r.competitor?.sku || ''} → LG ${r.lgMatch?.sku || ''} ($${Math.round(Number(r.lgMatch?.netPriceUsd || 0)).toLocaleString('en-US')}/u) [${vTxt}]`);
+    }
+    lines.push(`LG Package Net: $${Math.round(Number(totals.lgPackageNetUsd || 0)).toLocaleString('en-US')} USD (${totals.projectUnits || 0} units)`);
+    return;
+  }
+  if (type === 'TradeoffParetoExplorer') {
+    lines.push(comp.title || 'Pareto Explorer');
+    for (const pt of (comp.points || []).filter((p) => p.isPareto)) {
+      lines.push(`- Pareto: ${pt.sku} ($${Math.round(Number(pt.priceUsd || pt.x || 0)).toLocaleString('en-US')}, ${pt.y} ${comp.yAxis?.unit || ''})`);
+    }
+    return;
+  }
+  if (type === 'SuiteElevationBoard') {
+    lines.push(`${comp.title || 'Suite Elevation'} [${comp.harmonyLabel || ''}, ${Number(comp.totalLinearWidthIn || 0).toFixed(1)}" linear]`);
+    for (const a of comp.appliances || []) {
+      lines.push(`- ${a.category}: ${a.sku} (${a.widthIn || 'N/A'}"W x ${a.heightIn || 'N/A'}"H, ${a.color || ''})`);
+    }
   }
 }
 
@@ -474,13 +705,17 @@ export function buildStandaloneQuickPageHtml({
   <meta charset="utf-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0" />
   <title>${escapeHtml(title)}</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@500;600;700&display=swap" rel="stylesheet" />
   <style>
-    body { margin: 0; padding: 32px 16px; background: #e2e8f0; font-family: Arial, Helvetica, sans-serif; }
+    body { margin: 0; padding: 32px 16px; background: #F6F5F2; font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, 'Segoe UI', sans-serif; font-variant-numeric: tabular-nums; color: #141619; }
     .quick-page-wrap { max-width: 720px; margin: 0 auto; }
     .quick-page-toolbar { display: flex; justify-content: flex-end; margin-bottom: 12px; }
-    .print-btn { background: #0f172a; color: #ffffff; border: none; padding: 8px 14px; border-radius: 8px; font-size: 13px; font-weight: 600; cursor: pointer; }
+    .print-btn { background: #A50034; color: #FFFFFF; border: 1px solid #A50034; padding: 8px 14px; border-radius: 6px; font-family: inherit; font-size: 12.5px; font-weight: 600; cursor: pointer; }
+    .print-btn:hover { background: #820029; border-color: #820029; }
     @media print {
-      body { background: #ffffff; padding: 0; }
+      body { background: #FFFFFF; padding: 0; }
       .quick-page-toolbar { display: none; }
     }
   </style>

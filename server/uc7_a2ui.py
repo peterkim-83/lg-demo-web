@@ -10,6 +10,8 @@ Provides:
 from __future__ import annotations
 
 import asyncio
+import base64
+import hashlib
 import hmac
 import html
 import json
@@ -17,6 +19,7 @@ import logging
 import math
 import os
 import re
+import secrets
 import sqlite3
 import threading
 import time
@@ -57,6 +60,14 @@ DEFAULT_DECISION_SLOT_MODEL = "gpt-5.4-mini"
 DEFAULT_SKULYTICS_BASE = "https://api.skulytics.io"
 DEFAULT_CONFIG_PATH = "/run/secrets/uc7/a2ui.json"
 DEFAULT_SQLITE_PATH = "/data/uc7-a2ui/skulytics.db"
+DEFAULT_STREAM_TOKEN_TTL_SECONDS = 600
+DEFAULT_STREAM_PUBLIC_BASE_URL = "https://api.peter-n8n.duckdns.org"
+DEFAULT_ALLOWED_SF_ORIGINS = ("https://asset3-dev-ed--c.develop.my.salesforce.app",)
+UC7_STREAM_TOKEN_PREFIX = "uc7sf."
+UC7_STREAM_TOKEN_SCOPE = "uc7:turn:stream"
+UC7_STREAM_RATE_LIMIT_MAX = 60
+_STREAM_RATE_LOCK = threading.Lock()
+_STREAM_RATE_BUCKETS: dict[str, list[float]] = {}
 
 _NO_STORE_HEADERS = {"Cache-Control": "no-cache, no-store"}
 _SSE_HEADERS = {
@@ -645,6 +656,32 @@ def load_uc7_config() -> dict[str, Any]:
 
     sqlite_path = _clean_str(os.environ.get("UC7_A2UI_SQLITE_PATH") or raw_cfg.get("sqlitePath")) or DEFAULT_SQLITE_PATH
     service_api_key = _clean_str(raw_cfg.get("serviceApiKey") or os.environ.get("UC7_SERVICE_API_KEY"))
+    stream_token_secret = _clean_str(raw_cfg.get("streamTokenSecret") or os.environ.get("UC7_STREAM_TOKEN_SECRET"))
+
+    raw_stream_ttl = _clean_str(os.environ.get("UC7_STREAM_TOKEN_TTL_SECONDS")) or raw_cfg.get("streamTokenTtlSeconds")
+    try:
+        stream_token_ttl = int(raw_stream_ttl) if raw_stream_ttl not in (None, "") else DEFAULT_STREAM_TOKEN_TTL_SECONDS
+    except (TypeError, ValueError):
+        stream_token_ttl = DEFAULT_STREAM_TOKEN_TTL_SECONDS
+    stream_token_ttl = max(60, min(900, stream_token_ttl))
+
+    stream_public_base = (
+        _clean_str(os.environ.get("UC7_STREAM_TOKEN_PUBLIC_BASE_URL") or raw_cfg.get("streamTokenPublicBaseUrl"))
+        or DEFAULT_STREAM_PUBLIC_BASE_URL
+    ).rstrip("/")
+
+    env_origins = _clean_str(os.environ.get("UC7_ALLOWED_SF_ORIGINS"))
+    if env_origins:
+        raw_origins = [part for part in env_origins.split(",")]
+    elif isinstance(raw_cfg.get("allowedStreamOrigins"), list):
+        raw_origins = list(raw_cfg["allowedStreamOrigins"])
+    else:
+        raw_origins = list(DEFAULT_ALLOWED_SF_ORIGINS)
+    allowed_stream_origins = [
+        _clean_str(item).rstrip("/").lower()
+        for item in raw_origins
+        if _clean_str(item)
+    ]
 
     env_ttl = _clean_str(os.environ.get("UC7_DATA_RETENTION_TTL_SECONDS"))
     if env_ttl:
@@ -694,6 +731,10 @@ def load_uc7_config() -> dict[str, Any]:
         },
         "sqlitePath": sqlite_path,
         "serviceApiKey": service_api_key,
+        "streamTokenSecret": stream_token_secret,
+        "streamTokenTtlSeconds": stream_token_ttl,
+        "streamTokenPublicBaseUrl": stream_public_base,
+        "allowedStreamOrigins": allowed_stream_origins,
         "sessionTtlSeconds": int(raw_cfg.get("sessionTtlSeconds") or 1800),
         "dataRetentionTtlSeconds": retention_ttl,
     }
@@ -9638,8 +9679,118 @@ def _get_header_ci(headers: Any, name: str) -> str:
     return ""
 
 
+def _b64url_encode(raw: bytes) -> str:
+    return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+
+def _b64url_decode(raw: str) -> bytes:
+    pad = "=" * ((4 - len(raw) % 4) % 4)
+    return base64.urlsafe_b64decode(f"{raw}{pad}".encode("ascii"))
+
+
+def _derive_stream_signing_key(cfg: dict[str, Any]) -> bytes:
+    secret = _clean_str(cfg.get("streamTokenSecret") or cfg.get("serviceApiKey"))
+    if not secret:
+        return b""
+    return hmac.new(secret.encode("utf-8"), b"uc7-sf-stream-token-v1", hashlib.sha256).digest()
+
+
+def mint_uc7_stream_token(
+    cfg: dict[str, Any],
+    sf_user: str,
+    org_id: str,
+    now_ts: int | None = None,
+) -> dict[str, Any]:
+    signing_key = _derive_stream_signing_key(cfg)
+    if not signing_key:
+        raise HTTPException(503, "UC7 service auth not configured", headers=_NO_STORE_HEADERS)
+    now = int(time.time() if now_ts is None else now_ts)
+    ttl = max(60, min(900, int(cfg.get("streamTokenTtlSeconds") or DEFAULT_STREAM_TOKEN_TTL_SECONDS)))
+    exp = now + ttl
+    claims = {
+        "ver": 1,
+        "sub": _clean_str(sf_user) or "salesforce",
+        "org_id": _clean_str(org_id),
+        "scope": UC7_STREAM_TOKEN_SCOPE,
+        "iat": now,
+        "exp": exp,
+        "jti": secrets.token_hex(12),
+    }
+    payload_b64 = _b64url_encode(json.dumps(claims, separators=(",", ":"), sort_keys=True).encode("utf-8"))
+    sig = hmac.new(signing_key, payload_b64.encode("ascii"), hashlib.sha256).digest()
+    token = f"{UC7_STREAM_TOKEN_PREFIX}{payload_b64}.{_b64url_encode(sig)}"
+    return {
+        "token": token,
+        "expiresAt": exp,
+        "ttlSeconds": ttl,
+        "scope": UC7_STREAM_TOKEN_SCOPE,
+        "ociBaseUrl": _clean_str(cfg.get("streamTokenPublicBaseUrl") or DEFAULT_STREAM_PUBLIC_BASE_URL).rstrip("/"),
+    }
+
+
+def _check_stream_rate_limit(bucket_key: str, now_ts: float) -> None:
+    cutoff = now_ts - 60.0
+    with _STREAM_RATE_LOCK:
+        stamps = [ts for ts in _STREAM_RATE_BUCKETS.get(bucket_key, []) if ts > cutoff]
+        if len(stamps) >= UC7_STREAM_RATE_LIMIT_MAX:
+            _STREAM_RATE_BUCKETS[bucket_key] = stamps
+            raise HTTPException(429, "UC7 stream rate limit exceeded", headers=_NO_STORE_HEADERS)
+        stamps.append(now_ts)
+        _STREAM_RATE_BUCKETS[bucket_key] = stamps
+
+
+def verify_uc7_stream_token(
+    token: str,
+    cfg: dict[str, Any],
+    origin: str = "",
+    now_ts: float | None = None,
+) -> dict[str, Any]:
+    signing_key = _derive_stream_signing_key(cfg)
+    if not signing_key or not token.startswith(UC7_STREAM_TOKEN_PREFIX):
+        raise HTTPException(401, "Invalid UC7 stream token", headers=_NO_STORE_HEADERS)
+    body = token[len(UC7_STREAM_TOKEN_PREFIX):]
+    parts = body.split(".")
+    if len(parts) != 2 or not parts[0] or not parts[1]:
+        raise HTTPException(401, "Invalid UC7 stream token format", headers=_NO_STORE_HEADERS)
+    payload_b64, sig_b64 = parts
+    expected_sig = _b64url_encode(hmac.new(signing_key, payload_b64.encode("ascii"), hashlib.sha256).digest())
+    if not hmac.compare_digest(sig_b64, expected_sig):
+        raise HTTPException(401, "Invalid UC7 stream token signature", headers=_NO_STORE_HEADERS)
+    try:
+        claims = json.loads(_b64url_decode(payload_b64).decode("utf-8"))
+    except Exception as exc:
+        raise HTTPException(401, "Malformed UC7 stream token payload", headers=_NO_STORE_HEADERS) from exc
+    if not isinstance(claims, dict):
+        raise HTTPException(401, "Malformed UC7 stream token claims", headers=_NO_STORE_HEADERS)
+    if claims.get("ver") != 1 or claims.get("scope") != UC7_STREAM_TOKEN_SCOPE:
+        raise HTTPException(401, "Invalid UC7 stream token scope", headers=_NO_STORE_HEADERS)
+    now = time.time() if now_ts is None else float(now_ts)
+    try:
+        exp = float(claims.get("exp") or 0)
+    except (TypeError, ValueError) as exc:
+        raise HTTPException(401, "Invalid UC7 stream token expiry", headers=_NO_STORE_HEADERS) from exc
+    if exp <= now:
+        raise HTTPException(401, "Expired UC7 stream token", headers=_NO_STORE_HEADERS)
+
+    clean_origin = _clean_str(origin).rstrip("/").lower()
+    allowed_origins = cfg.get("allowedStreamOrigins") or []
+    if clean_origin and allowed_origins and clean_origin not in allowed_origins:
+        raise HTTPException(403, "Origin not allowed for UC7 stream token", headers=_NO_STORE_HEADERS)
+
+    sub = _clean_str(claims.get("sub")) or "salesforce"
+    org_id = _clean_str(claims.get("org_id"))
+    _check_stream_rate_limit(f"{org_id}:{sub}", now)
+    return {
+        "auth_type": "salesforce_stream_token",
+        "caller": sub,
+        "org_id": org_id,
+        "scope": UC7_STREAM_TOKEN_SCOPE,
+        "jti": _clean_str(claims.get("jti")),
+    }
+
+
 def verify_uc7_caller(request: Request) -> dict[str, Any]:
-    """Authorize either Salesforce Named Credential (X-UC7-Service-Key) or Firebase Bearer user."""
+    """Authorize either Salesforce Named Credential (X-UC7-Service-Key), short-lived SF stream token, or Firebase Bearer user."""
     provided_key = _get_header_ci(request.headers, "X-UC7-Service-Key")
     if provided_key:
         expected_key = load_uc7_config().get("serviceApiKey", "")
@@ -9654,7 +9805,26 @@ def verify_uc7_caller(request: Request) -> dict[str, Any]:
     parts = auth_header.split(None, 1)
     if len(parts) != 2 or parts[0].lower() != "bearer" or not parts[1].strip():
         raise HTTPException(401, "Missing bearer token", headers=_NO_STORE_HEADERS)
-    return verify_uc3_liam_user(parts[1].strip())
+    raw_token = parts[1].strip()
+    if raw_token.startswith(UC7_STREAM_TOKEN_PREFIX):
+        return verify_uc7_stream_token(
+            raw_token,
+            load_uc7_config(),
+            origin=_get_header_ci(request.headers, "Origin"),
+        )
+    return verify_uc3_liam_user(raw_token)
+
+
+@router.post("/uc7/a2ui/auth/stream-token")
+async def uc7_mint_stream_token(request: Request):
+    cfg = load_uc7_config()
+    provided_key = _get_header_ci(request.headers, "X-UC7-Service-Key")
+    expected_key = cfg.get("serviceApiKey", "")
+    if not provided_key or not expected_key or not hmac.compare_digest(provided_key, expected_key):
+        raise HTTPException(401, "Valid X-UC7-Service-Key is required", headers=_NO_STORE_HEADERS)
+    sf_user = _get_header_ci(request.headers, "X-Salesforce-User") or "salesforce"
+    org_id = _get_header_ci(request.headers, "X-Salesforce-Org-Id") or ""
+    return JSONResponse(mint_uc7_stream_token(cfg, sf_user, org_id), status_code=200, headers=_NO_STORE_HEADERS)
 
 
 @router.get("/uc7/a2ui/health")
@@ -9670,6 +9840,7 @@ async def uc7_health():
             "basicCatalogId": BASIC_CATALOG_ID,
             "llmConfigured": bool(cfg["llm"]["apiKey"]),
             "serviceAuthConfigured": bool(cfg.get("serviceApiKey")),
+            "streamTokenSupported": bool(cfg.get("serviceApiKey")),
             "decisionConfigured": bool(cfg["decisionLlm"]["apiKey"]),
             "decisionModel": cfg["decisionLlm"]["model"],
             "slotModel": cfg["decisionLlm"]["slotModel"],
@@ -9686,6 +9857,8 @@ async def uc7_health():
 
 @router.get("/uc7/a2ui/catalog")
 async def uc7_catalog(_user: dict = Depends(verify_uc7_caller)):
+    if _user.get("auth_type") == "salesforce_stream_token":
+        raise HTTPException(403, "Stream token scope is restricted to turn streaming", headers=_NO_STORE_HEADERS)
     cfg = load_uc7_config()
     repo = CatalogRepository(cfg["sqlitePath"])
     items, source = repo.search_lg_products({}, limit=25)

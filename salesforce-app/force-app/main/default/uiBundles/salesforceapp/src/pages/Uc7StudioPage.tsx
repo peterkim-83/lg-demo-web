@@ -2,13 +2,16 @@ import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type
 import { ArrowRight, Briefcase, Building2, CheckCircle2, Cloud, Download, Mail } from 'lucide-react';
 import {
   checkUc7ProxyHealth,
+  clearUc7StreamTokenCache,
   createUc7Opportunity,
   deleteUc7ProxySession,
+  executeUc7LiveTurn,
   fetchUc7CrmContext,
-  sendUc7ProxyTurn,
   type SfAccountSummary,
   type SfOpportunitySummary,
-  type Uc7ProxyHealth
+  type Uc7LiveTransportMode,
+  type Uc7ProxyHealth,
+  type Uc7ProxyTurnResponse
 } from '@/api/uc7ApexProxy';
 import {
   MessageProcessor,
@@ -52,7 +55,28 @@ interface ChatItem {
   role: 'user' | 'assistant';
   text: string;
   badge?: string;
+  isStreaming?: boolean;
 }
+
+interface ResetBackupState {
+  engineSnap: unknown;
+  messages: Record<string, unknown>[];
+  stage: string;
+  surfaceType: string;
+  bannerText: string;
+  bannerMeta: string;
+  chatItems: ChatItem[];
+}
+
+const CUSTOM_MEDIA_TAGS = new Set([
+  'LG-A2UI-PRODUCT-CARD',
+  'LG-A2UI-COMPARISON-MATRIX',
+  'LG-A2UI-CROSSWALK-SPLIT',
+  'LG-A2UI-UNIT-MIX-MATRIX',
+  'LG-A2UI-RFP-VE-BOARD',
+  'LG-A2UI-SUITE-ELEVATION',
+  'LG-A2UI-PARETO-EXPLORER'
+]);
 
 interface ImageModalState {
   open: boolean;
@@ -171,6 +195,10 @@ function collectSubtreeIds(compMap: Map<string, Record<string, unknown>>, rootId
   }
 }
 
+/**
+ * @deprecated (Phase 2): Once Direct SSE streaming is enabled in Phase 2, blocks arrive
+ * incrementally via `onA2uiMessage` and this client-side wave replay is bypassed.
+ */
 function splitA2uiMessagesIntoWaves(messages: Record<string, unknown>[]): Record<string, unknown>[][] {
   if (!Array.isArray(messages) || !messages.length) return [];
   const createMsgs: Record<string, unknown>[] = [];
@@ -219,9 +247,33 @@ function splitA2uiMessagesIntoWaves(messages: Record<string, unknown>[]): Record
 }
 
 function parseUsdEstimateFromSummary(plainText: string): string {
+  const priorityPatterns = [
+    /Locked Total:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i,
+    /LG Package Net:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i,
+    /Grand Total:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i,
+    /Net Total:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i
+  ];
+  for (const re of priorityPatterns) {
+    const m = plainText.match(re);
+    if (m?.[1]) return m[1].replace(/,/g, '');
+  }
   const match = plainText.match(/\$\s?([0-9][0-9,]*(?:\.[0-9]{1,2})?)/);
   if (!match) return '';
   return match[1].replace(/,/g, '');
+}
+
+function formatDecisionTraceLine(trace: Record<string, unknown>): string {
+  const ans = trace.answers as
+    | {
+        scope_status?: { choice?: string; confidence?: number };
+        primary_category?: { choice?: string; confidence?: number };
+        next_narrowing_axis?: { choice?: string; confidence?: number };
+      }
+    | undefined;
+  if (ans && typeof ans === 'object') {
+    return `[Decision-1] scope=${ans.scope_status?.choice || '?'} (${Math.round((ans.scope_status?.confidence || 0) * 100)}%) · category=${ans.primary_category?.choice || '?'} (${Math.round((ans.primary_category?.confidence || 0) * 100)}%) · axis=${ans.next_narrowing_axis?.choice || '?'} (${Math.round((ans.next_narrowing_axis?.confidence || 0) * 100)}%)`;
+  }
+  return `[Decision-1] scope=${String(trace.scope_status || '-')} · category=${String(trace.primary_category || '-')} · axis=${String(trace.narrowing_axis || '-')}`;
 }
 
 const WELCOME_MSG: ChatItem = {
@@ -245,11 +297,16 @@ export default function Uc7StudioPage() {
   const localEngineRef = useRef<Uc7LocalEngine>(createUc7LocalEngine());
   const liveSessionIdRef = useRef<string>('');
   const latestComponentsRef = useRef<Map<string, Record<string, unknown>>>(new Map());
-  const inboundMessagesRef = useRef<Record<string, unknown>[]>([]);
-  const actionLogsRef = useRef<Record<string, unknown>[]>([]);
+  const lastTurnMessagesRef = useRef<Record<string, unknown>[]>([]);
   const busyRef = useRef(false);
+  const resetConfirmTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const undoResetTimerRef = useRef<ReturnType<typeof setTimeout> | null>(null);
+  const resetBackupRef = useRef<ResetBackupState | null>(null);
 
   const [busy, setBusy] = useState(false);
+  const [pendingHydration, setPendingHydration] = useState(false);
+  const [resetConfirmPending, setResetConfirmPending] = useState(false);
+  const [undoAvailable, setUndoAvailable] = useState(false);
   const [engineMode, setEngineMode] = useState<'live' | 'local'>('local');
   const [proxyHealth, setProxyHealth] = useState<Uc7ProxyHealth | null>(null);
   const [crmAccounts, setCrmAccounts] = useState<SfAccountSummary[]>([]);
@@ -277,7 +334,9 @@ export default function Uc7StudioPage() {
   const [inspectorOpen, setInspectorOpen] = useState(false);
   const [inspectorTab, setInspectorTab] = useState<'stream' | 'messages' | 'model' | 'actions'>('stream');
   const [liveStreamLines, setLiveStreamLines] = useState<string[]>([]);
-  const [inspectorTick, setInspectorTick] = useState(0);
+  const [inboundMessages, setInboundMessages] = useState<Record<string, unknown>[]>([]);
+  const [actionLogs, setActionLogs] = useState<Record<string, unknown>[]>([]);
+  const [dataModelSnapshot, setDataModelSnapshot] = useState<unknown>({});
   const [imageModal, setImageModal] = useState<ImageModalState>({ open: false, src: '', alt: '', caption: '' });
 
   const autoResizeChatInput = useCallback(() => {
@@ -293,7 +352,7 @@ export default function Uc7StudioPage() {
   const applyA2uiMessages = useCallback((messages: Record<string, unknown>[]) => {
     const processor = processorRef.current;
     if (!processor || !Array.isArray(messages) || !messages.length) return;
-    inboundMessagesRef.current = [...inboundMessagesRef.current, ...messages].slice(-120);
+    setInboundMessages((prev) => [...prev, ...messages].slice(-120));
     for (const msg of messages) {
       if (!msg || typeof msg !== 'object') continue;
       if ('deleteSurface' in msg || 'createSurface' in msg) {
@@ -327,19 +386,40 @@ export default function Uc7StudioPage() {
       activeSurfaceRef.current = liveSurf;
       surfaceElRef.current.surface = liveSurf;
     }
-    setInspectorTick((n) => n + 1);
+    setDataModelSnapshot(liveSurf?.dataModel?.get('/') ?? {});
+  }, []);
+
+  const clearResetPending = useCallback(() => {
+    if (resetConfirmTimerRef.current) {
+      clearTimeout(resetConfirmTimerRef.current);
+      resetConfirmTimerRef.current = null;
+    }
+    setResetConfirmPending(false);
+  }, []);
+
+  const clearUndoBackup = useCallback(() => {
+    if (undoResetTimerRef.current) {
+      clearTimeout(undoResetTimerRef.current);
+      undoResetTimerRef.current = null;
+    }
+    resetBackupRef.current = null;
+    setUndoAvailable(false);
   }, []);
 
   const renderConciergeHome = useCallback((statusText: string) => {
     latestComponentsRef.current.clear();
-    inboundMessagesRef.current = [];
-    actionLogsRef.current = [];
+    lastTurnMessagesRef.current = [];
+    setInboundMessages([]);
+    setActionLogs([]);
+    setDataModelSnapshot({});
     setLiveStreamLines([]);
     setChatItems([WELCOME_MSG]);
     setStage('concierge');
     setSurfaceType('Concierge');
     const conciergeMsgs = buildUc7ConciergeSurface();
+    lastTurnMessagesRef.current = [...conciergeMsgs];
     applyA2uiMessages(conciergeMsgs);
+    setPendingHydration(false);
     setStreamBannerText('Interactive LG B2B workspace ready');
     setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
     setIsStreaming(false);
@@ -371,7 +451,11 @@ export default function Uc7StudioPage() {
           const compCount = health.counts?.competitor_refs ?? 195;
           const decModel = health.decisionModel || 'Decision-1';
           setStatusIsError(false);
-          setStatusLine(`Apex Proxy · OCI Live (${lgCount} LG / ${compCount} Comp · ${decModel})`);
+          setStatusLine(
+            health.streamTokenSupported
+              ? `Direct SSE Ready (${lgCount} LG / ${compCount} Comp · ${decModel})`
+              : `Apex Proxy · OCI Live (${lgCount} LG / ${compCount} Comp · ${decModel})`
+          );
         }
       }
       if (crm) {
@@ -396,13 +480,19 @@ export default function Uc7StudioPage() {
     busyRef.current = true;
     setBusy(true);
     setStatusIsError(false);
+    clearResetPending();
+    clearUndoBackup();
     if (userEcho) {
       setChatItems((prev) => [...prev, { id: `u_${Date.now()}_${Math.random()}`, role: 'user', text: userEcho }]);
     }
     setLiveStreamLines([]);
     setIsStreaming(true);
-    setStreamBannerText(engineMode === 'live' ? 'Routing via Salesforce Named Credential...' : 'Composing adaptive A2UI blocks...');
+    setStreamBannerText(engineMode === 'live' ? 'Connecting Direct SSE via Salesforce Stream Token...' : 'Composing adaptive A2UI blocks...');
     setStreamBannerMeta('0 blocks');
+
+    let streamingMsgId: string | null = null;
+    let replyRendered = false;
+    let liveTransport: Uc7LiveTransportMode = 'apex-sync';
 
     try {
       const crmPayload = selectedAccount
@@ -422,17 +512,98 @@ export default function Uc7StudioPage() {
         reply: string;
         a2ui_messages: Record<string, unknown>[];
         decisionTrace?: Record<string, unknown>;
+        timingsMs?: Record<string, number>;
+        streamedIncrementally?: boolean;
       };
 
       if (engineMode === 'live') {
-        const proxyRes = await sendUc7ProxyTurn({
-          session_id: liveSessionIdRef.current || undefined,
-          message,
-          action,
-          reasoning_effort: 'low',
-          stream: false,
-          crm_context: crmPayload
-        });
+        setPendingHydration(true);
+        lastTurnMessagesRef.current = [];
+        let streamedMeta: Uc7ProxyTurnResponse | null = null;
+
+        const execResult = await executeUc7LiveTurn(
+          {
+            session_id: liveSessionIdRef.current || undefined,
+            message,
+            action,
+            reasoning_effort: 'none',
+            stream: false,
+            crm_context: crmPayload
+          },
+          {
+            onStatus: (evData) => {
+              if (evData.message) {
+                setStatusLine(evData.message);
+                setStreamBannerText(evData.message);
+                setLiveStreamLines((prev) => [...prev.slice(-150), `[status] ${evData.message}`]);
+              }
+              if (evData.stage) setStage(evData.stage);
+              if (evData.surfaceType) setSurfaceType(evData.surfaceType);
+            },
+            onStreamProgress: (evData) => {
+              const chars = Number(evData.chars || 0);
+              setStreamBannerText(evData.message || 'Generating UI components...');
+              setStreamBannerMeta(chars > 0 ? `${chars} chars` : 'streaming');
+            },
+            onStreamBlock: (evData) => {
+              if (typeof evData.surfaceType === 'string' && evData.surfaceType && evData.surfaceType !== 'Concierge') {
+                setSurfaceType(evData.surfaceType);
+              }
+              if (evData.kind === 'scaffold') {
+                setLiveStreamLines((prev) => [
+                  ...prev.slice(-150),
+                  `[Phase 1A Scaffold] template=${String(evData.template || '')} widget=${String(evData.widget || 'NONE')}${evData.decision_ms ? ` (${String(evData.decision_ms)}ms)` : ''}`
+                ]);
+              } else if (evData.kind === 'blueprint') {
+                const t = (evData.timings_ms as Record<string, unknown>) || {};
+                setLiveStreamLines((prev) => [
+                  ...prev.slice(-150),
+                  `[Phase 1B Hydrated] blueprint=${String(evData.template || '')} widget=${String(evData.widget || 'NONE')}${t.decision_ms ? ` (decision=${String(t.decision_ms)}ms, slot=${String(t.slot_ms ?? '-')}ms, sqlite=${String(t.sqlite_ms ?? '-')}ms)` : ''}`
+                ]);
+              } else if (evData.component) {
+                const blockLabel = String(evData.id || (evData.blockIndex ? `#${String(evData.blockIndex)}` : 'block'));
+                setLiveStreamLines((prev) => [...prev.slice(-150), `+ ${String(evData.component)}(${blockLabel})`]);
+              }
+            },
+            onChatDelta: (delta) => {
+              if (!delta) return;
+              if (!streamingMsgId) {
+                const nextId = `a_${Date.now()}_${Math.random()}`;
+                streamingMsgId = nextId;
+                setChatItems((prev) => [...prev, { id: nextId, role: 'assistant', text: delta, isStreaming: true }]);
+              } else {
+                const targetId = streamingMsgId;
+                setChatItems((prev) => prev.map((m) => (m.id === targetId ? { ...m, text: `${m.text}${delta}` } : m)));
+              }
+            },
+            onA2uiMessage: (msg) => {
+              setPendingHydration(false);
+              lastTurnMessagesRef.current.push(msg);
+              applyA2uiMessages([msg]);
+              setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
+            },
+            onReply: (evData) => {
+              streamedMeta = evData;
+              if (evData.session_id) liveSessionIdRef.current = evData.session_id;
+              if (evData.stage) setStage(evData.stage);
+              if (evData.surfaceType) setSurfaceType(evData.surfaceType);
+              if (evData.reply && streamingMsgId) {
+                const targetId = streamingMsgId;
+                replyRendered = true;
+                setChatItems((prev) =>
+                  prev.map((m) =>
+                    m.id === targetId
+                      ? { ...m, text: evData.reply, badge: evData.data_source || 'OCI Live FastAPI', isStreaming: false }
+                      : m
+                  )
+                );
+              }
+            }
+          }
+        );
+
+        const proxyRes = streamedMeta || execResult.response;
+        liveTransport = execResult.transport;
         if (proxyRes.session_id) {
           liveSessionIdRef.current = proxyRes.session_id;
         }
@@ -442,7 +613,9 @@ export default function Uc7StudioPage() {
           dataSource: proxyRes.data_source || 'OCI Live FastAPI',
           reply: proxyRes.reply || 'Updated LG B2B workspace.',
           a2ui_messages: Array.isArray(proxyRes.a2ui_messages) ? proxyRes.a2ui_messages : [],
-          decisionTrace: proxyRes.decision_trace
+          decisionTrace: proxyRes.decision_trace,
+          timingsMs: proxyRes.timings_ms,
+          streamedIncrementally: execResult.streamedIncrementally
         };
       } else {
         const eng = localEngineRef.current;
@@ -454,55 +627,74 @@ export default function Uc7StudioPage() {
       setStage(nextStage);
       setSurfaceType(nextSurfaceType);
 
-      const initialStreamLines: string[] = [];
       if (res.decisionTrace) {
-        const dt = res.decisionTrace as {
-          answers?: {
-            scope_status?: { choice?: string; confidence?: number };
-            primary_category?: { choice?: string; confidence?: number };
-            next_narrowing_axis?: { choice?: string; confidence?: number };
-          };
-          scope_status?: string;
-          primary_category?: string;
-          narrowing_axis?: string;
-        };
-        const ans = dt.answers;
-        initialStreamLines.push(
-          ans
-            ? `[Decision-1] scope=${ans.scope_status?.choice || '?'} (${Math.round((ans.scope_status?.confidence || 0) * 100)}%) · category=${ans.primary_category?.choice || '?'} (${Math.round((ans.primary_category?.confidence || 0) * 100)}%) · axis=${ans.next_narrowing_axis?.choice || '?'} (${Math.round((ans.next_narrowing_axis?.confidence || 0) * 100)}%)`
-            : `[Decision-1] scope=${dt.scope_status || '-'} · category=${dt.primary_category || '-'} · axis=${dt.narrowing_axis || '-'}`
-        );
-        setLiveStreamLines(initialStreamLines);
+        const traceLine = formatDecisionTraceLine(res.decisionTrace);
+        if (traceLine) {
+          setLiveStreamLines((prev) => [...prev.slice(-150), traceLine]);
+        }
+      }
+      if (res.timingsMs) {
+        const tm = res.timingsMs;
+        setLiveStreamLines((prev) => [
+          ...prev.slice(-150),
+          `[timings] decision=${tm.decision_ms ?? '-'}ms · slot=${tm.slot_ms ?? '-'}ms · sqlite=${tm.sqlite_ms ?? '-'}ms · commentary=${tm.commentary_ms ?? '-'}ms · total=${tm.total_ms ?? '-'}ms`
+        ]);
       }
 
-      const waves = splitA2uiMessagesIntoWaves(res.a2ui_messages);
-      for (let i = 0; i < waves.length; i += 1) {
-        applyA2uiMessages(waves[i]);
-        const lastComp = Array.from(latestComponentsRef.current.values()).pop();
-        if (lastComp) {
-          setLiveStreamLines((prev) => [
-            ...prev.slice(-150),
-            `[wave ${i + 1}/${waves.length}] ${String(lastComp.component)}(id="${String(lastComp.id)}")`
+      if (!res.streamedIncrementally) {
+        lastTurnMessagesRef.current = Array.isArray(res.a2ui_messages) ? [...res.a2ui_messages] : [];
+        const waves = splitA2uiMessagesIntoWaves(res.a2ui_messages);
+        setPendingHydration(false);
+        for (let i = 0; i < waves.length; i += 1) {
+          applyA2uiMessages(waves[i]);
+          const lastComp = Array.from(latestComponentsRef.current.values()).pop();
+          if (lastComp) {
+            setLiveStreamLines((prev) => [
+              ...prev.slice(-150),
+              `[wave ${i + 1}/${waves.length}] ${String(lastComp.component)}(id="${String(lastComp.id)}")`
+            ]);
+          }
+          setStreamBannerText(`Streaming ${nextSurfaceType}...`);
+          setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
+          setIsStreaming(i < waves.length - 1);
+          if (i < waves.length - 1) {
+            await new Promise((r) => setTimeout(r, 95));
+          }
+        }
+      } else {
+        setPendingHydration(false);
+      }
+
+      if (!replyRendered) {
+        if (streamingMsgId) {
+          const targetId = streamingMsgId;
+          setChatItems((prev) =>
+            prev.map((m) =>
+              m.id === targetId ? { ...m, text: res.reply, badge: res.dataSource, isStreaming: false } : m
+            )
+          );
+        } else {
+          setChatItems((prev) => [
+            ...prev,
+            { id: `a_${Date.now()}_${Math.random()}`, role: 'assistant', text: res.reply, badge: res.dataSource }
           ]);
         }
-        setStreamBannerText(`Streaming ${nextSurfaceType}...`);
-        setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
-        setIsStreaming(i < waves.length - 1);
-        if (i < waves.length - 1) {
-          await new Promise((r) => setTimeout(r, 95));
-        }
       }
-
-      setChatItems((prev) => [
-        ...prev,
-        { id: `a_${Date.now()}_${Math.random()}`, role: 'assistant', text: res.reply, badge: res.dataSource }
-      ]);
-      setStatusLine(engineMode === 'live' ? `Apex Proxy · ${res.dataSource}` : `Local UIBundle · ${res.dataSource}`);
+      setStatusLine(
+        engineMode === 'live'
+          ? (liveTransport === 'direct-sse' ? `Direct SSE · ${res.dataSource}` : `Apex Proxy (Fallback) · ${res.dataSource}`)
+          : `Local UIBundle · ${res.dataSource}`
+      );
       setStreamBannerText(`${nextSurfaceType} · ${res.dataSource}`);
       setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
       setIsStreaming(false);
     } catch (err) {
+      setPendingHydration(false);
       const msg = err instanceof Error ? err.message : 'Request failed';
+      if (streamingMsgId) {
+        const targetId = streamingMsgId;
+        setChatItems((prev) => prev.map((m) => (m.id === targetId ? { ...m, isStreaming: false } : m)));
+      }
       setChatItems((prev) => [
         ...prev,
         {
@@ -522,7 +714,7 @@ export default function Uc7StudioPage() {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [applyA2uiMessages, engineMode, selectedAccount]);
+  }, [applyA2uiMessages, clearResetPending, clearUndoBackup, engineMode, selectedAccount]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -547,7 +739,9 @@ export default function Uc7StudioPage() {
   }, []);
 
   const handleTurnRef = useRef(handleTurn);
-  handleTurnRef.current = handleTurn;
+  useEffect(() => {
+    handleTurnRef.current = handleTurn;
+  }, [handleTurn]);
 
   useEffect(() => {
     void refreshStage2Context(true);
@@ -582,8 +776,7 @@ export default function Uc7StudioPage() {
 
     const onCustomAction = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, unknown>>).detail || {};
-      actionLogsRef.current = [{ timestamp: new Date().toISOString(), ...detail }, ...actionLogsRef.current].slice(0, 25);
-      setInspectorTick((n) => n + 1);
+      setActionLogs((prev) => [{ timestamp: new Date().toISOString(), ...detail }, ...prev].slice(0, 25));
       if (typeof detail.prompt === 'string' && detail.prompt) {
         void handleTurnRef.current({ message: detail.prompt, userEcho: detail.prompt });
         return;
@@ -608,9 +801,59 @@ export default function Uc7StudioPage() {
       });
     };
 
+    const onHostImageClick = (ev: Event) => {
+      const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+      const insideCustomMedia = path.some((node) => {
+        const tag = (node as { tagName?: string } | null)?.tagName;
+        return Boolean(tag && CUSTOM_MEDIA_TAGS.has(tag));
+      });
+      if (insideCustomMedia) return;
+      const imgEl = path.find((node) => (node as { tagName?: string } | null)?.tagName === 'IMG') as
+        | HTMLImageElement
+        | undefined;
+      const imgSrc = imgEl?.currentSrc || imgEl?.src || '';
+      if (imgEl && /^(https:\/\/|data:image\/)/i.test(imgSrc)) {
+        setImageModal({
+          open: true,
+          src: imgSrc,
+          alt: imgEl.alt || 'Product image',
+          caption: imgEl.alt || 'LG Commercial Appliance'
+        });
+      }
+    };
+
+    const revealAndCheckSurfaceFormValidation = () => {
+      document.dispatchEvent(new CustomEvent('uc7-form-submit-attempt'));
+      const invalidFields: HTMLElement[] = [];
+      const walkShadow = (root: ParentNode | null) => {
+        if (!root?.querySelectorAll) return;
+        for (const el of root.querySelectorAll('*')) {
+          if (el.tagName === 'LG-A2UI-TEXTFIELD') {
+            const ctrl = (el as unknown as { controller?: { props?: { isValid?: boolean } } }).controller;
+            if (ctrl?.props?.isValid === false) {
+              invalidFields.push(el as HTMLElement);
+            }
+          }
+          if ((el as HTMLElement).shadowRoot) {
+            walkShadow((el as HTMLElement).shadowRoot);
+          }
+        }
+      };
+      walkShadow(host);
+      if (invalidFields.length > 0) {
+        const firstInput = invalidFields[0].shadowRoot?.querySelector('input, textarea') as HTMLElement | null;
+        firstInput?.focus?.();
+        setStatusIsError(true);
+        setStatusLine('Please complete the required consultation fields highlighted below.');
+        return false;
+      }
+      return true;
+    };
+
     host.addEventListener('context-request', onContextRequest);
     host.addEventListener('uc7-custom-action', onCustomAction);
     host.addEventListener('uc7-image-zoom', onImageZoom);
+    host.addEventListener('click', onHostImageClick);
 
     const surfaceEl = document.createElement('a2ui-surface') as HTMLElement & { surface?: A2uiSurfaceModel };
     surfaceEl.className = 'uc7-a2ui-surface a2ui-light';
@@ -620,10 +863,10 @@ export default function Uc7StudioPage() {
     const processor = new MessageProcessor(
       [lgB2bCatalog, basicCatalog],
       async (actionPayload) => {
-        actionLogsRef.current = [{ timestamp: new Date().toISOString(), ...actionPayload }, ...actionLogsRef.current].slice(0, 25);
-        setInspectorTick((n) => n + 1);
+        setActionLogs((prev) => [{ timestamp: new Date().toISOString(), ...actionPayload }, ...prev].slice(0, 25));
         const name = String(actionPayload.name || '');
         if (!name || name === 'noop_preview') return;
+        if (name === 'submit_booking' && !revealAndCheckSurfaceFormValidation()) return;
         await handleTurnRef.current({
           action: { name, surfaceId: UC7_SURFACE_ID, context: (actionPayload.context as Record<string, unknown>) || {} },
           userEcho: `[Action] ${name}`
@@ -667,23 +910,24 @@ export default function Uc7StudioPage() {
       host.removeEventListener('context-request', onContextRequest);
       host.removeEventListener('uc7-custom-action', onCustomAction);
       host.removeEventListener('uc7-image-zoom', onImageZoom);
+      host.removeEventListener('click', onHostImageClick);
+      clearResetPending();
+      clearUndoBackup();
     };
-  }, [renderConciergeHome]);
+  }, [clearResetPending, clearUndoBackup, renderConciergeHome]);
 
   const inspectorOutput = useMemo(() => {
-    void inspectorTick;
     if (inspectorTab === 'stream') {
       return liveStreamLines.length ? liveStreamLines.join('\n') : 'Waiting for A2UI stream...';
     }
     if (inspectorTab === 'messages') {
-      return JSON.stringify(inboundMessagesRef.current, null, 2);
+      return JSON.stringify(inboundMessages, null, 2);
     }
     if (inspectorTab === 'model') {
-      const surf = processorRef.current?.model?.getSurface(UC7_SURFACE_ID) || activeSurfaceRef.current;
-      return JSON.stringify(surf?.dataModel?.get('/') ?? {}, null, 2);
+      return JSON.stringify(dataModelSnapshot ?? {}, null, 2);
     }
-    return JSON.stringify(actionLogsRef.current, null, 2);
-  }, [inspectorTab, liveStreamLines, inspectorTick]);
+    return JSON.stringify(actionLogs, null, 2);
+  }, [actionLogs, dataModelSnapshot, inboundMessages, inspectorTab, liveStreamLines]);
 
   const getLiveSnapshot = () => {
     const surf = processorRef.current?.model?.getSurface(UC7_SURFACE_ID) || activeSurfaceRef.current;
@@ -755,8 +999,36 @@ export default function Uc7StudioPage() {
   };
 
   const handleReset = () => {
+    const hasUnsavedWork = (stage && stage !== 'concierge') || latestComponentsRef.current.size > 4;
+    if (hasUnsavedWork && !resetConfirmPending) {
+      setResetConfirmPending(true);
+      setStatusIsError(false);
+      setStatusLine('Click Reset again within 4s to clear active quote/BOM.');
+      if (resetConfirmTimerRef.current) clearTimeout(resetConfirmTimerRef.current);
+      resetConfirmTimerRef.current = setTimeout(() => {
+        resetConfirmTimerRef.current = null;
+        setResetConfirmPending(false);
+      }, 4000);
+      return;
+    }
+    clearResetPending();
+
+    const backup: ResetBackupState | null =
+      engineMode === 'local' && stage !== 'concierge' && lastTurnMessagesRef.current.length
+        ? {
+            engineSnap: localEngineRef.current.snapshot?.() ?? null,
+            messages: [...lastTurnMessagesRef.current],
+            stage,
+            surfaceType,
+            bannerText: streamBannerText,
+            bannerMeta: streamBannerMeta,
+            chatItems: [...chatItems]
+          }
+        : null;
+
     setInputText('');
     requestAnimationFrame(autoResizeChatInput);
+    clearUc7StreamTokenCache();
     if (liveSessionIdRef.current) {
       const oldSession = liveSessionIdRef.current;
       liveSessionIdRef.current = '';
@@ -764,6 +1036,39 @@ export default function Uc7StudioPage() {
     }
     localEngineRef.current.handleAction({ name: 'reset_workspace', surfaceId: UC7_SURFACE_ID, context: {} });
     renderConciergeHome('Workspace reset · Concierge ready');
+
+    if (backup) {
+      resetBackupRef.current = backup;
+      setUndoAvailable(true);
+      if (undoResetTimerRef.current) clearTimeout(undoResetTimerRef.current);
+      undoResetTimerRef.current = setTimeout(() => {
+        if (resetBackupRef.current === backup) {
+          resetBackupRef.current = null;
+          undoResetTimerRef.current = null;
+          setUndoAvailable(false);
+        }
+      }, 10000);
+    }
+  };
+
+  const handleUndoReset = () => {
+    const restore = resetBackupRef.current;
+    if (!restore) return;
+    clearUndoBackup();
+    if (restore.engineSnap && localEngineRef.current.restore) {
+      localEngineRef.current.restore(restore.engineSnap);
+    }
+    latestComponentsRef.current.clear();
+    setInboundMessages([]);
+    lastTurnMessagesRef.current = [...restore.messages];
+    applyA2uiMessages(restore.messages);
+    setChatItems(restore.chatItems);
+    setStage(restore.stage);
+    setSurfaceType(restore.surfaceType);
+    setStreamBannerText(restore.bannerText);
+    setStreamBannerMeta(restore.bannerMeta);
+    setStatusIsError(false);
+    setStatusLine('Restored previous workspace.');
   };
 
   const openSaveOpportunityModal = () => {
@@ -931,7 +1236,10 @@ export default function Uc7StudioPage() {
           <div className="uc7-chat-scroll" ref={chatScrollRef}>
             <div className="uc7-chat-feed" aria-live="polite">
               {chatItems.map((item) => (
-                <div key={item.id} className={`uc7-msg uc7-msg-${item.role}`}>
+                <div
+                  key={item.id}
+                  className={`uc7-msg uc7-msg-${item.role}${item.isStreaming ? ' is-streaming-chat' : ''}`}
+                >
                   {item.badge && item.role === 'assistant' && <span className="uc7-msg-badge">{item.badge}</span>}
                   <div className="uc7-msg-bubble">
                     <p>{item.text}</p>
@@ -987,15 +1295,26 @@ export default function Uc7StudioPage() {
               </button>
               <button
                 type="button"
-                className="uc7-reset-btn"
+                className={`uc7-reset-btn${resetConfirmPending ? ' is-confirm-pending' : ''}`}
                 onClick={handleReset}
-                aria-label="Reset conversation"
-                title="Reset conversation"
+                aria-label={resetConfirmPending ? 'Confirm workspace reset' : 'Reset conversation'}
+                title={
+                  resetConfirmPending
+                    ? 'Click Reset again within 4s to clear active workspace'
+                    : 'Reset conversation'
+                }
               >
                 ↻
               </button>
             </form>
-            <p className={`uc7-status-line${statusIsError ? ' is-error' : ''}`}>{statusLine}</p>
+            <div className="uc7-status-row">
+              <p className={`uc7-status-line${statusIsError ? ' is-error' : ''}`}>{statusLine}</p>
+              {undoAvailable && (
+                <button type="button" className="uc7-undo-reset-btn" onClick={handleUndoReset}>
+                  Undo Reset
+                </button>
+              )}
+            </div>
           </div>
         </aside>
 
@@ -1022,7 +1341,10 @@ export default function Uc7StudioPage() {
           <div className={`uc7-canvas-stage${inspectorOpen ? ' has-drawer' : ''}`}>
             <div className="uc7-surface-scroll">
               <div className="uc7-surface-inner">
-                <div className="uc7-surface-host a2ui-light" ref={surfaceHostRef} />
+                <div
+                  className={`uc7-surface-host a2ui-light${pendingHydration ? ' is-pending-hydration' : ''}`}
+                  ref={surfaceHostRef}
+                />
 
                 <div className="uc7-output-actions" aria-label="Export Current Workspace">
                   <button
