@@ -345,7 +345,7 @@ test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fol
   assert.match(appJs, /lge-demo-sidebar-collapsed/);
   assert.match(styleCss.slice(0, styleCss.indexOf('#view-uc6 {')), /#sidebar\.is-collapsed\s*\{\s*width:\s*64px;/);
   assert.match(uc7Css, /color-scheme:\s*light;/);
-  assert.match(uc7Css, /--a2ui-color-on-surface:\s*#0f172a;/i);
+  assert.match(uc7Css, /--a2ui-color-on-surface:\s*#141619;/i);
   assert.match(uc7Css, /tabular-nums/);
   assert.match(uc7Css, /body\.uc7-active #main-content/);
   assert.match(uc7Css, /#view-uc7\s+a2ui-surface\s+a2ui-basic-column/);
@@ -388,7 +388,7 @@ test('UC7 thumbnail images support clickable 50% viewport zoom lightbox', async 
   assert.match(html, /id="uc7-imageModalImg"/);
   assert.match(html, /id="uc7-imageModalCloseBtn"/);
   assert.match(uc7Css, /width:\s*50vw;/);
-  assert.match(uc7Css, /height:\s*50vh;/);
+  assert.match(uc7Css, /height:\s*min\(50vh,\s*520px\);/);
   assert.match(uc7Css, /cursor:\s*zoom-in;/);
   assert.match(catSrc, /new CustomEvent\('uc7-image-zoom'/);
   assert.match(demoSrc, /addEventListener\('uc7-image-zoom'/);
@@ -528,7 +528,7 @@ test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream
   assert.match(css, /#view-uc7\.is-inspector-open\s*\{[\s\S]*?--uc7-chat-width:\s*304px;/);
   assert.match(css, /--uc7-canvas-max-width:\s*1380px/);
   assert.match(css, /body\.uc7-active #sidebar\s*\{[\s\S]*?width:\s*64px;/);
-  assert.match(css, /body\.uc7-active #sidebar:hover/);
+  assert.match(css, /body\.uc7-active #sidebar:not\(\.uc7-rail-dismissed\):hover/);
   assert.match(demoSrc, /let initialAdminFolded = true;/);
   assert.match(demoSrc, /autoResizeChatInput/);
   assert.match(demoSrc, /uc7-empty-starters/);
@@ -912,4 +912,63 @@ test('UC7 Wave 2 Industrial Monograph & F11–F20 fixes pass validation and inva
   assert.match(demoSrc, /lastTurnMessages/);
   assert.match(demoSrc, /confirmPending/);
   assert.match(demoSrc, /uc7-undoResetBtn/);
+});
+
+test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal focus restore, and Monograph export integrity', async () => {
+  const [cssSrc, htmlSrc, demoSrc, catSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
+  ]);
+
+  // 1. Host CSS & rail controller
+  assert.match(cssSrc, /uc7-rail-dismissed/);
+  assert.match(cssSrc, /prefers-reduced-motion:\s*reduce/);
+  assert.match(cssSrc, /scrollbar-gutter:\s*stable/);
+  assert.match(cssSrc, /--uc7-control-border:\s*#87837A/);
+  assert.match(cssSrc, /max-height:\s*calc\(100vh - 36px\)/);
+
+  // 2. Host HTML & Demo controller modal focus restore
+  assert.match(htmlSrc, /id="uc7-chatInput"[^>]*aria-label=/);
+  assert.match(demoSrc, /getDeepActiveElement/);
+  assert.match(demoSrc, /LG-A2UI-RFP-VE-BOARD/);
+  assert.match(demoSrc, /syncUc7RailOnBodyChange/);
+
+  // 3. Shadow-DOM compact sticky dock & ARIA calendar trigger
+  assert.match(catSrc, /@media \(max-height:\s*780px\)/);
+  assert.match(catSrc, /aria-haspopup="dialog"/);
+  assert.match(catSrc, /prefers-reduced-motion:\s*reduce/);
+
+  // 4. Concierge + all 14 preset exports free of cool-slate / legacy fonts / broken SVG <img>
+  const engine = createUc7LocalEngine();
+  const conciergeMsgs = buildUc7ConciergeSurface();
+  const conciergeComps = conciergeMsgs.find((m) => m.updateComponents)?.updateComponents?.components || [];
+  const conciergeDm = conciergeMsgs.find((m) => m.updateDataModel)?.updateDataModel?.value || {};
+  const conciergeEmail = compileA2uiSurfaceToEmailHtml({ components: conciergeComps, dataModel: conciergeDm, stage: 'concierge', title: 'Concierge' });
+  assert.equal(conciergeEmail.includes('No active surface content'), false);
+  assert.match(conciergeEmail, /90-Unit Multi-Family Suite BOM/);
+
+  for (const preset of UC7_PRESET_PROMPTS) {
+    const res = engine.handlePrompt(preset.prompt);
+    const comps = res.a2ui_messages.find((m) => m.updateComponents)?.updateComponents?.components || [];
+    const dm = res.a2ui_messages.find((m) => m.updateDataModel)?.updateDataModel?.value || {};
+    const email = compileA2uiSurfaceToEmailHtml({ components: comps, dataModel: dm, stage: res.stage, title: preset.id });
+    const quick = buildStandaloneQuickPageHtml({ components: comps, dataModel: dm, stage: res.stage, title: preset.id });
+    assert.equal(/#0f172a|#334155|#64748b|#e2e8f0|#f8fafc/i.test(email + quick), false, `${preset.id} leaked cool-slate hex`);
+    assert.equal(/\b(Plus Jakarta Sans|Inter|Arial)\b/i.test(email + quick), false, `${preset.id} leaked legacy font`);
+    assert.equal(/<img[^>]+data:image\/svg\+xml/i.test(email), false, `${preset.id} emitted SVG data URL inside <img>`);
+  }
+
+  // 5. Preset 10 deferred TextField validation on blur/submit only
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  const tfDef = lgB2bCatalog.components.get('TextField');
+  assert.equal(tfDef.tagName, 'lg-a2ui-textfield');
+  assert.match(catSrc, /class LgDeferredTextField/);
+  assert.match(catSrc, /uc7-form-submit-attempt/);
+  assert.match(catSrc, /@blur=/);
+  assert.match(demoSrc, /revealAndCheckSurfaceFormValidation/);
+  const bookingPrompt = UC7_PRESET_PROMPTS.find((p) => p.id === 'booking')?.prompt;
+  const bookTurn = engine.handlePrompt(bookingPrompt);
+  assertValidWithRealProcessor(MessageProcessor, [lgB2bCatalog, basicCatalog], STRICT_VALIDATION, bookTurn.a2ui_messages, 'booking-deferred-tf');
 });

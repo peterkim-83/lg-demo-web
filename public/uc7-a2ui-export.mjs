@@ -240,7 +240,7 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     if (!contentHtml) return '';
     return (
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" ` +
-      `style="width:100%;background:#fef6ec;border:1px solid #f5d0a9;border-radius:8px;margin:6px 0;">` +
+      `style="width:100%;background:#fef6ec;border:1px solid #f6cca3;border-radius:8px;margin:6px 0;">` +
       `<tr><td style="padding:10px 12px;font-size:13px;color:#b45309;">${contentHtml}</td></tr></table>`
     );
   }
@@ -266,8 +266,8 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     const label = escapeHtml(resolveA2uiExpression(comp.label, dataModel, itemCtx) || type);
     const value = formatReadOnlyValue(resolveA2uiExpression(comp.value, dataModel, itemCtx));
     return (
-      `<div style="font-size:12px;line-height:1.5;color:#334155;padding:3px 0;">` +
-      `<strong style="color:#0f172a;">${label}:</strong> ${escapeHtml(value)}</div>`
+      `<div style="font-size:12px;line-height:1.5;color:#3e434d;padding:3px 0;">` +
+      `<strong style="color:#141619;">${label}:</strong> ${escapeHtml(value)}</div>`
     );
   }
 
@@ -331,6 +331,23 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     return badges ? `<div style="margin:4px 0;">${badges}</div>` : '';
   }
 
+  if (type === 'InteractivePromptGrid') {
+    const items = Array.isArray(comp.items) ? comp.items : [];
+    if (!items.length) return '';
+    const hdr = comp.title ? `<div style="font-size:14px;font-weight:600;color:#141619;margin-bottom:2px;">${escapeHtml(comp.title)}</div>` : '';
+    const sub = comp.subtitle ? `<div style="font-size:12px;color:#5c626e;margin-bottom:8px;">${escapeHtml(comp.subtitle)}</div>` : '';
+    const rowsHtml = items.map((it) => {
+      const badge = it?.badge
+        ? `<span style="display:inline-block;padding:2px 7px;border:1px solid #d6d4ce;border-radius:4px;font-size:12px;font-weight:600;color:#3e434d;background:#efece6;">${escapeHtml(it.badge)}</span>`
+        : '';
+      const desc = it?.description
+        ? `<div style="font-size:12px;color:#5c626e;margin-top:2px;">${escapeHtml(it.description)}</div>`
+        : '';
+      return `<tr><td style="padding:8px 4px;border-bottom:1px solid #e5e3dc;vertical-align:top;"><div style="font-size:13px;font-weight:600;color:#141619;">${escapeHtml(it?.title || '')}</div>${desc}</td><td align="right" style="padding:8px 4px;border-bottom:1px solid #e5e3dc;vertical-align:top;white-space:nowrap;">${badge}</td></tr>`;
+    }).join('');
+    return `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;"><tr><td style="padding:14px 16px;">${hdr}${sub}<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="border-top:1px solid #d6d4ce;">${rowsHtml}</table></td></tr></table>`;
+  }
+
   if (type === 'CrosswalkSplitCard') {
     const c = comp.competitor || {};
     const l = comp.lgProduct || {};
@@ -384,12 +401,12 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
 
   if (type === 'ComplianceCallout') {
     const toneStyles = comp.tone === 'positive'
-      ? { bg: '#edf7f3', border: '#b7e4d3' }
+      ? { bg: '#edf7f3', border: '#9cd7c3' }
       : (comp.tone === 'warning'
-        ? { bg: '#fef6ec', border: '#f5d0a9' }
+        ? { bg: '#fef6ec', border: '#f6cca3' }
         : (comp.tone === 'crimson'
-          ? { bg: '#fdf2f4', border: '#f5c2ce' }
-          : { bg: '#eff4ff', border: '#c7d7fe' }));
+          ? { bg: '#fdf2f4', border: '#f5a8bc' }
+          : { bg: '#eff4ff', border: '#aec0f2' }));
     return (
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:${toneStyles.bg};border:1px solid ${toneStyles.border};border-radius:8px;margin-bottom:10px;">` +
       `<tr><td style="padding:11px 16px;">` +
@@ -588,6 +605,13 @@ function renderPlainNode(compId, compMap, dataModel, itemCtx, visited, lines) {
     if (comp.title) lines.push(comp.title);
     for (const m of comp.models || []) lines.push(`- ${m.sku}: ${m.name} (${m.priceLabel || ''})`);
     for (const r of comp.rows || []) lines.push(`  ${r.label}: ${(r.values || []).join(' | ')}`);
+    return;
+  }
+  if (type === 'InteractivePromptGrid') {
+    if (comp.title) lines.push(comp.title);
+    for (const it of comp.items || []) {
+      lines.push(`- ${it?.title || ''}${it?.badge ? ` [${it.badge}]` : ''}${it?.description ? `: ${it.description}` : ''}`);
+    }
     return;
   }
   if (type === 'CrosswalkSplitCard') {

@@ -114,6 +114,14 @@ const SHARED_STYLES = litCss`
       transform: translateY(0);
     }
   }
+  @media (prefers-reduced-motion: reduce) {
+    :host {
+      animation: none;
+    }
+    *, *::before, *::after {
+      transition-duration: 0.01ms;
+    }
+  }
   .mono {
     font-family: 'JetBrains Mono', ui-monospace, monospace;
     font-variant-numeric: tabular-nums;
@@ -134,17 +142,17 @@ const SHARED_STYLES = litCss`
   }
   .badge.crimson {
     background: #FDF2F4;
-    border-color: #F5C2CE;
+    border-color: #F5A8BC;
     color: #A50034;
   }
   .badge.emerald {
     background: #EDF7F3;
-    border-color: #B7E4D3;
+    border-color: #9CD7C3;
     color: #0D6E52;
   }
   .badge.indigo {
     background: #EFF4FF;
-    border-color: #C7D7FE;
+    border-color: #AEC0F2;
     color: #1E40AF;
   }
   .badge.warning {
@@ -167,7 +175,7 @@ const SHARED_STYLES = litCss`
     border: 1px solid #D6D4CE;
     background: #FFFFFF;
     color: #141619;
-    transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
+    transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1);
     white-space: nowrap;
   }
   .btn:hover {
@@ -198,7 +206,7 @@ const SHARED_STYLES = litCss`
     appearance: none;
     height: 30px;
     border-radius: 6px;
-    border: 1px solid #B9B6AE;
+    border: 1px solid #87837A;
     background-color: #FFFFFF;
     background-image: url("data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='12' height='12' viewBox='0 0 24 24' fill='none' stroke='%233E434D' stroke-width='2.2' stroke-linecap='round' stroke-linejoin='round'%3E%3Cpolyline points='6 9 12 15 18 9'/%3E%3C/svg%3E");
     background-repeat: no-repeat;
@@ -209,7 +217,7 @@ const SHARED_STYLES = litCss`
     font-weight: 500;
     padding: 0 26px 0 9px;
     cursor: pointer;
-    transition: border-color 150ms ease-out, background-color 150ms ease-out;
+    transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
   }
   .mono-select:hover {
     border-color: #3E434D;
@@ -413,8 +421,8 @@ class LgKpiStrip extends A2uiLitElement {
         color: #3E434D;
         white-space: nowrap;
       }
-      .delta.positive { background: #EDF7F3; border-color: #B7E4D3; color: #0D6E52; }
-      .delta.accent { background: #FDF2F4; border-color: #F5C2CE; color: #A50034; }
+      .delta.positive { background: #EDF7F3; border-color: #9CD7C3; color: #0D6E52; }
+      .delta.accent { background: #FDF2F4; border-color: #F5A8BC; color: #A50034; }
       .cap {
         font-size: 12px;
         line-height: 17px;
@@ -1336,7 +1344,7 @@ class LgCrosswalkSplitCard extends A2uiLitElement {
       .spec-box.is-advantage,
       .pane.upgrade .spec-box.is-advantage {
         background: #EDF7F3;
-        border-color: #B7E4D3;
+        border-color: #9CD7C3;
       }
       .spec-box.is-advantage .sb-val {
         color: #0D6E52;
@@ -1764,7 +1772,7 @@ class LgClearanceFitDiagram extends A2uiLitElement {
                   <rect x=${cabX + 6} y="66" width=${Math.max(40, cabWidthPx - 12)} height="138" rx="2" fill="#F6F5F2" stroke="#B9B6AE" stroke-dasharray="4 3" stroke-width="0.9"></rect>
                   <text x="340" y="128" text-anchor="middle" fill="#141619" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="700">${`LG ${p.sku || ''}`}</text>
                   <text x="340" y="148" text-anchor="middle" fill="#3E434D" font-family="JetBrains Mono, monospace" font-size="11">${cabDimTxt}</text>
-                  <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FDF2F4' : '#EDF7F3'} stroke=${fitStatus === 'exceed' ? '#F5C2CE' : '#B7E4D3'}></rect>
+                  <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FDF2F4' : '#EDF7F3'} stroke=${fitStatus === 'exceed' ? '#F5A8BC' : '#9CD7C3'}></rect>
                   <text x="79" y="138" text-anchor="middle" fill=${fitStatus === 'exceed' ? '#A50034' : '#0D6E52'} font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${marginTxt}</text>
                   <rect x=${cabX} y="210" width="9" height="96" fill="#FFFFFF" stroke="#1E40AF" stroke-width="1.5"></rect>
                   <path d=${`M ${cabX} 306 A 96 96 0 0 0 ${cabX + 96} 210`} fill="none" stroke="#1E40AF" stroke-dasharray="5 4" stroke-width="1.5"></path>
@@ -1795,7 +1803,7 @@ class LgClearanceFitDiagram extends A2uiLitElement {
                   <rect x=${cabX + 6} y="66" width=${Math.max(40, cabWidthPx - 12)} height="138" rx="2" fill="#F6F5F2" stroke="#B9B6AE" stroke-dasharray="4 3" stroke-width="0.9"></rect>
                   <text x="340" y="128" text-anchor="middle" fill="#141619" font-family="IBM Plex Sans, sans-serif" font-size="13.5" font-weight="700">${`LG ${p.sku || ''}`}</text>
                   <text x="340" y="148" text-anchor="middle" fill="#3E434D" font-family="JetBrains Mono, monospace" font-size="11">${cabDimTxt}</text>
-                  <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FDF2F4' : '#EDF7F3'} stroke=${fitStatus === 'exceed' ? '#F5C2CE' : '#B7E4D3'}></rect>
+                  <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FDF2F4' : '#EDF7F3'} stroke=${fitStatus === 'exceed' ? '#F5A8BC' : '#9CD7C3'}></rect>
                   <text x="79" y="138" text-anchor="middle" fill=${fitStatus === 'exceed' ? '#A50034' : '#0D6E52'} font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${marginTxt}</text>
                   <text x="340" y="234" text-anchor="middle" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">DOOR-SWING CLEARANCE NOT LISTED IN SQLITE — VERIFY SPEC PDF</text>
                   <line x1="570" y1="60" x2="570" y2="210" stroke="#1E40AF" stroke-width="1.5"></line>
@@ -1872,7 +1880,7 @@ class LgTcoBarChart extends A2uiLitElement {
       .swatch {
         width: 11px;
         height: 11px;
-        border-radius: 3px;
+        border-radius: 4px;
         display: inline-block;
       }
       .swatch.primary { background: #A50034; }
@@ -1936,7 +1944,7 @@ class LgTcoBarChart extends A2uiLitElement {
         overflow: hidden;
       }
       .seg.primary { background: #A50034; min-width: 0; }
-      .seg.primary.dim { background: #C24D70; }
+      .seg.primary.dim { background: #C82353; }
       .seg.secondary { background: #1E40AF; min-width: fit-content; flex-shrink: 0; padding: 0 8px; }
       .foot {
         font-size: 12px;
@@ -2012,7 +2020,7 @@ class LgComplianceCallout extends A2uiLitElement {
     litCss`
       .banner {
         background: #EFF4FF;
-        border: 1px solid #C7D7FE;
+        border: 1px solid #AEC0F2;
         border-radius: 8px;
         padding: 11px 16px;
         display: flex;
@@ -2021,9 +2029,9 @@ class LgComplianceCallout extends A2uiLitElement {
         align-items: flex-start;
         gap: 12px;
       }
-      .banner.positive { background: #EDF7F3; border-color: #B7E4D3; }
+      .banner.positive { background: #EDF7F3; border-color: #9CD7C3; }
       .banner.warning { background: #FEF6EC; border-color: #F5D0A9; }
-      .banner.crimson { background: #FDF2F4; border-color: #F5C2CE; }
+      .banner.crimson { background: #FDF2F4; border-color: #F5A8BC; }
       .copy {
         flex: 1;
         min-width: 240px;
@@ -2197,7 +2205,7 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
       .swatch-dot {
         width: 12px;
         height: 12px;
-        border-radius: 3px;
+        border-radius: 4px;
         border: 1px solid rgba(20, 22, 25, 0.22);
         flex-shrink: 0;
       }
@@ -2218,6 +2226,7 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         cursor: pointer;
         border-right: 1px solid #E5E3DC;
         white-space: nowrap;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .seg-pill:last-child {
         border-right: none;
@@ -2271,7 +2280,7 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         width: 26px;
         height: 26px;
         border-radius: 6px;
-        border: 1px solid #D6D4CE;
+        border: 1px solid #87837A;
         background: #FFFFFF;
         color: #141619;
         font-size: 12px;
@@ -2281,6 +2290,7 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         align-items: center;
         justify-content: center;
         flex-shrink: 0;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .typ-toggle:hover {
         background: #EFECE6;
@@ -2302,7 +2312,7 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         display: inline-flex;
         align-items: center;
         flex-shrink: 0;
-        border: 1px solid #B9B6AE;
+        border: 1px solid #87837A;
         border-radius: 6px;
         background: #FFFFFF;
         height: 30px;
@@ -2322,6 +2332,7 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .step-btn:hover {
         background: #EFECE6;
@@ -2599,6 +2610,37 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         display: flex;
         flex-wrap: wrap;
         gap: 8px;
+      }
+      @media (max-height: 780px) {
+        .sticky-dock .summary-bar {
+          padding: 7px 14px;
+          gap: 8px;
+        }
+        .sticky-dock .sum-val {
+          font-size: 13px;
+          white-space: nowrap;
+        }
+        .sticky-dock .sum-cap {
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .sticky-dock .actions-bar {
+          padding: 7px 14px;
+          flex-wrap: nowrap;
+          gap: 8px;
+        }
+        .sticky-dock .rebate-note {
+          flex: 1;
+          min-width: 0;
+          white-space: nowrap;
+          overflow: hidden;
+          text-overflow: ellipsis;
+        }
+        .sticky-dock .btn-row {
+          flex-shrink: 0;
+          flex-wrap: nowrap;
+        }
       }
     `
   ];
@@ -3008,7 +3050,7 @@ class LgRfpSubstitutionBoard extends A2uiLitElement {
         display: inline-flex;
         align-items: center;
         max-width: 100%;
-        border: 1px solid #B9B6AE;
+        border: 1px solid #87837A;
         border-radius: 6px;
         background: #FFFFFF;
         height: 28px;
@@ -3027,6 +3069,7 @@ class LgRfpSubstitutionBoard extends A2uiLitElement {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .step-btn:hover { background: #EFECE6; }
       .step-num {
@@ -3187,12 +3230,13 @@ class LgRfpSubstitutionBoard extends A2uiLitElement {
         height: 30px;
         padding: 0 11px;
         border-radius: 6px;
-        border: 1px solid #B9B6AE;
+        border: 1px solid #87837A;
         background: #FFFFFF;
         color: #141619;
         font-size: 12px;
         font-weight: 600;
         cursor: pointer;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .lock-btn:hover {
         background: #EFECE6;
@@ -3666,7 +3710,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
         padding: 3px 9px;
         border-radius: 4px;
         background: #FDF2F4;
-        border: 1px solid #F5C2CE;
+        border: 1px solid #F5A8BC;
         color: #A50034;
         font-family: 'JetBrains Mono', ui-monospace, monospace;
         font-size: 12px;
@@ -3806,8 +3850,8 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
           </div>
           <div class="legend">
             <span class="leg-item"><span class="dot-swatch" style="background:#A50034;"></span>Pareto Optimal</span>
-            <span class="leg-item"><span class="dot-swatch" style="background:#1D4ED8;"></span>Catalog Model</span>
-            <span class="leg-item"><span class="dot-swatch" style="background:transparent;border:2px solid #047857;"></span>ADA</span>
+            <span class="leg-item"><span class="dot-swatch" style="background:#1E40AF;"></span>Catalog Model</span>
+            <span class="leg-item"><span class="dot-swatch" style="background:transparent;border:2px solid #0D6E52;"></span>ADA</span>
           </div>
         </div>
 
@@ -3818,25 +3862,25 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
                 ${yTicks.map((tv) => {
                   const py = mapY(tv);
                   return litSvg`
-                    <line x1=${padL} y1=${py} x2=${W - padR} y2=${py} stroke="#E2E8F0" stroke-width="1"></line>
-                    <text x=${padL - 7} y=${py + 3.5} text-anchor="end" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="9.5">${fmtTick(tv, yAxis.unit)}</text>
+                    <line x1=${padL} y1=${py} x2=${W - padR} y2=${py} stroke="#E5E3DC" stroke-width="1"></line>
+                    <text x=${padL - 7} y=${py + 3.5} text-anchor="end" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="11">${fmtTick(tv, yAxis.unit)}</text>
                   `;
                 })}
                 ${xTicks.map((tv) => {
                   const px = mapX(tv);
                   return litSvg`
-                    <line x1=${px} y1=${padT} x2=${px} y2=${H - padB} stroke="#E2E8F0" stroke-width="1"></line>
-                    <text x=${px} y=${H - padB + 15} text-anchor="middle" fill="#64748B" font-family="JetBrains Mono, monospace" font-size="9.5">${fmtTick(tv, xAxis.unit)}</text>
+                    <line x1=${px} y1=${padT} x2=${px} y2=${H - padB} stroke="#E5E3DC" stroke-width="1"></line>
+                    <text x=${px} y=${H - padB + 15} text-anchor="middle" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="11">${fmtTick(tv, xAxis.unit)}</text>
                   `;
                 })}
 
                 ${targetRect ? litSvg`
-                  <rect x=${targetRect.x} y=${targetRect.y} width=${targetRect.w} height=${targetRect.h} fill="rgba(4, 120, 87, 0.08)" stroke="#047857" stroke-dasharray="4 3" stroke-width="1.2" rx="4"></rect>
-                  <text x=${targetRect.x + 8} y=${targetRect.y + 14} fill="#047857" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">${targetRect.label}</text>
+                  <rect x=${targetRect.x} y=${targetRect.y} width=${targetRect.w} height=${targetRect.h} fill="rgba(13, 110, 82, 0.08)" stroke="#0D6E52" stroke-dasharray="4 3" stroke-width="1.2" rx="4"></rect>
+                  <text x=${targetRect.x + 8} y=${targetRect.y + 14} fill="#0D6E52" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">${targetRect.label}</text>
                 ` : ''}
 
-                <line x1=${padL} y1=${H - padB} x2=${W - padR} y2=${H - padB} stroke="#94A3B8" stroke-width="1.4"></line>
-                <line x1=${padL} y1=${padT} x2=${padL} y2=${H - padB} stroke="#94A3B8" stroke-width="1.4"></line>
+                <line x1=${padL} y1=${H - padB} x2=${W - padR} y2=${H - padB} stroke="#87837A" stroke-width="1.4"></line>
+                <line x1=${padL} y1=${padT} x2=${padL} y2=${H - padB} stroke="#87837A" stroke-width="1.4"></line>
 
                 ${paretoPath ? litSvg`<path d=${paretoPath} fill="none" stroke="#A50034" stroke-dasharray="5 4" stroke-width="1.8"></path>` : ''}
 
@@ -3844,7 +3888,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
                   const cx = mapX(pt.x);
                   const cy = mapY(pt.y);
                   const isActive = pt.sku === activePoint.sku;
-                  const fill = pt.isPareto ? '#A50034' : '#1D4ED8';
+                  const fill = pt.isPareto ? '#A50034' : '#1E40AF';
                   const r = isActive ? 7.5 : (pt.isPareto ? 6.2 : 5);
                   const lblAnchor = cx > W - 110 ? 'end' : 'start';
                   const lblDx = cx > W - 110 ? -9 : 9;
@@ -3863,20 +3907,20 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
                         }
                       }}
                     >
-                      ${isActive ? litSvg`<circle cx=${cx} cy=${cy} r=${r + 5} fill="rgba(165, 0, 52, 0.14)" stroke="#0F172A" stroke-width="1.5"></circle>` : ''}
-                      ${pt.adaCompliant ? litSvg`<circle cx=${cx} cy=${cy} r=${r + 2.8} fill="none" stroke="#047857" stroke-width="1.6"></circle>` : ''}
+                      ${isActive ? litSvg`<circle cx=${cx} cy=${cy} r=${r + 5} fill="rgba(165, 0, 52, 0.14)" stroke="#141619" stroke-width="1.5"></circle>` : ''}
+                      ${pt.adaCompliant ? litSvg`<circle cx=${cx} cy=${cy} r=${r + 2.8} fill="none" stroke="#0D6E52" stroke-width="1.6"></circle>` : ''}
                       <circle cx=${cx} cy=${cy} r=${r} fill=${fill} stroke="#FFFFFF" stroke-width="1.5"></circle>
                       ${(pt.isPareto || isActive) ? litSvg`
-                        <text x=${cx + lblDx} y=${labelOffsetFor(cx, cy)} text-anchor=${lblAnchor} fill="#0F172A" font-family="JetBrains Mono, monospace" font-size="9.5" font-weight="700">${pt.sku}</text>
+                        <text x=${cx + lblDx} y=${labelOffsetFor(cx, cy)} text-anchor=${lblAnchor} fill="#141619" font-family="JetBrains Mono, monospace" font-size="11" font-weight="700">${pt.sku}</text>
                       ` : ''}
                     </g>
                   `;
                 })}
 
-                <text x=${padL + plotW / 2} y=${H - 10} text-anchor="middle" fill="#475569" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
+                <text x=${padL + plotW / 2} y=${H - 10} text-anchor="middle" fill="#3E434D" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
                   ${xAxis.label}${xAxis.lowerIsBetter ? ' (Lower is Better ←)' : ''}
                 </text>
-                <text x="16" y=${padT + plotH / 2} text-anchor="middle" transform=${`rotate(-90 16 ${padT + plotH / 2})`} fill="#475569" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
+                <text x="16" y=${padT + plotH / 2} text-anchor="middle" transform=${`rotate(-90 16 ${padT + plotH / 2})`} fill="#3E434D" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
                   ${yAxis.label}
                 </text>
               </svg>
@@ -4065,7 +4109,7 @@ class LgSuiteElevationBoard extends A2uiLitElement {
       .sw-dot {
         width: 12px;
         height: 12px;
-        border-radius: 3px;
+        border-radius: 4px;
         border: 1px solid rgba(20, 22, 25, 0.22);
         flex-shrink: 0;
       }
@@ -4092,7 +4136,7 @@ class LgSuiteElevationBoard extends A2uiLitElement {
         font-weight: 700;
         color: #1E40AF;
         background: #FFFFFF;
-        border: 1px solid #C7D7FE;
+        border: 1px solid #AEC0F2;
         border-radius: 4px;
         padding: 3px 10px;
         white-space: nowrap;
@@ -4144,7 +4188,7 @@ class LgSuiteElevationBoard extends A2uiLitElement {
         right: 8px;
         top: -21px;
         background: rgba(255, 255, 255, 0.96);
-        border: 1px solid #C7D7FE;
+        border: 1px solid #AEC0F2;
         padding: 1px 7px;
         border-radius: 4px;
         font-family: 'JetBrains Mono', ui-monospace, monospace;
@@ -4297,10 +4341,10 @@ class LgSuiteElevationBoard extends A2uiLitElement {
       .join(' ');
 
     const colorDotHex = (fam) => {
-      if (fam === 'black_stainless') return '#334155';
-      if (fam === 'matte_black' || fam === 'black_glass') return '#0F172A';
-      if (fam === 'white') return '#F8FAFC';
-      return '#CBD5E1';
+      if (fam === 'black_stainless') return '#3E434D';
+      if (fam === 'matte_black' || fam === 'black_glass') return '#141619';
+      if (fam === 'white') return '#F6F5F2';
+      return '#D6D4CE';
     };
 
     return litHtml`
@@ -4326,7 +4370,7 @@ class LgSuiteElevationBoard extends A2uiLitElement {
                   context: { finishFamily: sw.value }
                 })}
               >
-                <span class="sw-dot" style=${`background:${sw.swatchHex || '#CBD5E1'}`}></span>
+                <span class="sw-dot" style=${`background:${sw.swatchHex || '#D6D4CE'}`}></span>
                 <span>${sw.label}</span>
               </button>
             `)}
@@ -4500,7 +4544,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         width: 100%;
         height: 38px;
         padding: 0 38px 0 12px;
-        border: 1px solid #B9B6AE;
+        border: 1px solid #87837A;
         border-radius: 6px;
         background: #F6F5F2;
         color: #141619;
@@ -4509,7 +4553,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         font-size: 13.5px;
         line-height: 20px;
         outline: none;
-        transition: border-color 150ms ease-out, box-shadow 150ms ease-out, background-color 150ms ease-out;
+        transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       input.en-input.time-input {
         width: 112px;
@@ -4581,6 +4625,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         display: inline-flex;
         align-items: center;
         justify-content: center;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .nav-btn:hover {
         background: #EFECE6;
@@ -4610,6 +4655,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         font-size: 12.5px;
         font-weight: 500;
         cursor: pointer;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), border-color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .day:hover:not(:disabled) {
         background: #EFECE6;
@@ -4646,6 +4692,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         cursor: pointer;
         padding: 4px 8px;
         border-radius: 6px;
+        transition: background-color 150ms cubic-bezier(0.2, 0, 0, 1), color 150ms cubic-bezier(0.2, 0, 0, 1);
       }
       .foot-btn:hover {
         background: #EFECE6;
@@ -4682,6 +4729,9 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
       if (this._open && ev.key === 'Escape') {
         this._open = false;
         this.requestUpdate();
+        const calBtn = this.shadowRoot?.querySelector('.cal-btn');
+        const dateInp = this.shadowRoot?.querySelector('.en-input');
+        (calBtn || dateInp)?.focus?.();
       }
     };
   }
@@ -4850,7 +4900,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
                 @change=${(ev) => handleDateCommitOrError(ev.target.value, true)}
                 @blur=${(ev) => handleDateCommitOrError(ev.target.value, true)}
               />
-              <button type="button" class="cal-btn" aria-label="Open calendar" @click=${toggleCalendar}>
+              <button type="button" class="cal-btn" aria-label="Open calendar" aria-haspopup="dialog" aria-expanded=${this._open ? 'true' : 'false'} @click=${toggleCalendar}>
                 <svg width="16" height="16" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
                   <rect x="3" y="4" width="18" height="18" rx="2"></rect>
                   <line x1="16" y1="2" x2="16" y2="6"></line>
@@ -4911,6 +4961,158 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
           ` : ''}
         </div>
         ${(invalid && errs.length) ? litHtml`<div class="err-list" role="alert">${errs.join(' · ')}</div>` : ''}
+      </div>
+    `;
+  }
+}
+
+class LgDeferredTextField extends A2uiLitElement {
+  static tagName = 'lg-a2ui-textfield';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      :host {
+        display: block;
+        width: 100%;
+      }
+      .field {
+        display: flex;
+        flex-direction: column;
+        gap: 6px;
+        width: 100%;
+      }
+      .lbl {
+        font-size: 12px;
+        font-weight: 600;
+        color: #141619;
+      }
+      .tf-input {
+        box-sizing: border-box;
+        width: 100%;
+        min-height: 38px;
+        padding: 8px 12px;
+        border: 1px solid #87837A;
+        border-radius: 6px;
+        background: #F6F5F2;
+        color: #141619;
+        font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-variant-numeric: tabular-nums;
+        font-size: 13px;
+        line-height: 20px;
+        outline: none;
+        transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+      }
+      .tf-input::placeholder {
+        color: #5C626E;
+      }
+      .tf-input:hover {
+        border-color: #3E434D;
+      }
+      .tf-input:focus {
+        background: #FFFFFF;
+        border-color: #A50034;
+        box-shadow: 0 0 0 2px rgba(165, 0, 52, 0.14);
+      }
+      .tf-input.invalid {
+        background: #FDF2F4;
+        border-color: #B45309;
+      }
+      .err-list {
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 16px;
+        color: #B45309;
+      }
+    `
+  ];
+
+  constructor() {
+    super();
+    this._touched = false;
+    this._submitAttempted = false;
+    this._blurTimer = 0;
+    this._onSubmitAttempt = () => {
+      this._submitAttempted = true;
+      this.requestUpdate();
+    };
+  }
+
+  connectedCallback() {
+    super.connectedCallback?.();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('uc7-form-submit-attempt', this._onSubmitAttempt);
+    }
+  }
+
+  disconnectedCallback() {
+    if (this._blurTimer) {
+      clearTimeout(this._blurTimer);
+      this._blurTimer = 0;
+    }
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('uc7-form-submit-attempt', this._onSubmitAttempt);
+    }
+    super.disconnectedCallback?.();
+  }
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+    const rawInvalid = p.isValid === false && Array.isArray(p.validationErrors) && p.validationErrors.length > 0;
+    const showErrors = (this._touched || this._submitAttempted) && rawInvalid;
+    const inputId = `${this.domId}-input`;
+    const errId = `${this.domId}-error`;
+    const placeholder = ('placeholder' in p && p.placeholder) ? p.placeholder : '';
+    const inputType = p.variant === 'number' ? 'number' : (p.variant === 'obscured' ? 'password' : 'text');
+    const val = p.value == null ? '' : String(p.value);
+    const onInput = (ev) => {
+      p.setValue?.(ev.target.value);
+    };
+    const onBlur = () => {
+      if (this._touched) return;
+      if (this._blurTimer) clearTimeout(this._blurTimer);
+      this._blurTimer = setTimeout(() => {
+        this._blurTimer = 0;
+        if (!this.isConnected || this._touched) return;
+        this._touched = true;
+        this.requestUpdate();
+      }, 80);
+    };
+
+    return litHtml`
+      <div class="field">
+        ${p.label ? litHtml`<label class="lbl" for=${inputId}>${p.label}</label>` : ''}
+        ${p.variant === 'longText'
+          ? litHtml`
+              <textarea
+                id=${inputId}
+                class="tf-input ${showErrors ? 'invalid' : ''}"
+                placeholder=${placeholder}
+                aria-label=${p.accessibility?.label || p.label || ''}
+                aria-invalid=${showErrors ? 'true' : 'false'}
+                aria-describedby=${showErrors ? errId : ''}
+                .value=${val}
+                @input=${onInput}
+                @blur=${onBlur}
+              ></textarea>
+            `
+          : litHtml`
+              <input
+                id=${inputId}
+                type=${inputType}
+                class="tf-input ${showErrors ? 'invalid' : ''}"
+                placeholder=${placeholder}
+                aria-label=${p.accessibility?.label || p.label || ''}
+                aria-invalid=${showErrors ? 'true' : 'false'}
+                aria-describedby=${showErrors ? errId : ''}
+                .value=${val}
+                @input=${onInput}
+                @blur=${onBlur}
+              />
+            `}
+        ${showErrors
+          ? litHtml`<div id=${errId} class="err-list" role="alert">${p.validationErrors.join(' · ')}</div>`
+          : ''}
       </div>
     `;
   }
@@ -5129,15 +5331,23 @@ const CUSTOM_COMPONENT_DEFS = [
 ];
 
 const basicDateTimeDef = basicCatalog.components.get('DateTimeInput');
-const OVERRIDDEN_BASIC_COMPONENTS = [...basicCatalog.components.values()].map((def) => (
-  def?.name === 'DateTimeInput' && basicDateTimeDef
-    ? { ...basicDateTimeDef, tagName: LgEnglishDateTimeInput.tagName, element: LgEnglishDateTimeInput }
-    : def
-));
+const basicTextFieldDef = basicCatalog.components.get('TextField');
+const OVERRIDDEN_BASIC_COMPONENTS = [...basicCatalog.components.values()].map((def) => {
+  if (def?.name === 'DateTimeInput' && basicDateTimeDef) {
+    return { ...basicDateTimeDef, tagName: LgEnglishDateTimeInput.tagName, element: LgEnglishDateTimeInput };
+  }
+  if (def?.name === 'TextField' && basicTextFieldDef) {
+    return { ...basicTextFieldDef, tagName: LgDeferredTextField.tagName, element: LgDeferredTextField };
+  }
+  return def;
+});
 
 if (typeof customElements !== 'undefined') {
   if (!customElements.get(LgEnglishDateTimeInput.tagName)) {
     customElements.define(LgEnglishDateTimeInput.tagName, LgEnglishDateTimeInput);
+  }
+  if (!customElements.get(LgDeferredTextField.tagName)) {
+    customElements.define(LgDeferredTextField.tagName, LgDeferredTextField);
   }
   for (const def of CUSTOM_COMPONENT_DEFS) {
     if (!customElements.get(def.tagName)) {

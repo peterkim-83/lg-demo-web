@@ -61,9 +61,12 @@
     },
     "typographyMeta": {
       "display": { "displayName": "Display", "purpose": "Workspace and major surface titles." },
+      "modal-icon": { "displayName": "Modal Icon", "purpose": "Lightbox close glyph sizing." },
       "headline": { "displayName": "Headline", "purpose": "Panel titles, comparison headers, and total readouts." },
+      "subhead": { "displayName": "Subhead", "purpose": "Dense Shadow-DOM panel and ledger section headings." },
       "title": { "displayName": "Title", "purpose": "Product SKU titles, typology headers, and rail headers." },
       "body": { "displayName": "Body", "purpose": "Copilot messages, descriptions, and table data." },
+      "body-compact": { "displayName": "Body Compact", "purpose": "Composer input, prompt chips, and rail menu items." },
       "label": { "displayName": "Label", "purpose": "12px minimum UI control labels, headers, and status tags." },
       "mono": { "displayName": "Mono", "purpose": "SKU codes, measurements, and live protocol logs." }
     },
@@ -104,7 +107,7 @@
       "refersTo": "input-field",
       "description": "Auto-expanding procurement prompt input.",
       "html": "<textarea class=\"ds-input\" rows=\"1\" placeholder=\"Ask about LG models, specs, or quotes...\"></textarea>",
-      "css": ".ds-input { width: 100%; background: #F6F5F2; color: #141619; border: 1px solid #B9B6AE; border-radius: 6px; padding: 8px 12px; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; line-height: 20px; resize: none; } .ds-input:hover { border-color: #8F8B82; } .ds-input:focus-visible { outline: none; background: #FFFFFF; border-color: #A50034; box-shadow: 0 0 0 2px rgba(165, 0, 52, 0.14); }"
+      "css": ".ds-input { width: 100%; background: #F6F5F2; color: #141619; border: 1px solid #87837A; border-radius: 6px; padding: 8px 12px; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; line-height: 20px; resize: none; } .ds-input:hover { border-color: #3E434D; } .ds-input:focus-visible { outline: none; background: #FFFFFF; border-color: #A50034; box-shadow: 0 0 0 2px rgba(165, 0, 52, 0.14); }"
     },
     {
       "name": "Specification Plate",
@@ -120,7 +123,7 @@
       "refersTo": "status-badge",
       "description": "Sharp 4px-radius tag reserved strictly for stage, compliance, or delta markers.",
       "html": "<span class=\"ds-tag\">ADA Compliant</span>",
-      "css": ".ds-tag { display: inline-flex; align-items: center; background: #EDF7F3; color: #0D6E52; border: 1px solid #B7E4D3; border-radius: 4px; padding: 3px 8px; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; }"
+      "css": ".ds-tag { display: inline-flex; align-items: center; background: #EDF7F3; color: #0D6E52; border: 1px solid #9CD7C3; border-radius: 4px; padding: 3px 8px; font-family: 'IBM Plex Sans', sans-serif; font-size: 12px; font-weight: 600; }"
     },
     {
       "name": "Graphite Rail Item",
@@ -128,7 +131,7 @@
       "refersTo": "button-secondary",
       "description": "64px collapsed host navigation item with 3px crimson active indicator.",
       "html": "<button class=\"ds-rail-item is-active\" title=\"7. LG B2B A2UI Studio\">7</button>",
-      "css": ".ds-rail-item { width: 100%; height: 44px; background: #181B20; color: #A0A7B4; border: none; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; } .ds-rail-item:hover { background: #22262D; color: #FFFFFF; } .ds-rail-item.is-active { background: #22262D; color: #FFFFFF; box-shadow: inset 3px 0 0 #A50034; } .ds-rail-item:focus-visible { outline: 2px solid #A50034; outline-offset: -2px; }"
+      "css": ".ds-rail-item { width: 100%; height: 44px; background: #181B20; color: #B2B8C2; border: none; display: flex; align-items: center; justify-content: center; font-family: 'IBM Plex Sans', sans-serif; font-size: 13px; font-weight: 600; cursor: pointer; } .ds-rail-item:hover { background: #22262D; color: #FFFFFF; } .ds-rail-item.is-active { background: #22262D; color: #FFFFFF; box-shadow: inset 3px 0 0 #A50034; } .ds-rail-item:focus-visible { outline: 2px solid #A50034; outline-offset: -2px; }"
     }
   ],
   "narrative": {

@@ -14,10 +14,12 @@ colors:
   aluminum-rule: "#D6D4CE"
   aluminum-subtle: "#E5E3DC"
   aluminum-strong: "#B9B6AE"
+  aluminum-control: "#87837A"
   ink-primary: "#141619"
   ink-secondary: "#3E434D"
   ink-muted: "#5C626E"
   rail-ink: "#ECEBE7"
+  rail-muted: "#B2B8C2"
   forest-pass: "#0D6E52"
   forest-tint: "#EDF7F3"
   ochre-warn: "#B45309"
@@ -37,6 +39,18 @@ typography:
     fontWeight: 600
     lineHeight: 1.25
     letterSpacing: "-0.015em"
+  modal-icon:
+    fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif"
+    fontSize: "1.125rem"
+    fontWeight: 600
+    lineHeight: 1
+    letterSpacing: "0em"
+  subhead:
+    fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif"
+    fontSize: "1rem"
+    fontWeight: 600
+    lineHeight: 1.3
+    letterSpacing: "-0.015em"
   title:
     fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif"
     fontSize: "0.9375rem"
@@ -48,6 +62,12 @@ typography:
     fontSize: "0.875rem"
     fontWeight: 400
     lineHeight: 1.5
+    letterSpacing: "0em"
+  body-compact:
+    fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif"
+    fontSize: "0.8125rem"
+    fontWeight: 400
+    lineHeight: 1.45
     letterSpacing: "0em"
   label:
     fontFamily: "'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif"
@@ -66,6 +86,7 @@ rounded:
   sm: "4px"
   md: "6px"
   lg: "8px"
+  pill: "9999px"
 spacing:
   xs: "4px"
   sm: "8px"
@@ -141,8 +162,8 @@ A restrained architectural light palette anchored by warm neutral paper grounds,
 - **Alabaster Ground** (`#F6F5F2`): Primary warm workspace canvas providing glare-free contrast behind white specification plates.
 - **Stone Recessed** (`#EFECE6`): Secondary control trays, filter utility strips, user chat bubbles, and folded admin bar ground.
 - **Plate White** (`#FFFFFF`): Elevated specification sheets, comparison ledgers, copilot surface, and workspace header bar.
-- **Aluminum Rule** (`#D6D4CE`), **Aluminum Subtle** (`#E5E3DC`), & **Aluminum Strong** (`#B9B6AE`): Crisp 1px architectural hairlines separating data rows, cards, and interactive control borders.
-- **Ink Primary** (`#141619`), **Ink Secondary** (`#3E434D`), **Ink Muted** (`#5C626E`), & **Rail Ink** (`#ECEBE7`): High-contrast neutral inks meeting WCAG 2.1 AA across both light plates and dark rail states.
+- **Aluminum Rule** (`#D6D4CE`), **Aluminum Subtle** (`#E5E3DC`), **Aluminum Strong** (`#B9B6AE`), & **Aluminum Control** (`#87837A`): Crisp 1px architectural hairlines separating data rows and cards, with `#87837A` (`3.75:1` on `#FFFFFF`) meeting WCAG 2.1 SC 1.4.11 on interactive inputs, steppers, and selects.
+- **Ink Primary** (`#141619`), **Ink Secondary** (`#3E434D`), **Ink Muted** (`#5C626E`), **Rail Ink** (`#ECEBE7`), & **Rail Muted** (`#B2B8C2`): High-contrast neutral inks meeting WCAG 2.1 AA across both light plates and dark rail states.
 
 ### Semantic
 - **Forest Pass** (`#0D6E52`) / **Forest Tint** (`#EDF7F3`): Verified compliance, clearance fit pass, volume discount savings, and favorable spec comparisons.
@@ -164,9 +185,12 @@ Using a single workhorse humanist sans across headings, controls, and dense tabl
 
 ### Hierarchy
 - **Display** (`600`, `20px` / `1.25rem`, `1.2` line-height, `-0.02em` tracking): Workspace and surface section titles without uppercase kickers above them.
+- **Modal Icon** (`600`, `18px` / `1.125rem`, `1` line-height): Compact close/action glyph scale (`×`) in the lightbox modal header.
 - **Headline** (`600`, `17px` / `1.0625rem`, `1.25` line-height, `-0.015em` tracking): Major panel titles, comparison headers, and quote summary totals.
+- **Subhead** (`600`, `16px` / `1rem`, `1.3` line-height, `-0.015em` tracking): Custom Lit panel headers (`ComparisonMatrix`, `UnitMixSuiteMatrix`, `RfpSubstitutionBoard`, `SuiteElevationBoard`).
 - **Title** (`600`, `15px` / `0.9375rem`, `1.35` line-height, `-0.01em` tracking): Product model headers, typology headers, and copilot rail title.
 - **Body** (`400`, `14px` / `0.875rem`, `1.5` line-height, `0em` tracking): Assistant replies, technical descriptions, and table cell values.
+- **Body Compact** (`400`, `13px` / `0.8125rem`, `1.45` line-height): High-density copilot composer input, prompt chips, and rail navigation labels.
 - **Label** (`600`, `12px` / `0.75rem`, `1.35` line-height, `0.02em` tracking): Minimum functional UI text floor across buttons, status tags, form labels, and table column headers.
 - **Mono** (`500`, `12px` / `0.75rem`, `1.4` line-height): SKU identifiers, dimensions, and protocol stream lines.
 

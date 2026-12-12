@@ -326,6 +326,30 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   surfaceEl.className = 'uc7-a2ui-surface a2ui-light';
   dom.surfaceHost.replaceChildren(surfaceEl);
 
+  function revealAndCheckSurfaceFormValidation() {
+    if (typeof document !== 'undefined') {
+      document.dispatchEvent(new CustomEvent('uc7-form-submit-attempt'));
+    }
+    const invalidFields = [];
+    const walkShadow = (root) => {
+      if (!root?.querySelectorAll) return;
+      for (const el of root.querySelectorAll('*')) {
+        if (el.tagName === 'LG-A2UI-TEXTFIELD' && el.controller?.props?.isValid === false) {
+          invalidFields.push(el);
+        }
+        if (el.shadowRoot) walkShadow(el.shadowRoot);
+      }
+    };
+    walkShadow(dom.surfaceHost);
+    if (invalidFields.length > 0) {
+      const firstInput = invalidFields[0].shadowRoot?.querySelector('input, textarea');
+      firstInput?.focus?.();
+      setStatus('Please complete the required consultation fields highlighted below.', true);
+      return false;
+    }
+    return true;
+  }
+
   let activeBatchErrors = null;
   const processor = new MessageProcessor(
     [lgB2bCatalog, basicCatalog],
@@ -338,6 +362,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       renderInspector();
 
       if (actionPayload.name === 'noop_preview') return;
+      if (actionPayload.name === 'submit_booking' && !revealAndCheckSurfaceFormValidation()) return;
       await handleTurn({ action: actionPayload, userEcho: `[Action] ${actionPayload.name}` });
     },
     {
@@ -1255,9 +1280,18 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     try { window.localStorage?.setItem(ADMIN_FOLD_KEY, '0'); } catch (_) {}
   });
 
-  // 50% Viewport Image Zoom Lightbox with WCAG Focus Trap & Restore
+  // 50% Viewport Image Zoom Lightbox with WCAG Focus Trap & Deep Shadow-DOM Restore
   const BLANK_MODAL_IMG = "data:image/svg+xml,%3Csvg xmlns='http://www.w3.org/2000/svg' width='1' height='1'/%3E";
   let lastFocusedBeforeModal = null;
+
+  function getDeepActiveElement() {
+    if (typeof document === 'undefined') return null;
+    let active = document.activeElement;
+    while (active?.shadowRoot?.activeElement) {
+      active = active.shadowRoot.activeElement;
+    }
+    return active;
+  }
 
   function getModalFocusableElements() {
     if (!dom.imageModal) return [];
@@ -1276,11 +1310,15 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     lastFocusedBeforeModal = null;
   }
 
-  function openImageLightbox({ src = '', alt = '', caption = '' } = {}) {
+  function openImageLightbox({ src = '', alt = '', caption = '', triggerEl = null } = {}) {
     const cleanSrc = String(src || '').trim();
     if (!dom.imageModal || !dom.imageModalImg || !cleanSrc) return;
     if (!/^(https?:\/\/|data:image\/)/i.test(cleanSrc)) return;
-    lastFocusedBeforeModal = typeof document !== 'undefined' ? document.activeElement : null;
+    if (dom.imageModal.hidden) {
+      lastFocusedBeforeModal = (triggerEl && typeof triggerEl.focus === 'function' && triggerEl.isConnected)
+        ? triggerEl
+        : getDeepActiveElement();
+    }
     dom.imageModalImg.src = cleanSrc;
     dom.imageModalImg.alt = alt || caption || 'Product preview';
     if (dom.imageModalTitle) dom.imageModalTitle.textContent = caption || alt || 'Product Image';
@@ -1294,19 +1332,32 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   }
 
   dom.surfaceHost.addEventListener('uc7-image-zoom', (ev) => {
-    openImageLightbox(ev.detail || {});
+    const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
+    const triggerEl = path.find((n) => n && typeof n.focus === 'function' && n.tagName !== 'BODY') || null;
+    openImageLightbox({ ...(ev.detail || {}), triggerEl });
   });
+
+  const CUSTOM_MEDIA_TAGS = new Set([
+    'LG-A2UI-PRODUCT-CARD',
+    'LG-A2UI-COMPARISON-MATRIX',
+    'LG-A2UI-CROSSWALK-SPLIT',
+    'LG-A2UI-UNIT-MIX-MATRIX',
+    'LG-A2UI-RFP-VE-BOARD',
+    'LG-A2UI-SUITE-ELEVATION',
+    'LG-A2UI-PARETO-EXPLORER'
+  ]);
 
   dom.surfaceHost.addEventListener('click', (ev) => {
     const path = typeof ev.composedPath === 'function' ? ev.composedPath() : [];
-    const insideCustomMedia = path.some((n) => n?.tagName === 'LG-A2UI-PRODUCT-CARD' || n?.tagName === 'LG-A2UI-COMPARISON-MATRIX');
+    const insideCustomMedia = path.some((n) => n?.tagName && CUSTOM_MEDIA_TAGS.has(n.tagName));
     if (insideCustomMedia) return;
     const imgEl = path.find((n) => n?.tagName === 'IMG');
     if (imgEl && (imgEl.currentSrc || imgEl.src)) {
       openImageLightbox({
         src: imgEl.currentSrc || imgEl.src,
         alt: imgEl.alt || 'Product image',
-        caption: imgEl.alt || 'LG Commercial Appliance'
+        caption: imgEl.alt || 'LG Commercial Appliance',
+        triggerEl: imgEl
       });
     }
   });
@@ -1327,6 +1378,16 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         if (!focusables.length) return;
         const first = focusables[0];
         const last = focusables[focusables.length - 1];
+        if (focusables.length === 1) {
+          ev.preventDefault();
+          first.focus();
+          return;
+        }
+        if (!focusables.includes(document.activeElement)) {
+          ev.preventDefault();
+          (ev.shiftKey ? last : first).focus();
+          return;
+        }
         if (ev.shiftKey && document.activeElement === first) {
           ev.preventDefault();
           last.focus();
@@ -1336,6 +1397,51 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         }
       }
     });
+  }
+
+  // UC7 Isolated 64px Host Rail Controller (no interference with UC1-UC6)
+  const hostSidebar = typeof document !== 'undefined' ? document.getElementById('sidebar') : null;
+  const hostSidebarToggleBtn = typeof document !== 'undefined' ? document.getElementById('sidebarToggleBtn') : null;
+  if (hostSidebar && typeof document !== 'undefined' && document.body) {
+    const syncUc7RailOnBodyChange = () => {
+      const uc7Active = document.body.classList.contains('uc7-active');
+      if (uc7Active) {
+        hostSidebar.classList.remove('uc7-rail-pinned');
+        hostSidebar.classList.add('uc7-rail-dismissed');
+        if (document.activeElement && hostSidebar.contains(document.activeElement)) {
+          document.activeElement.blur();
+        }
+      } else {
+        hostSidebar.classList.remove('uc7-rail-dismissed', 'uc7-rail-pinned');
+      }
+    };
+
+    const dismissResetHandler = () => {
+      if (document.body.classList.contains('uc7-active')) {
+        hostSidebar.classList.remove('uc7-rail-dismissed');
+      }
+    };
+    hostSidebar.addEventListener('pointerleave', dismissResetHandler);
+    hostSidebar.addEventListener('mouseleave', dismissResetHandler);
+
+    hostSidebarToggleBtn?.addEventListener('click', () => {
+      if (!document.body.classList.contains('uc7-active')) return;
+      const expanded = hostSidebar.getBoundingClientRect().width > 100;
+      if (expanded) {
+        hostSidebar.classList.remove('uc7-rail-pinned');
+        hostSidebar.classList.add('uc7-rail-dismissed');
+        hostSidebarToggleBtn.blur();
+      } else {
+        hostSidebar.classList.remove('uc7-rail-dismissed');
+        hostSidebar.classList.add('uc7-rail-pinned');
+      }
+    });
+
+    if (typeof MutationObserver === 'function') {
+      const bodyObserver = new MutationObserver(syncUc7RailOnBodyChange);
+      bodyObserver.observe(document.body, { attributes: true, attributeFilter: ['class'] });
+    }
+    syncUc7RailOnBodyChange();
   }
 
   syncModeUi();
