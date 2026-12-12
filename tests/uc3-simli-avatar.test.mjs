@@ -280,15 +280,16 @@ test('static contracts: Simli/Tavus checkboxes, no browser API key input, call a
     readFile(new URL('../public/liam-call.mjs', import.meta.url), 'utf8'),
   ]);
 
-  assert.match(indexHtml, /name="useTavusAvatar"/);
-  assert.match(indexHtml, /name="useSimliAvatar"/);
+  assert.match(indexHtml, /name="useAvatarMode"/);
+  assert.match(indexHtml, /name="uc3AvatarEngine"[^>]*value="simli"/);
+  assert.match(indexHtml, /name="uc3AvatarEngine"[^>]*value="tavus"/);
   assert.doesNotMatch(indexHtml, /simliApiKey|avatarProvider/);
 
   assert.match(callHtml, /id="avatar-audio-liam"/);
   assert.match(callHtml, /id="avatar-audio-sarah"/);
   assert.match(callHtml, /id="character-switch-btn"[^>]*hidden/);
 
-  assert.doesNotMatch(leadsSrc, /useTavusAvatar|useSimliAvatar|avatarProvider|simli/i);
+  assert.doesNotMatch(leadsSrc, /useTavusAvatar|useSimliAvatar|useAvatarMode|uc3AvatarEngine|avatarProvider|simli/i);
 
   assert.match(simliBridgeSrc, /https:\/\/esm\.sh\/simli-client@3\.2\.0/);
   assert.match(simliBridgeSrc, /startCharacter\(/);

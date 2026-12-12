@@ -290,12 +290,14 @@ test('static contracts: Talking Avatar UI checkbox, no lead leakage, and bridge 
     readFile(new URL('../public/liam-call.mjs', import.meta.url), 'utf8'),
   ]);
 
-  assert.match(indexHtml, /name="useTalkingAvatar"/);
-  assert.doesNotMatch(leadsSrc, /useTalkingAvatar|talkingAvatar/i);
+  assert.match(indexHtml, /name="useAvatarMode"/);
+  assert.match(indexHtml, /name="uc3AvatarEngine"[^>]*value="talking-avatar"/);
+  assert.doesNotMatch(leadsSrc, /useTalkingAvatar|useAvatarMode|uc3AvatarEngine|talkingAvatar/i);
   assert.match(bridgeSrc, /startCharacter\(/);
   assert.match(bridgeSrc, /stopCharacter\(/);
   assert.match(bridgeSrc, /type:\s*'clear'/);
   assert.match(launcherSrc, /\/uc3\/talking-avatar\/sessions\/start/);
+  assert.match(launcherSrc, /createUc3CallModalController/);
   assert.match(callSrc, /createTalkingAvatarBridge/);
   assert.match(callSrc, /computeDisconnectDrainMs/);
   assert.match(callSrc, /disconnect_drain_start/);

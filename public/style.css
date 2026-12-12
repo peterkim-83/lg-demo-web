@@ -909,7 +909,10 @@ body {
     transform: scale(1.1);
 }
 .liam-form textarea { resize: vertical; line-height: 1.5; }
-.liam-call { display: grid; place-items: center; padding: 20px; min-height: 100dvh; overflow: auto; background: #f1f5f9; }
+.liam-call { display: grid; place-items: center; padding: 20px; min-height: 100dvh; overflow: auto; background: #f1f5f9; font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif; }
+.liam-call .btn-danger { background: #A50034; color: #FFFFFF; }
+.liam-call .btn-danger:hover:not(:disabled) { background: #820029; }
+.liam-call :is(button, a, [tabindex]):focus-visible { outline: 2px solid #A50034; outline-offset: 2px; }
 .liam-call.is-avatar-mode { height: 100dvh; overflow: hidden; padding: 16px; }
 .liam-call main.liam-call-shell { width: min(100%, 440px); margin: auto; padding: 24px; background: white; border-radius: 16px; box-shadow: 0 10px 30px rgba(15, 23, 42, 0.08); }
 .liam-call h1 { font-size: 1.45rem; }
@@ -1053,7 +1056,7 @@ body {
     cursor: pointer;
 }
 .character-switch-btn:hover { background: rgba(79, 70, 229, 0.85); }
-.character-switch-btn.is-locked { background: rgba(16, 185, 129, 0.82); border-color: rgba(167, 243, 208, 0.7); }
+.character-switch-btn.is-locked { background: #0D6E52; border-color: rgba(167, 243, 208, 0.7); color: #FFFFFF; }
 .avatar-unlock-btn {
     position: absolute;
     bottom: 52px;

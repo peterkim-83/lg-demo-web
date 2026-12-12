@@ -572,37 +572,75 @@ Customer: Thank you. Goodbye.`
 
   const leadForm = document.getElementById('uc3-leadForm');
   const readLead = initLeadForm(leadForm);
-  const useTavusInput = leadForm.elements.useTavusAvatar;
-  const useSimliInput = leadForm.elements.useSimliAvatar;
-  const useTalkingInput = leadForm.elements.useTalkingAvatar;
+  const useAvatarModeInput = leadForm.elements.useAvatarMode;
+  const engineDisclosure = document.getElementById('uc3-engineDisclosure');
+  const engineSummaryLabel = document.getElementById('uc3-engineSummaryLabel');
+  const engineDisclosureHint = document.getElementById('uc3-engineDisclosureHint');
+  const engineRadios = Array.from(leadForm.querySelectorAll('input[name="uc3AvatarEngine"]'));
 
-  const avatarCheckboxes = [useTavusInput, useSimliInput, useTalkingInput].filter(Boolean);
-  for (const inputEl of avatarCheckboxes) {
-    inputEl.addEventListener('change', () => {
-      if (!inputEl.checked) return;
-      for (const otherEl of avatarCheckboxes) {
-        if (otherEl !== inputEl) otherEl.checked = false;
-      }
-    });
+  const ENGINE_DISPLAY_NAMES = {
+    'talking-avatar': 'Talking Avatar',
+    simli: 'Simli',
+    tavus: 'Tavus',
+  };
+
+  function syncAvatarFormUi() {
+    const enabled = Boolean(useAvatarModeInput?.checked);
+    const checkedRadio = engineRadios.find(radio => radio.checked) || engineRadios[0];
+    const engineKey = checkedRadio?.value || 'talking-avatar';
+    const engineName = ENGINE_DISPLAY_NAMES[engineKey] || 'Talking Avatar';
+    if (engineSummaryLabel) {
+      engineSummaryLabel.textContent = enabled ? engineName : '음성 전용';
+    }
+    if (engineDisclosureHint) {
+      engineDisclosureHint.textContent = engineName;
+    }
+    if (engineDisclosure) {
+      engineDisclosure.hidden = !enabled;
+    }
   }
+
+  useAvatarModeInput?.addEventListener('change', syncAvatarFormUi);
+  for (const radio of engineRadios) {
+    radio.addEventListener('change', syncAvatarFormUi);
+  }
+  syncAvatarFormUi();
 
   function getSelectedAvatarProvider() {
-    if (useTalkingInput?.checked) return 'talking-avatar';
-    if (useSimliInput?.checked) return 'simli';
-    if (useTavusInput?.checked) return 'tavus';
-    return 'none';
+    if (!useAvatarModeInput?.checked) return 'none';
+    const checkedRadio = engineRadios.find(radio => radio.checked);
+    return checkedRadio?.value || 'talking-avatar';
   }
-
-  const launcher = initLiamLauncher(document.getElementById('uc3-liamLogin'), message => {
-    if (currentUc3AgentId === 'liam') uc3StatusText.textContent = message;
-  });
-  leadForm.addEventListener('submit', event => { event.preventDefault(); uc3Start.click(); });
 
   let currentUc3AgentId = 'aa200fb3-13eb-4526-8cb2-e6337cb0e179'; // default Agent
   let currentCallId = null;
+  let finalizedUc3CallId = null;
   let isUC3Ending = false;
   let uc3SessionSeq = 0;
   let activeUc3SessionSeq = 0;
+
+  const launcher = initLiamLauncher(
+    document.getElementById('uc3-liamLogin'),
+    message => {
+      if (currentUc3AgentId === 'liam') uc3StatusText.textContent = message;
+    },
+    {
+      modalEl: document.getElementById('uc3-callModal'),
+      onCallFinished({ callId, hadError }) {
+        if (!callId || hadError || callId === finalizedUc3CallId) return;
+        void finalizeUC3Call({
+          autoTriggered: true,
+          sessionSeq: activeUc3SessionSeq,
+          forceCallId: callId,
+        });
+      },
+      onViewCallLog() {
+        const target = uc3LogArea.style.display !== 'none' ? uc3LogArea : uc3Loading;
+        target?.scrollIntoView?.({ behavior: 'smooth', block: 'nearest' });
+      },
+    }
+  );
+  leadForm.addEventListener('submit', event => { event.preventDefault(); uc3Start.click(); });
 
   function escapeHtml(str) {
     return String(str ?? '').replace(/&/g, '&amp;').replace(/</g, '&lt;').replace(/>/g, '&gt;').replace(/"/g, '&quot;').replace(/'/g, '&#039;');
@@ -779,9 +817,11 @@ Customer: Thank you. Goodbye.`
     const targetCallId = forceCallId || currentCallId;
 
     if (sessionSeq !== activeUc3SessionSeq) return;
-    if (!targetCallId) return;
+    if (!targetCallId || targetCallId === finalizedUc3CallId) return;
 
     isUC3Ending = true;
+    finalizedUc3CallId = targetCallId;
+    launcher.updateCallLogStatus({ state: 'loading' });
 
     try {
       uc3StatusText.innerText = autoTriggered ? '통화 종료됨. 콜 로그 처리 중...' : '콜 로그 처리 중...';
@@ -820,6 +860,10 @@ Customer: Thank you. Goodbye.`
       uc3StatusText.innerText = '대기 중';
       uc3LogContent.innerHTML = createCallLogCard(logData);
       uc3LogArea.style.display = 'flex';
+      launcher.updateCallLogStatus({
+        state: 'ready',
+        summary: String(logData?.summary || '').trim(),
+      });
     } catch (error) {
       if (sessionSeq !== activeUc3SessionSeq) return;
       console.error('UC3 finalize error:', error);
@@ -830,6 +874,7 @@ Customer: Thank you. Goodbye.`
           <strong>⚠️ 데이터 로드 실패</strong><br><span style="font-size: 0.85rem;">${escapeHtml(error.message)}</span>
         </div>`;
       uc3LogArea.style.display = 'flex';
+      launcher.updateCallLogStatus({ state: 'error' });
     } finally {
       if (sessionSeq === activeUc3SessionSeq) {
         currentCallId = null;
@@ -869,25 +914,40 @@ Customer: Thank you. Goodbye.`
       if (!lead) return;
       const avatarProvider = getSelectedAvatarProvider();
       const useAvatar = avatarProvider !== 'none';
+      // Create & resume AudioContext synchronously inside user click to preserve autoplay chain
+      let modalAudioContext = null;
+      try {
+        modalAudioContext = new AudioContext();
+        modalAudioContext.resume().catch(() => {});
+      } catch {}
+
       uc3Start.disabled = true;
       clearUC3LogView();
+      finalizedUc3CallId = null;
+      currentCallId = null;
       activeUc3SessionSeq = ++uc3SessionSeq;
       uc3StatusText.textContent = avatarProvider === 'talking-avatar'
-        ? '통화 창에서 마이크 및 Talking Avatar를 준비하고 있습니다.'
+        ? '상담 모달에서 마이크 및 Talking Avatar를 준비하고 있습니다.'
         : (avatarProvider === 'simli'
-          ? '통화 창에서 마이크 및 Simli 아바타를 준비하고 있습니다.'
+          ? '상담 모달에서 마이크 및 Simli 아바타를 준비하고 있습니다.'
           : (useAvatar
-            ? '통화 창에서 마이크 및 Tavus 아바타를 준비하고 있습니다.'
-            : '통화 창에서 마이크를 준비하고 있습니다.'));
+            ? '상담 모달에서 마이크 및 Tavus 아바타를 준비하고 있습니다.'
+            : '상담 모달에서 마이크를 준비하고 있습니다.'));
       try {
         const result = await launcher.call(lead, id => { currentCallId = id; }, {
           useAvatar,
           avatarProvider,
+          audioContext: modalAudioContext,
         });
-        if (currentCallId) await finalizeUC3Call();
+        if (currentCallId && currentCallId !== finalizedUc3CallId && !isUC3Ending) {
+          await finalizeUC3Call();
+        }
         uc3StatusText.textContent = result;
       } catch (error) { uc3StatusText.textContent = error.message; }
-      finally { currentCallId = null; resetUC3ToIdle(); }
+      finally {
+        currentCallId = null;
+        if (!isUC3Ending) resetUC3ToIdle();
+      }
       return;
     }
     try {
