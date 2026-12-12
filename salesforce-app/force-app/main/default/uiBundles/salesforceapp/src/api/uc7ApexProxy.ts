@@ -52,6 +52,7 @@ export interface Uc7ProxyTurnRequest {
   reasoning_effort?: string;
   stream?: boolean;
   crm_context?: Record<string, unknown>;
+  preferred_template?: string | null;
 }
 
 export interface Uc7AdvisoryBridge {

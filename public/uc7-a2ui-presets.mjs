@@ -4105,7 +4105,7 @@ export function parseUc7SseBuffer(buffer, onEvent) {
 export function createUc7LiveClient({ apiBaseUrl, fetchImpl = globalThis.fetch, getIdToken }) {
   const base = String(apiBaseUrl || '').replace(/\/+$/, '');
   return {
-    async sendTurn({ sessionId = '', message = null, action = null, allowLiveSkulytics = false, reasoningEffort = 'low', onEvent = () => {} }) {
+    async sendTurn({ sessionId = '', message = null, action = null, allowLiveSkulytics = false, reasoningEffort = 'low', preferredTemplate = null, onEvent = () => {} }) {
       const token = await getIdToken();
       if (!token) throw new Error('Sign in with Google to use Live OCI FastAPI mode.');
 
@@ -4115,6 +4115,7 @@ export function createUc7LiveClient({ apiBaseUrl, fetchImpl = globalThis.fetch, 
         action: action || undefined,
         allow_live_skulytics: Boolean(allowLiveSkulytics),
         reasoning_effort: reasoningEffort || 'low',
+        preferred_template: preferredTemplate || undefined,
         stream: true
       };
 

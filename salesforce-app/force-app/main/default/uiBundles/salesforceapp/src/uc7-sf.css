@@ -199,6 +199,7 @@
 
 #view-uc7 .uc7-msg-bubble p {
   margin: 0;
+  white-space: pre-line;
 }
 
 #view-uc7 .uc7-msg-user .uc7-msg-bubble {

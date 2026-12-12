@@ -3761,7 +3761,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
 
     const W = 600;
     const H = 340;
-    const padL = 62;
+    const padL = 82;
     const padR = 26;
     const padT = 22;
     const padB = 46;
@@ -3778,6 +3778,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
 
     const fmtTick = (val, unit) => {
       if (unit === 'USD') return val >= 1000 ? `$${(val / 1000).toFixed(1)}k` : `$${Math.round(val)}`;
+      if (unit === 'kWh') return `${Math.round(val)} kWh`;
       return `${Math.round(val * 10) / 10}${unit ? ` ${unit}` : ''}`;
     };
 
@@ -3920,7 +3921,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
                 <text x=${padL + plotW / 2} y=${H - 10} text-anchor="middle" fill="#3E434D" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
                   ${xAxis.label}${xAxis.lowerIsBetter ? ' (Lower is Better ←)' : ''}
                 </text>
-                <text x="16" y=${padT + plotH / 2} text-anchor="middle" transform=${`rotate(-90 16 ${padT + plotH / 2})`} fill="#3E434D" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
+                <text x="14" y=${padT + plotH / 2} text-anchor="middle" transform=${`rotate(-90 14 ${padT + plotH / 2})`} fill="#3E434D" font-family="IBM Plex Sans, sans-serif" font-size="11" font-weight="600">
                   ${yAxis.label}
                 </text>
               </svg>

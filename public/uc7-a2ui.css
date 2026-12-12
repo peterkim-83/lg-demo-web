@@ -606,6 +606,11 @@ body.uc7-active #view-uc7 {
   max-width: 94%;
 }
 
+#view-uc7 .uc7-msg-bubble p {
+  margin: 0;
+  white-space: pre-line;
+}
+
 #view-uc7 .uc7-msg-user .uc7-msg-bubble {
   background: var(--uc7-muted);
   border-color: var(--uc7-outline-strong);
@@ -881,6 +886,14 @@ body.uc7-active #view-uc7 {
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
+}
+
+#view-uc7 .uc7-status-line > span {
+  min-width: 0;
+  flex: 1;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  white-space: nowrap;
 }
 
 #view-uc7 .uc7-undo-reset-btn {

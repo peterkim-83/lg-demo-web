@@ -5864,6 +5864,7 @@ def _resolve_ui_blueprint(
     competitor: dict[str, Any] | None,
     decision_trace: dict[str, Any] | None,
     user_message: str,
+    preferred_template: str = "",
 ) -> dict[str, Any]:
     """Combine Decision-1 template/widget signals with hard SQLite grounding to select the UI blueprint."""
     items = diag.get("items") or []
@@ -5883,6 +5884,37 @@ def _resolve_ui_blueprint(
     has_elevation_cue = bool(_ELEVATION_HINT_RE.search(user_message or "") or criteria.get("elevation_hint"))
     has_unit_mix_cue = bool(criteria.get("unit_mix_spec") or criteria.get("bundle_mode") == "suite_bom")
     multi_comp_count = len(criteria.get("multi_competitor_targets") or [])
+
+    pref_tpl = _clean_str(preferred_template).upper()
+    if pref_tpl in _ADVISORY_ALLOWED_TEMPLATES and pref_tpl != "GUIDED_INTAKE":
+        resolved_tpl = pref_tpl
+        if resolved_tpl == "RFP_VE_BOARD" and multi_comp_count == 0 and competitor is None:
+            resolved_tpl = "PRODUCT_DISCOVERY"
+        elif resolved_tpl == "CROSSWALK_SPLIT" and competitor is None:
+            resolved_tpl = "CLEARANCE_BLUEPRINT" if has_clearance_cue else "PRODUCT_DISCOVERY"
+        wgt_map = {
+            "CLEARANCE_BLUEPRINT": "CLEARANCE_SVG",
+            "PARETO_EXPLORER": "PARETO_SCATTER",
+            "SUITE_ELEVATION": "SUITE_ELEVATION_STRIP",
+            "TCO_SIMULATOR": "TCO_CHART",
+            "CROSSWALK_SPLIT": "DELTA_GAUGE",
+            "RFP_VE_BOARD": "DELTA_GAUGE",
+            "DEEP_INSPECTOR": "CLEARANCE_SVG" if has_clearance_cue else "NONE",
+            "PRODUCT_DISCOVERY": "CLEARANCE_SVG" if has_clearance_cue else "NONE",
+        }
+        resolved_wgt = wgt_map.get(resolved_tpl, "NONE")
+        resolved_stage = (
+            "compare" if resolved_tpl == "COMPARISON_MATRIX"
+            else "inspect" if resolved_tpl == "DEEP_INSPECTOR"
+            else "discover"
+        )
+        return {
+            "template": resolved_tpl,
+            "widget": resolved_wgt,
+            "stage": resolved_stage,
+            "surfaceType": _BLUEPRINT_SURFACE_TYPES.get(resolved_tpl, "Product Discovery"),
+            "source": "bridge",
+        }
 
     template = "PRODUCT_DISCOVERY"
     widget = "NONE"
@@ -8052,15 +8084,19 @@ _ADVISORY_SYSTEM = f"""You are the LG North America Commercial B2B Pre-UI Engine
 The user's current UI canvas is PRESERVED unchanged on screen. Your job is consultative B2B guidance BEFORE or BETWEEN catalog UI screens.
 Respond in 100% English (USD for any currency). Your output has TWO parts separated by the exact line {_ADVISORY_DELIMITER}:
 
-1. FIRST, write a sharp, authoritative B2B advisory response in plain English prose (strictly <= 950 characters, concise paragraphs only, NO markdown headings, NO markdown tables, NO JSON):
-   - Give concrete engineering/regulatory/procurement rationale grounded in North America multifamily codes (NYC LL154/LL97, CA Title 24, IMC 504, 208V vs 240V vs 120V MEP, 2010 ADA / FHA Type A/B, submittal & VE best practices) and crm_context / active_workspace_summary when present.
-   - Reference ONLY verified SQLite category counts from live_catalog_summary or models already present in active_workspace_summary. NEVER invent SKU numbers, exact prices, or unverified dimensions.
-   - End with 1-2 targeted clarifying questions to gather missing project inputs (e.g., unit count/mix, 208V vs 240V riser, drain hookup, ADA Type A share, alcove width).
+1. FIRST, write a crisp, scannable B2B advisory response in plain text (strictly <= 750 characters, NO markdown headings, NO **bold**, NO markdown tables, NO JSON):
+   - Format strictly using newline breaks for instant readability:
+     • One short 1-sentence opening takeaway grounded in code/MEP context (NYC LL154/LL97, CA Title 24, IMC 504, 208V vs 240V vs 120V, 2010 ADA / FHA Type A/B, submittal/VE) and crm_context / active_workspace_summary when present.
+     • Next, 2-3 short bullet lines starting with "• " (each on its own line) covering the top code, power, clearance, or catalog constraints using ONLY verified SQLite category counts from live_catalog_summary or models in active_workspace_summary. NEVER invent SKU numbers, exact prices, or unverified dimensions.
+     • Finally, leave one blank line followed by 1-2 short clarifying questions (unit mix, 208V vs 240V riser, drain hookup, ADA share, closet width).
 2. THEN output a line containing ONLY:
 {_ADVISORY_DELIMITER}
 3. THEN output ONE compact valid JSON object (no markdown fences) with keys:
-{{"inferredSlots":{{"categories":["Cooking"|"Refrigeration"|"Washers & Dryers"|"Dishwashers"],"fuel_type":null|"induction"|"electric"|"gas"|"dual fuel","venting_type":null|"ventless"|"vented","ada_compliant":null|true|false,"region_hint":null|"...","mep_constraints":["..."]}},"missingInputs":["..."],"suggestedBridges":[{{"label":"<=36 char button label","template":"UNIT_MIX_BOM|RFP_VE_BOARD|PRODUCT_DISCOVERY|CROSSWALK_SPLIT|CLEARANCE_BLUEPRINT|PARETO_EXPLORER|SUITE_ELEVATION|TCO_SIMULATOR|COMPARISON_MATRIX|DEEP_INSPECTOR|GUIDED_INTAKE","badge":"<=18 char tag","prompt":"Complete English prompt to open that UI workflow"}}]}}
-Provide 2 or 3 high-value suggestedBridges (strictly <= 3) strictly within LG's 4 commercial appliance categories."""
+{{"inferredSlots":{{"categories":["Cooking"|"Refrigeration"|"Washers & Dryers"|"Dishwashers"],"fuel_type":null|"induction"|"electric"|"gas"|"dual fuel","venting_type":null|"ventless"|"vented","ada_compliant":null|true|false,"region_hint":null|"...","mep_constraints":["..."]}},"missingInputs":["..."],"suggestedBridges":[{{"label":"<=36 char button label","template":"UNIT_MIX_BOM|RFP_VE_BOARD|PRODUCT_DISCOVERY|CROSSWALK_SPLIT|CLEARANCE_BLUEPRINT|PARETO_EXPLORER|SUITE_ELEVATION|TCO_SIMULATOR|COMPARISON_MATRIX|DEEP_INSPECTOR|GUIDED_INTAKE","badge":"<=18 char tag","prompt":"<=140 char UI command starting with Show/Build/Compare/Plot/Preview/Inspect"}}]}}
+Provide 2 or 3 high-value suggestedBridges (strictly <= 3) strictly within LG's 4 commercial appliance categories.
+CRITICAL BRIDGE RULES:
+- Every suggestedBridge prompt MUST be <= 140 characters, complete English, and begin with an explicit UI action verb (Show, Build, Compare, Plot, Preview, Inspect) — NEVER an open-ended question.
+- Use CROSSWALK_SPLIT or RFP_VE_BOARD ONLY when the user explicitly named a competitor brand or SKU. Use CLEARANCE_BLUEPRINT or DEEP_INSPECTOR for closet fit, venting, rough-in, or ADA clearance checks."""
 
 
 def _build_active_workspace_summary(session_state: dict[str, Any]) -> dict[str, Any]:
@@ -8098,7 +8134,37 @@ def _build_active_workspace_summary(session_state: dict[str, Any]) -> dict[str, 
     return summary
 
 
-def _sanitize_advisory_meta(raw_meta: Any, facets: dict[str, Any] | None = None) -> dict[str, Any]:
+def _truncate_word_boundary(raw: Any, max_len: int) -> str:
+    txt = _clean_str(raw)
+    if len(txt) <= max_len:
+        return txt
+    cut = txt[:max_len].rstrip()
+    if max_len < len(txt) and txt[max_len] not in (" ", "\t", ",", ";", "."):
+        last_sp = cut.rfind(" ")
+        if last_sp >= max_len // 2:
+            cut = cut[:last_sp]
+    return cut.rstrip(" ,;:-")
+
+
+def _has_competitor_context(
+    user_message: str,
+    criteria: dict[str, Any] | None,
+    session_state: dict[str, Any] | None,
+) -> bool:
+    crit = criteria or {}
+    if crit.get("competitor_sku") or crit.get("competitor_brand") or crit.get("multi_competitor_targets"):
+        return True
+    if ((session_state or {}).get("activeRfp") or {}).get("rows"):
+        return True
+    msg_low = (user_message or "").lower()
+    return any(re.search(rf"\b{re.escape(alias)}\b", msg_low) for alias in COMPETITOR_BRAND_ALIASES)
+
+
+def _sanitize_advisory_meta(
+    raw_meta: Any,
+    facets: dict[str, Any] | None = None,
+    has_competitor: bool = False,
+) -> dict[str, Any]:
     meta = raw_meta if isinstance(raw_meta, dict) else {}
     raw_slots = meta.get("inferredSlots") if isinstance(meta.get("inferredSlots"), dict) else {}
 
@@ -8114,33 +8180,37 @@ def _sanitize_advisory_meta(raw_meta: Any, facets: dict[str, Any] | None = None)
     vent_val = vent_raw if vent_raw in ("ventless", "vented") else None
     ada_raw = raw_slots.get("ada_compliant")
     ada_val = ada_raw if isinstance(ada_raw, bool) else None
-    region_val = _clean_str(raw_slots.get("region_hint"))[:64] or None
+    region_val = _truncate_word_boundary(raw_slots.get("region_hint"), 64) or None
     mep_list = [
-        _clean_str(item)[:48]
+        _truncate_word_boundary(item, 48)
         for item in (raw_slots.get("mep_constraints") or [])
         if _clean_str(item)
     ][:6]
 
     missing_list = [
-        _clean_str(item)[:48]
+        _truncate_word_boundary(item, 48)
         for item in (meta.get("missingInputs") or [])
         if _clean_str(item)
     ][:4]
 
     bridges: list[dict[str, str]] = []
     seen_prompts: set[str] = set()
+    clearance_cues = ("clearance", "rough-in", "rough in", "closet", "vent", "ada", "alcove", "fit", "duct")
     for raw_b in meta.get("suggestedBridges") or []:
         if not isinstance(raw_b, dict):
             continue
         tpl = _clean_str(raw_b.get("template")).upper()
         if tpl not in _ADVISORY_ALLOWED_TEMPLATES:
             continue
-        label = _clean_str(raw_b.get("label"))[:42]
-        prompt = _clean_str(raw_b.get("prompt"))[:240]
+        label = _truncate_word_boundary(raw_b.get("label"), 40)
+        prompt = _truncate_word_boundary(raw_b.get("prompt"), 180)
         if not label or not prompt or prompt.lower() in seen_prompts:
             continue
+        if tpl in ("CROSSWALK_SPLIT", "RFP_VE_BOARD") and not has_competitor:
+            prompt_low = prompt.lower()
+            tpl = "CLEARANCE_BLUEPRINT" if any(k in prompt_low for k in clearance_cues) else "PRODUCT_DISCOVERY"
         seen_prompts.add(prompt.lower())
-        badge = _clean_str(raw_b.get("badge"))[:22] or tpl.replace("_", " ").title()[:22]
+        badge = _truncate_word_boundary(raw_b.get("badge"), 22) or tpl.replace("_", " ").title()[:22]
         bridges.append({
             "label": label,
             "template": tpl,
@@ -8290,7 +8360,8 @@ def _build_fallback_advisory_response(
         if not has_suite
         else "Would you like to check front-elevation dimensions on this suite or schedule an engineer review for cut-sheets and 208V verification?"
     )
-    prose = f"{' '.join(notes[:2])} {questions}"[:_MAX_ADVISORY_CHAT_CHARS]
+    bullet_lines = "\n".join(f"• {n}" for n in notes[:3])
+    prose = f"{bullet_lines}\n\n{questions}"[:_MAX_ADVISORY_CHAT_CHARS]
     sanitized = _sanitize_advisory_meta(
         {
             "inferredSlots": {
@@ -8305,6 +8376,7 @@ def _build_fallback_advisory_response(
             "suggestedBridges": bridges[:_MAX_ADVISORY_BRIDGES],
         },
         facets=facets,
+        has_competitor=_has_competitor_context(user_message, criteria, session_state),
     )
     return prose, sanitized
 
@@ -8497,7 +8569,11 @@ async def stream_advisory_llm(
     prose, raw_meta = _parse_advisory_response("".join(full_chunks))
     if not prose and raw_meta is None:
         return None, None
-    sanitized = _sanitize_advisory_meta(raw_meta, facets=facets)
+    sanitized = _sanitize_advisory_meta(
+        raw_meta,
+        facets=facets,
+        has_competitor=_has_competitor_context(user_message, criteria, session_state),
+    )
     if stream_meta is not None:
         stream_meta["composerModel"] = model
         stream_meta["surfaceType"] = "B2B Advisory"
@@ -8700,6 +8776,7 @@ def _decide_turn_mode(
     decision_trace: dict[str, Any] | None,
     slot_patch: dict[str, Any] | None,
     user_message: str = "",
+    preferred_template: str = "",
 ) -> tuple[str, str]:
     """Combine DB cardinality diagnostics + Decision-1 SystemOne signals into a grounded UX mode."""
     ans = (decision_trace or {}).get("answers") or {}
@@ -8709,6 +8786,12 @@ def _decide_turn_mode(
     ui_tpl_conf = float((ans.get("ui_template") or {}).get("confidence") or 0.0)
     clarify_choice = (ans.get("needs_clarification") or {}).get("choice")
     next_axis = (ans.get("next_narrowing_axis") or {}).get("choice") or "CATEGORY"
+
+    pref_tpl = _clean_str(preferred_template).upper()
+    if pref_tpl not in _ADVISORY_ALLOWED_TEMPLATES:
+        pref_tpl = ""
+    if pref_tpl == "GUIDED_INTAKE":
+        return "AMBIGUOUS", next_axis
 
     has_hard_filter = bool(
         criteria.get("categories")
@@ -8724,7 +8807,7 @@ def _decide_turn_mode(
         or criteria.get("max_noise_dba")
     )
 
-    if criteria.get("out_of_scope_match") or (scope_choice == "OUT_OF_SCOPE" and scope_conf >= 0.7 and not has_hard_filter):
+    if criteria.get("out_of_scope_match") or (scope_choice == "OUT_OF_SCOPE" and scope_conf >= 0.7 and not has_hard_filter and not pref_tpl):
         return "OUT_OF_SCOPE", next_axis
 
     has_explicit_sku = bool(criteria.get("lg_sku") or criteria.get("competitor_sku") or competitor is not None)
@@ -8739,16 +8822,25 @@ def _decide_turn_mode(
         or ((slot_patch or {}).get("intent") == "advisory" and not has_explicit_ui_render)
         or (bool(_ADVISORY_CUE_RE.search(user_message or "")) and not has_explicit_ui_render)
     )
-    if is_advisory_signal and not has_explicit_sku:
+    if is_advisory_signal and not has_explicit_sku and not pref_tpl:
         return "ADVISORY", next_axis
 
-    if diag.get("match_quality") == "relaxed" and diag.get("relaxed_fields"):
+    is_workspace_blueprint = bool(
+        criteria.get("unit_mix_spec")
+        or criteria.get("bundle_mode") == "suite_bom"
+        or criteria.get("elevation_hint")
+        or criteria.get("pareto_hint")
+        or len(criteria.get("multi_competitor_targets") or []) >= 2
+        or (ui_tpl_choice in ("UNIT_MIX_BOM", "SUITE_ELEVATION", "RFP_VE_BOARD", "PARETO_EXPLORER") and ui_tpl_conf >= 0.55)
+        or bool(pref_tpl)
+    )
+    if diag.get("match_quality") == "relaxed" and diag.get("relaxed_fields") and not is_workspace_blueprint:
         return "RELAXED_TRADEOFF", next_axis
 
     if criteria.get("intent") in ("package_quote", "booking", "inspect", "compare") and diag.get("items"):
         return "DISCOVER", next_axis
 
-    if not criteria.get("lg_sku") and not criteria.get("competitor_sku") and competitor is None:
+    if not pref_tpl and not criteria.get("lg_sku") and not criteria.get("competitor_sku") and competitor is None:
         is_ambig_decision = (
             (scope_choice == "AMBIGUOUS" and scope_conf >= 0.65 and not criteria.get("categories"))
             or (clarify_choice == "YES_CLARIFY" and not criteria.get("categories") and not has_hard_filter)
@@ -8994,6 +9086,7 @@ class Uc7TurnRequest(BaseModel):
     reasoning_effort: str = Field(default="low", max_length=24)
     stream: bool = True
     crm_context: dict[str, Any] | None = None
+    preferred_template: str | None = Field(default=None, max_length=48)
 
 
 def _execute_action_fast_path(
@@ -9552,10 +9645,27 @@ async def _prepare_nl_context(
                 if on_decision_ready:
                     await on_decision_ready(decision_trace)
 
+    pref_tpl = _clean_str(req.preferred_template).upper()
+    if pref_tpl not in _ADVISORY_ALLOWED_TEMPLATES:
+        pref_tpl = ""
+
     prev_active_slots = json.loads(json.dumps(session_state.get("activeSlots") or {}))
     prev_units = session_state.get("units", 10)
     prev_units_explicit = bool(session_state.get("units_explicit", False))
     criteria = _merge_session_slots(session_state, extracted, slot_patch)
+    if (
+        pref_tpl
+        and pref_tpl not in ("UNIT_MIX_BOM", "SUITE_ELEVATION", "GUIDED_INTAKE")
+        and not criteria.get("categories")
+    ):
+        adv_cats = [
+            c for c in ((session_state.get("advisoryContext") or {}).get("categories") or [])
+            if c in ALLOWED_CATEGORIES
+        ]
+        if adv_cats:
+            criteria["categories"] = adv_cats[:2]
+            session_state["activeSlots"]["categories"] = criteria["categories"]
+
     if isinstance(slot_patch, dict):
         adv_ctx = dict(session_state.get("advisoryContext") or {})
         if _clean_str(slot_patch.get("region_hint")):
@@ -9755,10 +9865,14 @@ async def _prepare_nl_context(
         data_source = lg_source
 
     turn_mode, next_axis = _decide_turn_mode(
-        criteria, diag, competitor, decision_trace, slot_patch, user_message=user_message
+        criteria, diag, competitor, decision_trace, slot_patch,
+        user_message=user_message, preferred_template=pref_tpl,
     )
     clarifying_question = (slot_patch or {}).get("clarifying_question") or ""
-    blueprint = _resolve_ui_blueprint(criteria, diag, competitor, decision_trace, user_message)
+    blueprint = _resolve_ui_blueprint(
+        criteria, diag, competitor, decision_trace, user_message,
+        preferred_template=pref_tpl,
+    )
 
     category_pool: list[dict[str, Any]] | None = None
     if turn_mode == "ADVISORY":
@@ -10573,12 +10687,28 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
         scaffold_surface_created = False
         emitted_count = 0
 
+        pref_tpl = _clean_str(body.preferred_template).upper()
+        if pref_tpl not in _ADVISORY_ALLOWED_TEMPLATES:
+            pref_tpl = ""
+
         async def _on_decision(trace: dict[str, Any]) -> None:
             ans = trace.get("answers") or {}
             scope_ch = (ans.get("scope_status") or {}).get("choice") or ""
             tpl = (ans.get("ui_template") or {}).get("choice") or (ans.get("turn_intent") or {}).get("choice") or "DISCOVER"
             wgt = (ans.get("visual_widget") or {}).get("choice") or "NONE"
-            is_adv = scope_ch == "ADVISORY_PRE_UI" or tpl == "CHAT_ONLY_ADVISORY"
+            is_adv = False if pref_tpl else (scope_ch == "ADVISORY_PRE_UI" or tpl == "CHAT_ONLY_ADVISORY")
+            trace_for_scaffold = trace
+            if pref_tpl and pref_tpl != "GUIDED_INTAKE":
+                tpl = pref_tpl
+                trace_for_scaffold = {
+                    **trace,
+                    "answers": {
+                        **ans,
+                        "scope_status": {"choice": "IN_SCOPE", "confidence": 0.99},
+                        "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.99},
+                        "ui_template": {"choice": pref_tpl, "confidence": 0.99},
+                    },
+                }
             await prep_queue.put(("status", {
                 "stage": "advisory" if is_adv else "routing",
                 "surfaceType": "B2B Advisory" if is_adv else _BLUEPRINT_SURFACE_TYPES.get(tpl, ""),
@@ -10590,8 +10720,8 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 ),
                 "decision_trace": trace,
             }))
-            if trace.get("_slot_pending") and not is_adv:
-                sc_meta, sc_msgs = build_blueprint_scaffold_surface(trace, body.message or "")
+            if trace.get("_slot_pending") and not is_adv and pref_tpl != "GUIDED_INTAKE":
+                sc_meta, sc_msgs = build_blueprint_scaffold_surface(trace_for_scaffold, body.message or "")
                 if sc_meta and sc_msgs:
                     await prep_queue.put(("stream_block", {
                         "kind": "scaffold",

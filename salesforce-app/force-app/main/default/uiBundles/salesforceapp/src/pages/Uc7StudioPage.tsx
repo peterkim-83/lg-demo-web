@@ -48,7 +48,8 @@ const STAGE_SURFACE_LABELS: Record<string, string> = {
   inspect: 'Spec Inspector',
   compare: 'Comparison Matrix',
   quote: 'USD Quote',
-  book: 'Consultation'
+  book: 'Consultation',
+  advisory: 'B2B Advisory'
 };
 
 interface ChatItem {
@@ -472,10 +473,12 @@ export default function Uc7StudioPage() {
   const handleTurn = useCallback(async ({
     message = null,
     action = null,
+    preferredTemplate = null,
     userEcho = ''
   }: {
     message?: string | null;
     action?: { name: string; surfaceId?: string; context?: Record<string, unknown> } | null;
+    preferredTemplate?: string | null;
     userEcho?: string;
   }) => {
     if (busyRef.current) return;
@@ -532,6 +535,7 @@ export default function Uc7StudioPage() {
             action,
             reasoning_effort: 'none',
             stream: false,
+            preferred_template: preferredTemplate || undefined,
             crm_context: crmPayload
           },
           {
@@ -543,7 +547,7 @@ export default function Uc7StudioPage() {
               }
               if (evData.ui_action === 'preserve') {
                 setPendingHydration(false);
-              } else {
+              } else if (evData.stage !== 'routing' && evData.stage !== 'action') {
                 if (evData.stage) setStage(evData.stage);
                 if (evData.surfaceType) setSurfaceType(evData.surfaceType);
               }
@@ -1290,7 +1294,7 @@ export default function Uc7StudioPage() {
                           disabled={busy}
                           title={bridge.prompt}
                           onClick={() => {
-                            void handleTurn({ message: bridge.prompt, userEcho: bridge.prompt });
+                            void handleTurn({ message: bridge.prompt, preferredTemplate: bridge.template, userEcho: bridge.prompt });
                           }}
                         >
                           <span className="uc7-bridge-chip-label">{bridge.label}</span>

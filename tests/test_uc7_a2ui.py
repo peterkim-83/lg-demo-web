@@ -3113,3 +3113,255 @@ def test_advisory_chat_only_branch_preserves_canvas_and_caps_bridges(tmp_path, m
     )
     assert "IMC Section 504" in fb_prose or "Local Law 154" in fb_prose
     assert 1 <= len(fb_meta["suggestedBridges"]) <= 3
+
+
+def test_unit_mix_bom_prompt_bypasses_relaxed_tradeoff_in_live_mode(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({
+            "llm": {"apiKey": ""},
+            "decisionLlm": {
+                "endpoint": "https://frproject.openai.azure.com/openai/v1",
+                "model": "Decision-1",
+                "slotModel": "gpt-5.4-mini",
+                "apiKey": "dec-key",
+            },
+            "sqlitePath": str(db_path),
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+
+    class _UnitMixAsyncClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/systemone"):
+                return httpx.Response(
+                    200,
+                    json={
+                        "answers": {
+                            "scope_status": {"choice": "IN_SCOPE", "confidence": 0.99},
+                            "ui_template": {"choice": "UNIT_MIX_BOM", "confidence": 0.95},
+                            "visual_widget": {"choice": "NONE", "confidence": 0.90},
+                            "primary_category": {"choice": "Cooking", "confidence": 0.85},
+                            "needs_clarification": {"choice": "NO_SHOW_RESULTS", "confidence": 0.96},
+                            "next_narrowing_axis": {"choice": "NONE", "confidence": 0.90},
+                        }
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            msgs = (json or {}).get("messages") or []
+            sys_txt = (msgs[0].get("content") or "") if msgs else ""
+            if "A2UI_PATCH" in sys_txt or "editorial" in sys_txt.lower() or "commentary" in sys_txt.lower():
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "Configured 90-unit multi-typology LG suite BOM.\n---A2UI_PATCH---\n{\"subtitle\":\"90-unit 3-typology BOM ready\"}"}}]},
+                    request=httpx.Request("POST", url),
+                )
+            # Simulate flat slot extractor combining induction + ada_compliant across all categories (triggers relaxed filter)
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{
+                        "message": {
+                            "content": __import__("json").dumps({
+                                "intent": "package_quote",
+                                "categories": ["Refrigeration", "Cooking", "Washers & Dryers", "Dishwashers"],
+                                "width_in": None,
+                                "max_price_usd": None,
+                                "ada_compliant": True,
+                                "energy_star": None,
+                                "built_in": None,
+                                "fuel_type": "induction",
+                                "venting_type": None,
+                                "max_noise_dba": None,
+                                "competitor_brand": None,
+                                "units": 90,
+                                "reference_index": None,
+                                "bundle_mode": "suite_bom",
+                                "finish_family": None,
+                                "reset_slots": False,
+                                "clarifying_question": None,
+                            })
+                        }
+                    }]
+                },
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _UnitMixAsyncClient)
+
+    req = uc7.Uc7TurnRequest(
+        session_id="sess_unit_mix_live",
+        message="Build a full appliance suite BOM for a 90-unit project: 30 micro-studios, 45 1BR all-electric units, and 15 ADA units",
+        stream=False,
+    )
+    resp = asyncio.run(uc7.uc7_turn(req, _DummyRequest("application/json"), _user={}))
+    payload = resp.body if isinstance(resp.body, dict) else json.loads(resp.body.decode("utf-8"))
+    assert payload["stage"] != "tradeoff"
+    assert payload.get("blueprint", {}).get("template") == "UNIT_MIX_BOM"
+    comps = [
+        c
+        for m in payload["a2ui_messages"]
+        if isinstance(m, dict) and isinstance(m.get("updateComponents"), dict)
+        for c in (m["updateComponents"].get("components") or [])
+    ]
+    matrix = next((c for c in comps if c.get("component") == "UnitMixSuiteMatrix"), None)
+    assert matrix is not None
+    saved = uc7._SESSION_STORE.get("sess_unit_mix_live", sqlite_path=str(db_path))
+    assert saved is not None
+    typs = (saved.get("activeSuite") or {}).get("typologies") or []
+    assert len(typs) == 3
+    assert sum(int(t.get("units") or 0) for t in typs) == 90
+
+
+def test_advisory_bridge_preferred_template_forces_ui_and_never_loops(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    # 1. Word-boundary truncation and competitor-less CROSSWALK_SPLIT remap
+    long_prompt = (
+        "Show ventless 24-inch laundry closet dimensions including door swing clearance, condensate routing, "
+        "electrical rough-in spacing, filter access depth, and maintenance constraints for NYC multifamily retrofits"
+    )
+    sanitized = uc7._sanitize_advisory_meta(
+        {
+            "suggestedBridges": [
+                {
+                    "label": "Clearance Blueprint",
+                    "template": "CROSSWALK_SPLIT",
+                    "badge": "Fit Risk",
+                    "prompt": long_prompt,
+                }
+            ]
+        },
+        has_competitor=False,
+    )
+    bridge = sanitized["suggestedBridges"][0]
+    assert bridge["template"] == "CLEARANCE_BLUEPRINT"
+    assert len(bridge["prompt"]) <= 180
+    assert not bridge["prompt"].endswith("constrai")
+    assert long_prompt.startswith(bridge["prompt"])
+
+    # 2. Clicking a bridge with preferred_template="CLEARANCE_BLUEPRINT" bypasses ADVISORY loop & emits ClearanceFitDiagram
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({
+            "llm": {"apiKey": ""},
+            "decisionLlm": {
+                "endpoint": "https://frproject.openai.azure.com/openai/v1",
+                "model": "Decision-1",
+                "slotModel": "gpt-5.4-mini",
+                "apiKey": "dec-key",
+            },
+            "sqlitePath": str(db_path),
+        }),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+
+    # Seed advisoryContext category from prior advisory turn
+    seed_state = uc7._new_session_state()
+    seed_state["advisoryContext"] = {"categories": ["Washers & Dryers"]}
+    uc7._SESSION_STORE.set("sess_bridge_click", seed_state, 1800, sqlite_path=str(db_path))
+
+    class _BridgeClickClient:
+        def __init__(self, **_kw):
+            pass
+
+        async def __aenter__(self):
+            return self
+
+        async def __aexit__(self, *_a):
+            return False
+
+        async def post(self, url, headers=None, json=None):
+            if url.endswith("/systemone"):
+                # Even if Decision-1 tries to classify the phrasing as ADVISORY_PRE_UI, preferred_template must override
+                return httpx.Response(
+                    200,
+                    json={
+                        "answers": {
+                            "scope_status": {"choice": "ADVISORY_PRE_UI", "confidence": 0.91},
+                            "ui_template": {"choice": "CHAT_ONLY_ADVISORY", "confidence": 0.90},
+                            "visual_widget": {"choice": "NONE", "confidence": 0.88},
+                            "primary_category": {"choice": "Washers & Dryers", "confidence": 0.92},
+                            "needs_clarification": {"choice": "YES_CLARIFY", "confidence": 0.85},
+                            "next_narrowing_axis": {"choice": "NONE", "confidence": 0.80},
+                        }
+                    },
+                    request=httpx.Request("POST", url),
+                )
+            msgs = (json or {}).get("messages") or []
+            sys_txt = (msgs[0].get("content") or "") if msgs else ""
+            if "A2UI_PATCH" in sys_txt or "commentary" in sys_txt.lower():
+                return httpx.Response(
+                    200,
+                    json={"choices": [{"message": {"content": "Verified ventless closet clearances.\n---A2UI_PATCH---\n{\"subtitle\":\"24-inch ventless closet clearances\"}"}}]},
+                    request=httpx.Request("POST", url),
+                )
+            return httpx.Response(
+                200,
+                json={
+                    "choices": [{
+                        "message": {
+                            "content": __import__("json").dumps({
+                                "intent": "advisory",
+                                "categories": ["Washers & Dryers"],
+                                "width_in": 24,
+                                "max_price_usd": None,
+                                "ada_compliant": None,
+                                "energy_star": None,
+                                "built_in": None,
+                                "fuel_type": None,
+                                "venting_type": "ventless",
+                                "max_noise_dba": None,
+                                "competitor_brand": None,
+                                "units": None,
+                                "reference_index": None,
+                                "bundle_mode": None,
+                                "finish_family": None,
+                                "reset_slots": False,
+                                "clarifying_question": None,
+                            })
+                        }
+                    }]
+                },
+                request=httpx.Request("POST", url),
+            )
+
+    monkeypatch.setattr(uc7.httpx, "AsyncClient", _BridgeClickClient)
+
+    req = uc7.Uc7TurnRequest(
+        session_id="sess_bridge_click",
+        message="Map appliance clearance and service-access risks for a 24-inch laundry closet in a NYC multifamily retrofit.",
+        preferred_template="CLEARANCE_BLUEPRINT",
+        stream=False,
+    )
+    resp = asyncio.run(uc7.uc7_turn(req, _DummyRequest("application/json"), _user={}))
+    payload = resp.body if isinstance(resp.body, dict) else json.loads(resp.body.decode("utf-8"))
+    assert payload["stage"] != "advisory"
+    assert payload.get("ui_action") != "preserve"
+    assert payload.get("blueprint", {}).get("template") == "CLEARANCE_BLUEPRINT"
+    comps = [
+        c
+        for m in payload["a2ui_messages"]
+        if isinstance(m, dict) and isinstance(m.get("updateComponents"), dict)
+        for c in (m["updateComponents"].get("components") or [])
+    ]
+    assert any(c.get("component") == "ClearanceFitDiagram" for c in comps)

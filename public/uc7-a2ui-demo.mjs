@@ -398,7 +398,15 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
 
   function setStatus(text, isError = false) {
     if (!dom.statusLine) return;
-    dom.statusLine.textContent = text;
+    dom.statusLine.title = text;
+    if (typeof document !== 'undefined' && typeof dom.statusLine.replaceChildren === 'function') {
+      const span = document.createElement('span');
+      span.className = 'uc7-status-text';
+      span.textContent = text;
+      dom.statusLine.replaceChildren(span);
+    } else {
+      dom.statusLine.textContent = text;
+    }
     dom.statusLine.classList.toggle('is-error', Boolean(isError));
   }
 
@@ -435,7 +443,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       inspect: 'Spec Inspector',
       compare: 'Comparison Matrix',
       quote: 'USD Quote',
-      book: 'Consultation'
+      book: 'Consultation',
+      advisory: 'B2B Advisory'
     };
     state.surfaceType = surfaceType || labelMap[state.stage] || 'Dynamic UI';
     if (dom.turnTypeBadge) {
@@ -570,7 +579,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       }
       btn.addEventListener('click', () => {
         if (state.busy) return;
-        handleTurn({ message: b.prompt, userEcho: b.prompt });
+        handleTurn({ message: b.prompt, preferredTemplate: b.template || null, userEcho: b.prompt });
       });
       wrap.appendChild(btn);
     }
@@ -830,7 +839,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     return `[Decision-1] scope=${trace.scope_status || '-'} · category=${trace.primary_category || '-'} · axis=${trace.narrowing_axis || '-'}`;
   }
 
-  async function handleTurn({ message = null, action = null, userEcho = '' }) {
+  async function handleTurn({ message = null, action = null, preferredTemplate = null, userEcho = '' }) {
     if (state.busy) return;
     state.busy = true;
     if (dom.sendBtn) dom.sendBtn.disabled = true;
@@ -877,12 +886,13 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
           action,
           allowLiveSkulytics: allowLive,
           reasoningEffort,
+          preferredTemplate,
           onEvent: (ev) => {
             if (ev.event === 'status' && ev.data?.message) {
               setStatus(ev.data.message);
               if (ev.data.ui_action === 'preserve') {
                 dom.surfaceHost?.classList.remove('is-pending-hydration');
-              } else if (ev.data.stage || ev.data.surfaceType) {
+              } else if (ev.data.stage !== 'routing' && ev.data.stage !== 'action' && (ev.data.stage || ev.data.surfaceType)) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
               if (ev.data.stage === 'routing') setPipelinePhase('routing');
@@ -981,9 +991,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         if (state.turnValidationError) {
           setStatus(`A2UI Validation Notice: ${state.turnValidationError}`, true);
         } else if (meta?.ui_action === 'preserve') {
-          setStatus(`Live OCI FastAPI · ${meta?.data_source || 'B2B Advisory'}`);
+          setStatus(`OCI Live · ${meta?.data_source || 'B2B Advisory'}`);
         } else {
-          setStatus(`Live OCI FastAPI · ${meta?.data_source || 'Completed'}`);
+          setStatus(`OCI Live · ${meta?.data_source || 'Completed'}`);
         }
         finishStreamBanner(
           meta?.ui_action === 'preserve' ? 'B2B Advisory · Canvas preserved' : (meta?.data_source || 'OCI FastAPI'),

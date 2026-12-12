@@ -982,7 +982,10 @@ test('UC7 Pre-UI ADVISORY preserve contract and <=3 bridge chips in WebApp demo'
   assert.match(demoSrc, /advisory_bridges/);
   assert.match(demoSrc, /\.slice\(0,\s*3\)/);
   assert.match(demoSrc, /attachAdvisoryBridges/);
+  assert.match(demoSrc, /preferredTemplate/);
+  assert.match(demoSrc, /stage\s*!==\s*'routing'/);
   assert.match(cssSrc, /#view-uc7 \.uc7-msg-bridges/);
   assert.match(cssSrc, /#view-uc7 \.uc7-bridge-chip/);
+  assert.match(cssSrc, /white-space:\s*pre-line/);
   assert.equal(/[가-힣]/.test(demoSrc), false);
 });
