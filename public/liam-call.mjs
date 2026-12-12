@@ -1,5 +1,6 @@
 import { LIAM_ADDITIONAL_MESSAGES, UltravoxSession, connectUc3Session } from './uc3-session.mjs';
 import {
+  computeDisconnectDrainMs,
   createCharacterController,
   createTranscriptStore,
   isHandoffInvokingMessage,
@@ -82,6 +83,8 @@ let sarahSessionFailedMessage = '';
 let pendingSarahSession = null;
 let liamStoppedAfterHandoff = false;
 let sarahPrewarmTimer = null;
+let disconnectDrainTimer = null;
+let drainingDisconnect = false;
 
 const callJoinAt = performance.now();
 const timelineLog = [];
@@ -242,10 +245,11 @@ function syncMuteButton() {
   muteBtn.textContent = muted ? '🔇 음소거 해제' : '🎙️ 음소거';
 }
 
-async function finish(message = '통화가 종료되었습니다.') {
+async function finish(message = '통화가 종료되었습니다.', { graceful = false } = {}) {
   if (ended) return;
   ended = true;
   clearSarahPrewarmTimer();
+  clearDisconnectDrainTimer();
   endBtn.disabled = true;
   muteBtn.disabled = true;
   characterSwitchBtn.disabled = true;
@@ -257,7 +261,7 @@ async function finish(message = '통화가 종료되었습니다.') {
   } catch {}
   try {
     if (avatarBridge) {
-      await avatarBridge.dispose();
+      await avatarBridge.dispose({ graceful });
       avatarBridge = null;
     }
   } catch {}
@@ -328,6 +332,14 @@ function clearSarahPrewarmTimer() {
     clearTimeout(sarahPrewarmTimer);
     sarahPrewarmTimer = null;
   }
+}
+
+function clearDisconnectDrainTimer() {
+  if (disconnectDrainTimer !== null) {
+    clearTimeout(disconnectDrainTimer);
+    disconnectDrainTimer = null;
+  }
+  drainingDisconnect = false;
 }
 
 function cancelUnusedSarahPrewarm() {
@@ -671,8 +683,37 @@ window.addEventListener('message', async event => {
     }
 
     await connectUc3Session(session, payload.joinUrl, state => {
-      if (ended) return;
-      if (state === 'disconnected') return void finish();
+      if (ended || drainingDisconnect) return;
+      if (state === 'disconnected') {
+        const prevStatus = lastStatus;
+        lastStatus = state;
+        if (prevStatus === 'speaking') {
+          lastSpeakingEndedAt = Date.now();
+        }
+        avatarBridge?.setUltravoxStatus(state);
+        const drainMs = computeDisconnectDrainMs({
+          hasAvatarBridge: Boolean(avatarBridge),
+          syncMode,
+          lastStatus: prevStatus,
+          lastSpeakingEndedAt,
+        });
+        if (drainMs > 0) {
+          drainingDisconnect = true;
+          muteBtn.disabled = true;
+          characterSwitchBtn.disabled = true;
+          if (syncModeBtn) syncModeBtn.disabled = true;
+          statusEl.textContent = '통화 마무리 중...';
+          statusPill.textContent = '종료 중';
+          logTimeline('disconnect_drain_start', { drainMs, syncMode });
+          disconnectDrainTimer = setTimeout(() => {
+            disconnectDrainTimer = null;
+            drainingDisconnect = false;
+            void finish('통화가 종료되었습니다.', { graceful: true });
+          }, drainMs);
+          return;
+        }
+        return void finish('통화가 종료되었습니다.', { graceful: true });
+      }
       const prevStatus = lastStatus;
       lastStatus = state;
       if (prevStatus === 'speaking' && state !== 'speaking') {

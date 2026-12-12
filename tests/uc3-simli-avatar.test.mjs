@@ -333,3 +333,87 @@ test('predictive Sarah prewarm matchers detect handoff cues without false positi
   assert.equal(isHandoffInvokingMessage({ type: 'tool_used', toolName: 'hand_off' }), false);
   assert.equal(isHandoffInvokingMessage({ type: 'invoking_tool', toolName: 'queryCorpus' }), false);
 });
+
+test('createSimliBridge flushes silence tail on speaking->disconnecting and skips ClearBuffer on graceful dispose', async () => {
+  let workletInstance = null;
+  const origAudioWorkletNode = globalThis.AudioWorkletNode;
+  globalThis.AudioWorkletNode = class MockAudioWorkletNode {
+    constructor() {
+      this.port = { onmessage: null, postMessage() {} };
+      workletInstance = this;
+    }
+    connect() {}
+    disconnect() {}
+  };
+
+  const simliClients = [];
+  class MockSimliClient {
+    constructor(sessionToken, videoEl, audioEl) {
+      this.sessionToken = sessionToken;
+      this.videoEl = videoEl;
+      this.audioEl = audioEl;
+      this.handlers = new Map();
+      this.sentAudio = [];
+      this.clearBufferCount = 0;
+      this.stopCount = 0;
+      this.audioContext = { close: async () => {} };
+      simliClients.push(this);
+    }
+    on(ev, cb) {
+      if (!this.handlers.has(ev)) this.handlers.set(ev, new Set());
+      this.handlers.get(ev).add(cb);
+    }
+    emit(ev, ...args) {
+      this.handlers.get(ev)?.forEach(cb => cb(...args));
+    }
+    async start() {
+      this.audioEl.srcObject = { id: `${this.sessionToken}-audio` };
+      this.audioEl.emit('canplay');
+      this.emit('start');
+    }
+    async stop() { this.stopCount += 1; }
+    sendAudioData(bytes) { this.sentAudio.push(bytes); }
+    ClearBuffer() { this.clearBufferCount += 1; }
+  }
+
+  const mockAudioContext = {
+    destination: {},
+    audioWorklet: { async addModule() {} },
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; },
+  };
+  const videos = { liam: createMockMediaElement(), sarah: createMockMediaElement() };
+  const audios = { liam: createMockMediaElement(), sarah: createMockMediaElement() };
+  const timeline = [];
+
+  try {
+    const bridge = await createSimliBridge({
+      audioContext: mockAudioContext,
+      sessions: { liam: { sessionToken: 'tok-liam', faceId: 'face-liam' }, sarah: null },
+      videos,
+      audios,
+      syncMode: 'locked',
+      connectTimeoutMs: 50,
+      loadSdk: async () => ({ SimliClient: MockSimliClient, LogLevel: { WARN: 2 } }),
+      onTimelineEvent: (ev, detail) => timeline.push([ev, detail]),
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 20));
+    const client = simliClients[0];
+
+    bridge.setUltravoxStatus('speaking');
+    const pcmChunk = new Int16Array(SIMLI_CHUNK_SAMPLES).fill(800);
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcmChunk.buffer, rms: 0.05 } });
+
+    bridge.setUltravoxStatus('disconnecting');
+    assert.equal(client.sentAudio.length, 2);
+    assert.equal(client.sentAudio[1].length, 3200);
+    assert.ok(timeline.some(([ev]) => ev === 'simli_utterance_done'));
+
+    await bridge.dispose({ graceful: true });
+    assert.equal(client.clearBufferCount, 0);
+    assert.equal(client.stopCount, 1);
+    assert.equal(timeline.some(([ev]) => ev === 'simli_interrupt'), false);
+  } finally {
+    globalThis.AudioWorkletNode = origAudioWorkletNode;
+  }
+});

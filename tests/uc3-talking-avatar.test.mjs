@@ -9,6 +9,7 @@ import {
 } from '../public/uc3-talking-avatar-helpers.mjs';
 import { createTalkingAvatarBridge } from '../public/uc3-talking-avatar-bridge.mjs';
 import { normalizeAvatarProvider } from '../public/uc3-simli-helpers.mjs';
+import { computeDisconnectDrainMs } from '../public/uc3-tavus-helpers.mjs';
 
 test('encodeTalkingAvatarAudioFrame, hasAnyTalkingAvatarSession, and normalizeAvatarProvider work accurately', () => {
   assert.equal(normalizeAvatarProvider('talking-avatar', false), 'talking-avatar');
@@ -296,4 +297,156 @@ test('static contracts: Talking Avatar UI checkbox, no lead leakage, and bridge 
   assert.match(bridgeSrc, /type:\s*'clear'/);
   assert.match(launcherSrc, /\/uc3\/talking-avatar\/sessions\/start/);
   assert.match(callSrc, /createTalkingAvatarBridge/);
+  assert.match(callSrc, /computeDisconnectDrainMs/);
+  assert.match(callSrc, /disconnect_drain_start/);
+});
+
+test('computeDisconnectDrainMs computes remaining avatar buffer drain window accurately', () => {
+  assert.equal(computeDisconnectDrainMs({ hasAvatarBridge: false, lastStatus: 'speaking' }), 0);
+  assert.equal(computeDisconnectDrainMs({ hasAvatarBridge: true, syncMode: 'locked', lastStatus: 'speaking' }), 850);
+  assert.equal(computeDisconnectDrainMs({ hasAvatarBridge: true, syncMode: 'low-latency', lastStatus: 'speaking' }), 250);
+  assert.equal(
+    computeDisconnectDrainMs({
+      hasAvatarBridge: true,
+      syncMode: 'locked',
+      lastStatus: 'disconnecting',
+      lastSpeakingEndedAt: 1000,
+      now: 1053,
+    }),
+    797
+  );
+  assert.equal(
+    computeDisconnectDrainMs({
+      hasAvatarBridge: true,
+      syncMode: 'locked',
+      lastStatus: 'disconnecting',
+      lastSpeakingEndedAt: 1000,
+      now: 2200,
+    }),
+    0
+  );
+  assert.equal(
+    computeDisconnectDrainMs({
+      hasAvatarBridge: true,
+      syncMode: 'locked',
+      lastStatus: 'listening',
+      lastSpeakingEndedAt: 0,
+      now: 2000,
+    }),
+    0
+  );
+});
+
+test('createTalkingAvatarBridge flushes silence tail on speaking->disconnecting and skips clear on graceful dispose', async () => {
+  let workletInstance = null;
+  const origAudioWorkletNode = globalThis.AudioWorkletNode;
+  const origMediaStream = globalThis.MediaStream;
+
+  globalThis.AudioWorkletNode = class MockAudioWorkletNode {
+    constructor() {
+      this.port = { onmessage: null, postMessage() {} };
+      workletInstance = this;
+    }
+    connect() {}
+    disconnect() {}
+  };
+  globalThis.MediaStream = class MockMediaStream {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+  };
+
+  const sockets = [];
+  const peerConnections = [];
+  class MockPeerConnection {
+    constructor() {
+      this.ontrack = null;
+      this.onconnectionstatechange = null;
+      peerConnections.push(this);
+    }
+    async setRemoteDescription() {}
+    async createAnswer() { return { type: 'answer', sdp: 'v=0-answer' }; }
+    async setLocalDescription(desc) { this.localDescription = desc; }
+    close() {}
+  }
+  class MockWebSocket {
+    constructor() {
+      this.readyState = 1;
+      this.sent = [];
+      this.closedWith = null;
+      this.onmessage = null;
+      sockets.push(this);
+      queueMicrotask(() => {
+        this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) });
+      });
+    }
+    send(payload) {
+      this.sent.push(payload);
+      if (typeof payload === 'string') {
+        const msg = JSON.parse(payload);
+        if (msg.type === 'view') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: 'view_offer', id: msg.id, viewId: 'v-1', sdp: 'v=0-offer' }) });
+          });
+        } else if (msg.type === 'view_answer') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: 'view_ready', id: msg.id, viewId: msg.viewId }) });
+            const pc = peerConnections.at(-1);
+            pc?.ontrack?.({ track: { kind: 'video', id: 'vid-1' } });
+            pc?.ontrack?.({ track: { kind: 'audio', id: 'aud-1' } });
+          });
+        }
+      }
+    }
+    close(code = 1000) {
+      this.readyState = 3;
+      this.closedWith = code;
+    }
+  }
+
+  const mockAudioContext = {
+    destination: {},
+    audioWorklet: { async addModule() {} },
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; },
+  };
+  const videos = { liam: createMockVideoElement(), sarah: createMockVideoElement() };
+  const timeline = [];
+
+  try {
+    const bridge = await createTalkingAvatarBridge({
+      audioContext: mockAudioContext,
+      sessions: {
+        liam: { wsUrl: 'wss://example/uc3/talking-avatar/ws/liam?ticket=t1', avatarId: 'ava19', sampleRate: 24000 },
+        sarah: null,
+      },
+      videos,
+      syncMode: 'locked',
+      connectTimeoutMs: 200,
+      WebSocketImpl: MockWebSocket,
+      RTCPeerConnectionImpl: MockPeerConnection,
+      onTimelineEvent: (ev, detail) => timeline.push([ev, detail]),
+    });
+
+    await new Promise(resolve => setTimeout(resolve, 35));
+    const ws = sockets[0];
+
+    bridge.setUltravoxStatus('speaking');
+    const pcmChunk = new Int16Array(TALKING_AVATAR_CHUNK_SAMPLES).fill(700);
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcmChunk.buffer, rms: 0.05 } });
+
+    // Transition directly from speaking -> disconnecting (hangUp behavior)
+    bridge.setUltravoxStatus('disconnecting');
+    const binarySent = ws.sent.filter(item => item instanceof Uint8Array);
+    assert.equal(binarySent.length, 2);
+    assert.equal(binarySent[1].length, 12 + 2400 * 2);
+    assert.ok(timeline.some(([ev]) => ev === 'talking_avatar_utterance_done'));
+
+    await bridge.dispose({ graceful: true });
+    assert.equal(ws.closedWith, 1000);
+    assert.equal(ws.sent.some(item => typeof item === 'string' && JSON.parse(item).type === 'clear'), false);
+    assert.equal(timeline.some(([ev]) => ev === 'talking_avatar_interrupt'), false);
+  } finally {
+    globalThis.AudioWorkletNode = origAudioWorkletNode;
+    globalThis.MediaStream = origMediaStream;
+  }
 });

@@ -8,6 +8,27 @@ export function shouldForwardEchoChunk({ ultravoxStatus, rms, sentChunkCount, th
   return ultravoxStatus === 'speaking';
 }
 
+export const REMOTE_DISCONNECT_DRAIN_LOCKED_MS = 850;
+export const REMOTE_DISCONNECT_DRAIN_LOW_LATENCY_MS = 250;
+
+export function computeDisconnectDrainMs({
+  hasAvatarBridge = false,
+  syncMode = 'locked',
+  lastStatus = 'idle',
+  lastSpeakingEndedAt = 0,
+  now = Date.now(),
+  lockedDrainMs = REMOTE_DISCONNECT_DRAIN_LOCKED_MS,
+  lowLatencyDrainMs = REMOTE_DISCONNECT_DRAIN_LOW_LATENCY_MS,
+} = {}) {
+  if (!hasAvatarBridge) return 0;
+  const windowMs = syncMode === 'locked' ? lockedDrainMs : lowLatencyDrainMs;
+  if (windowMs <= 0) return 0;
+  if (lastStatus === 'speaking') return windowMs;
+  if (!Number.isFinite(lastSpeakingEndedAt) || lastSpeakingEndedAt <= 0) return 0;
+  const elapsed = Math.max(0, now - lastSpeakingEndedAt);
+  return Math.max(0, windowMs - elapsed);
+}
+
 export function clampPopupDimensions(desiredWidth, desiredHeight, availWidth, availHeight) {
   const safeAvailW = Number.isFinite(availWidth) && availWidth > 0 ? availWidth : desiredWidth;
   const safeAvailH = Number.isFinite(availHeight) && availHeight > 0 ? availHeight : desiredHeight;

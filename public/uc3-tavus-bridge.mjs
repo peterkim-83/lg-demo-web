@@ -420,7 +420,7 @@ export async function createTavusBridge({
     setUltravoxStatus(nextStatus) {
       if (disposed) return;
       const prevStatus = ultravoxStatus;
-      if (prevStatus === 'speaking' && (nextStatus === 'listening' || nextStatus === 'idle' || nextStatus === 'thinking')) {
+      if (prevStatus === 'speaking' && nextStatus !== 'speaking') {
         finishUtterance();
       }
       ultravoxStatus = nextStatus;
@@ -485,14 +485,19 @@ export async function createTavusBridge({
 
     getState: getSnapshot,
 
-    async dispose() {
+    async dispose({ graceful = false } = {}) {
       if (disposed) return;
       disposed = true;
       if (displaySwitchTimer !== null) {
         clearTimeout(displaySwitchTimer);
         displaySwitchTimer = null;
       }
-      interrupt(pcmCharacter);
+      if (graceful) {
+        finishUtterance();
+        try { workletNode.port.postMessage({ type: 'reset' }); } catch {}
+      } else {
+        interrupt(pcmCharacter);
+      }
       if (audioEl) {
         audioEl.muted = false;
         audioEl = null;
