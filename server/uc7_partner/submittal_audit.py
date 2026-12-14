@@ -26,9 +26,9 @@ def build_submittal_audit(catalog_repo: Any, line_items: list[dict[str, Any]]) -
                         {
                             "key": "catalog_record",
                             "label": "Catalog Spec Record",
-                            "status": "Missing → BSR Verification Required",
+                            "status": "Missing → LG Rep Verification Required",
                             "attached": False,
-                            "detail": f"{sku} not found in skulytics.db",
+                            "detail": f"{sku} not found in verified LG commercial catalog",
                         }
                     ],
                 }
@@ -72,14 +72,14 @@ def build_submittal_audit(catalog_repo: Any, line_items: list[dict[str, Any]]) -
             {
                 "key": "spec_sheet_doc",
                 "label": "Spec Sheet / Install Manual",
-                "status": "Attached" if has_doc else "Missing → BSR Verification Required",
+                "status": "Attached" if has_doc else "Missing → LG Rep Verification Required",
                 "attached": has_doc,
-                "detail": docs[0].get("url") if has_doc else "No verified PDF/doc URL in skulytics.db",
+                "detail": docs[0].get("url") if has_doc else "No verified spec sheet PDF published in catalog",
             },
             {
                 "key": "clearance_dimensions",
                 "label": "Cutout & Door-Swing Clearances",
-                "status": "Attached" if has_clearance else "Missing → BSR Verification Required",
+                "status": "Attached" if has_clearance else "Missing → LG Rep Verification Required",
                 "attached": has_clearance,
                 "detail": prod.get("clearance_text")
                 or f"{prod.get('width_in')}\"W x {prod.get('depth_in')}\"D x {prod.get('height_in')}\"H",
@@ -87,28 +87,28 @@ def build_submittal_audit(catalog_repo: Any, line_items: list[dict[str, Any]]) -
             {
                 "key": "energy_star",
                 "label": "ENERGY STAR Certification",
-                "status": "Attached" if has_energy_star else "Missing → BSR Verification Required",
+                "status": "Attached" if has_energy_star else "Missing → LG Rep Verification Required",
                 "attached": has_energy_star,
                 "detail": "ENERGY STAR verified" if has_energy_star else "Not marked ENERGY STAR in catalog",
             },
             {
                 "key": "ada_compliance",
                 "label": "ADA / FHA Accessibility",
-                "status": "Attached" if has_ada else "Missing → BSR Verification Required",
+                "status": "Attached" if has_ada else "Missing → LG Rep Verification Required",
                 "attached": has_ada,
-                "detail": "ADA compliant flag verified" if has_ada else "Verify ADA unit mix requirement with BSR",
+                "detail": "ADA compliant flag verified" if has_ada else "Verify ADA unit mix requirement with LG Sales Rep",
             },
             {
                 "key": "baba_origin",
                 "label": "BABA Origin Attestation",
-                "status": "Attached" if has_baba else "Missing → BSR Verification Required",
+                "status": "Attached" if has_baba else "Missing → LG Rep Verification Required",
                 "attached": has_baba,
-                "detail": "BABA certified" if has_baba else "BABA attestation not in catalog; request BSR sign-off",
+                "detail": "BABA certified" if has_baba else "BABA attestation not in catalog; request LG Sales Rep sign-off",
             },
             {
                 "key": "mep_rough_in",
                 "label": "MEP Rough-In & Voltage",
-                "status": "Attached" if not needs_208v_check else "Missing → BSR Verification Required",
+                "status": "Attached" if not needs_208v_check else "Missing → LG Rep Verification Required",
                 "attached": not needs_208v_check,
                 "detail": " · ".join(mep_detail_parts) or "Standard 120V/plumbing rough-in",
             },

@@ -120,7 +120,7 @@ def build_mandatory_accessories(line_items: list[dict[str, Any]]) -> list[dict[s
                 "name": name,
                 "qty": qty,
                 "unit_price_usd": None,
-                "price_label": "$0 / TBD (BSR Quote Verification Required)",
+                "price_label": "$0 / TBD (LG Sales Rep Quote Required)",
                 "bsr_verification_required": True,
                 "reason": reason,
             }
@@ -177,7 +177,7 @@ def derive_pricing_status(revision: dict[str, Any], today_iso: str | None = None
         price_lock_expired = True
 
     if effective_status == "BSR_CONFIRMED":
-        badge = f"BSR Confirmed (Price Locked until {expires_at})" if expires_at else "BSR Confirmed (Price Locked)"
+        badge = f"LG Confirmed (Price Locked until {expires_at})" if expires_at else "LG Confirmed (Price Locked)"
     elif effective_status == "PRICE_LOCK_EXPIRED":
         badge = f"Price Lock Expired ({expires_at}) — Re-confirmation Required"
     else:

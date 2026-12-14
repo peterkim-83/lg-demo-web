@@ -321,7 +321,7 @@ class PartnerCollabService:
         if not grounded_lines:
             raise PartnerServiceError(
                 422,
-                f"No requested SKUs were found in verified skulytics.db catalog ({', '.join(unresolved_skus)})",
+                f"No requested SKUs were found in verified LG commercial catalog ({', '.join(unresolved_skus)})",
             )
 
         delivery_tier = _clean_str(payload.get("delivery_tier") or "standard").lower()
@@ -487,7 +487,7 @@ class PartnerCollabService:
 
         grounded_lines, unresolved = _reground_skus_from_catalog(self.catalog_repo, sku_pairs)
         if not grounded_lines:
-            raise PartnerServiceError(422, f"No valid LG SKUs found in skulytics.db ({', '.join(unresolved)})")
+            raise PartnerServiceError(422, f"No valid LG SKUs found in verified LG commercial catalog ({', '.join(unresolved)})")
 
         delivery_tier = _clean_str(payload.get("delivery_tier") or "standard").lower()
         if delivery_tier not in DELIVERY_TIER_RATES_USD:
@@ -721,7 +721,7 @@ class PartnerCollabService:
             if eol_sub_sku:
                 sub_prod = self.catalog_repo.get_lg_by_sku(eol_sub_sku)
                 if sub_prod is None:
-                    raise PartnerServiceError(422, f"Substitute SKU {eol_sub_sku} not found in skulytics.db")
+                    raise PartnerServiceError(422, f"Substitute SKU {eol_sub_sku} not found in verified LG commercial catalog")
                 eol_sub_info = {
                     "substitute_sku": sub_prod["sku"],
                     "name": sub_prod.get("name"),

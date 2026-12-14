@@ -623,8 +623,8 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   assert.match(css, /#F6F5F2/i);
   assert.match(catalogSrc, /hasOuterDims/);
   assert.match(catalogSrc, /hasDoorSwing/);
-  assert.match(catalogSrc, /CAD Outer Dimensions Not Listed in SQLite/);
-  assert.match(catalogSrc, /DOOR-SWING CLEARANCE NOT LISTED IN SQLITE/);
+  assert.match(catalogSrc, /CAD Outer Dimensions Not Published/);
+  assert.match(catalogSrc, /DOOR-SWING CLEARANCE NOT PUBLISHED/);
   assert.match(catalogSrc, /count-4/);
   assert.match(catalogSrc, /count-6/);
   assert.match(catalogSrc, /table-layout:\s*fixed/);
@@ -1022,7 +1022,7 @@ test('Phase 1: 2 new A2UI components (SubmittalReadinessBoard, BsrCollabRequestC
                 docUrl: 'https://www.lg.com/us/support/product/lg-LRFLC2716S',
                 checks: [
                   { key: 'spec_sheet_doc', label: 'Spec Sheet', attached: true, status: 'Attached' },
-                  { key: 'baba_origin', label: 'BABA Origin', attached: false, status: 'Missing → BSR Verification Required' }
+                  { key: 'baba_origin', label: 'BABA Origin', attached: false, status: 'Missing → LG Rep Verification Required' }
                 ]
               }
             ]
@@ -1030,13 +1030,13 @@ test('Phase 1: 2 new A2UI components (SubmittalReadinessBoard, BsrCollabRequestC
           {
             id: 'collabComp',
             component: 'BsrCollabRequestComposer',
-            title: 'BSR Collaboration Composer',
+            title: 'Sales Rep Review Request',
             projectId: 'PRJ-DEMO-BLD-DRAFT',
             quoteRevisionId: 'REV-PRJ-DEMO-BLD-DRAFT-1',
             selectedRequestType: 'SPA',
             pricingBadge: 'Reference Budget Estimate (Non-Binding)',
             deliveryTier: 'standard',
-            accessoriesNote: 'Install kits $0 / TBD (BSR Quote Verification Required)',
+            accessoriesNote: 'Install kits $0 / TBD (LG Sales Rep Quote Required)',
             lineItems: [{ sku: 'LRFLC2716S', name: '27 Cu. Ft. Counter-Depth MAX', qty: 40, unitMsrpUsd: 2699 }]
           }
         ]
@@ -1066,7 +1066,7 @@ test('Phase 1: Distributor Client Proposal View completely strips LG buy cost & 
     tax_usd: 0,
     reference_total_usd: 10000,
     line_items: [{ sku: 'LRFLC2716S', name: 'LG 27 Cu. Ft. Refrigerator', qty: 10, unit_msrp_usd: 2000 }],
-    accessories: [{ name: 'Braided Water Line', qty: 10, price_label: '$0 / TBD (BSR Quote Verification Required)' }]
+    accessories: [{ name: 'Braided Water Line', qty: 10, price_label: '$0 / TBD (LG Sales Rep Quote Required)' }]
   };
   const partnerAccount = {
     company_name: 'Pacific Crest Contract Supply',
@@ -1093,12 +1093,12 @@ test('Phase 1: Distributor Client Proposal View completely strips LG buy cost & 
     audit: {
       overall_readiness_pct: 50,
       missing_count: 1,
-      items: [{ sku: 'LRFLC2716S', name: 'LG Fridge', qty: 10, checks: [{ label: 'BABA', attached: false, status: 'Missing → BSR Verification Required', detail: 'Verify with BSR' }] }]
+      items: [{ sku: 'LRFLC2716S', name: 'LG Fridge', qty: 10, checks: [{ label: 'BABA', attached: false, status: 'Missing → LG Rep Verification Required', detail: 'Verify with LG Sales Rep' }] }]
     },
     partnerAccount
   });
   assert.match(binder, /SUBMITTAL GAP AUDIT BINDER/);
-  assert.match(binder, /Missing → BSR Verification Required/);
+  assert.match(binder, /Missing → LG Rep Verification Required/);
 
   // Reconcile line-item extended totals to exact Proposal Subtotal when confirmed_total_usd differs from reference
   const confDistProj = {
@@ -1137,10 +1137,23 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   assert.match(cssSrc, /#view-uc7 \.uc7-ph-btn\.is-accent:hover:not\(:disabled\)[\s\S]*color:\s*#FFFFFF/);
   assert.match(catSrc, /\.day\.selected:hover:not\(:disabled\)[\s\S]*color:\s*#FFFFFF/);
   assert.match(cssSrc, /@media \(max-width:\s*1360px\)[\s\S]*#view-uc7\.is-inspector-open \.uc7-inspector-drawer[\s\S]*position:\s*absolute/);
-  assert.match(shellSrc, /Demo BSR Review/);
+  assert.match(shellSrc, /Demo Rep Review \(Simulator\)/);
+  assert.match(shellSrc, /Sales Rep Requests/);
   assert.match(shellSrc, /uc7-pp-loading-overlay/);
   assert.match(shellSrc, /withLoading/);
   assert.match(demoSrc, /dom\.chatInput\.value\.trim\(\) === String\(message\)\.trim\(\)[\s\S]*dom\.chatInput\.value = ''/);
+
+  // Zero developer jargon & zero raw BSR strings allowed in user-facing Partner Shell copy
+  assert.equal(/skulytics\.db|partner_ops\.db|\bSQLite\b|gpt-5\.4-mini|Decision-1|\bBSR:|Pending BSR|Submit BSR|Demo BSR/i.test(shellSrc), false, 'partner-shell must not expose dev jargon or BSR acronym');
+  assert.equal(/\bSQLite\b|Decision-1/i.test(catSrc), false, 'catalog UI must not expose SQLite or Decision-1');
+
+  // Verify formatUserFacingSource maps internal backend data_source strings cleanly
+  installMinimalDomShim();
+  const { formatUserFacingSource } = await import('../public/uc7-a2ui-demo.mjs');
+  assert.equal(formatUserFacingSource('SQLite LG Master · gpt-5.4-mini'), 'LG Commercial Catalog');
+  assert.equal(formatUserFacingSource('SQLite Competitor Ref + LG Master'), 'LG Spec & Crosswalk');
+  assert.equal(formatUserFacingSource('Live Skulytics API (Cached to SQLite)'), 'LG Verified Catalog (Live)');
+  assert.equal(formatUserFacingSource('B2B Domain Advisory · gpt-5.4-mini', { isPreserve: true }), 'LG B2B Advisory');
 
   const turnedPayloads = [];
   const liveClient = createUc7LiveClient({

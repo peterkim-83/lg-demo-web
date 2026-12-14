@@ -1584,7 +1584,7 @@ export function buildUc7ConciergeSurface(surfaceId = UC7_SURFACE_ID) {
       id: 'concPrompts',
       component: 'InteractivePromptGrid',
       title: 'Explore B2B Package, Value-Engineering & Engineering Workflows',
-      subtitle: 'Backed by Decision-1 routing + live SQLite facet verification',
+      subtitle: 'Verified LG commercial specifications, clearances & USD pricing',
       items: [
         {
           title: '90-Unit Multi-Family Suite BOM',
@@ -4107,7 +4107,7 @@ export function createUc7LiveClient({ apiBaseUrl, fetchImpl = globalThis.fetch, 
   return {
     async sendTurn({ sessionId = '', message = null, action = null, allowLiveSkulytics = false, reasoningEffort = 'low', preferredTemplate = null, workspaceContext = null, onEvent = () => {} }) {
       const token = await getIdToken();
-      if (!token) throw new Error('Sign in with Google to use Live OCI FastAPI mode.');
+      if (!token) throw new Error('Sign in with Google to use Partner Portal (Live) mode.');
 
       const payload = {
         session_id: sessionId || undefined,

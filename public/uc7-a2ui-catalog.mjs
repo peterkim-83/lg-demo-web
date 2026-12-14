@@ -1755,7 +1755,7 @@ class LgClearanceFitDiagram extends A2uiLitElement {
           <div class="grid-canvas">
             ${!hasOuterDims ? litHtml`
               <div class="placeholder-box">
-                <div class="placeholder-title">CAD Outer Dimensions Not Listed in SQLite</div>
+                <div class="placeholder-title">CAD Outer Dimensions Not Published</div>
                 <div class="placeholder-sub">${p.marginText || 'Verify standard built-in cutout and manufacturer installation PDF before millwork sign-off.'}</div>
               </div>
             ` : hasDoorSwing ? litHtml`
@@ -1807,7 +1807,7 @@ class LgClearanceFitDiagram extends A2uiLitElement {
                   <text x="340" y="148" text-anchor="middle" fill="#3E434D" font-family="JetBrains Mono, monospace" font-size="11">${cabDimTxt}</text>
                   <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FDF2F4' : '#EDF7F3'} stroke=${fitStatus === 'exceed' ? '#F5A8BC' : '#9CD7C3'}></rect>
                   <text x="79" y="138" text-anchor="middle" fill=${fitStatus === 'exceed' ? '#A50034' : '#0D6E52'} font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${marginTxt}</text>
-                  <text x="340" y="234" text-anchor="middle" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">DOOR-SWING CLEARANCE NOT LISTED IN SQLITE — VERIFY SPEC PDF</text>
+                  <text x="340" y="234" text-anchor="middle" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">DOOR-SWING CLEARANCE NOT PUBLISHED — VERIFY SPEC PDF</text>
                   <line x1="570" y1="60" x2="570" y2="210" stroke="#1E40AF" stroke-width="1.5"></line>
                   <line x1="562" y1="60" x2="578" y2="60" stroke="#1E40AF" stroke-width="1.5"></line>
                   <line x1="562" y1="210" x2="578" y2="210" stroke="#1E40AF" stroke-width="1.5"></line>
@@ -3944,7 +3944,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
               </svg>
             </div>
             ${Number(p.excludedCount || 0) > 0 ? litHtml`
-              <div class="excluded-note">${p.excludedCount} model(s) excluded from chart because ${yAxis.label} is not published in SQLite.</div>
+              <div class="excluded-note">${p.excludedCount} model(s) excluded from chart because ${yAxis.label} is not published in manufacturer specs.</div>
             ` : ''}
           </div>
 
@@ -5184,14 +5184,14 @@ class LgSubmittalReadinessBoard extends A2uiLitElement {
         <div class="hdr">
           <div>
             <h3>${p.title || 'Submittal Package Readiness'}</h3>
-            <div class="meta">Project ${p.projectId || 'ACTIVE'} · Grounded in skulytics.db specs &amp; documents</div>
+            <div class="meta">Project ${p.projectId || 'ACTIVE'} · Verified LG commercial specs &amp; documents</div>
           </div>
           <span class="badge ${Number(p.overallReadinessPct || 0) >= 75 ? 'emerald' : 'warning'}">${Number(p.overallReadinessPct || 0)}% Attached</span>
         </div>
         <div class="kpi-row">
           <span>Attached: <strong>${Number(p.attachedCount || 0)}</strong></span>
           <span>·</span>
-          <span>Missing → BSR Verification Required: <strong>${Number(p.missingCount || 0)}</strong></span>
+          <span>Missing → LG Rep Verification Required: <strong>${Number(p.missingCount || 0)}</strong></span>
         </div>
         <div class="sku-list">
           ${items.map((item) => litHtml`
@@ -5207,7 +5207,7 @@ class LgSubmittalReadinessBoard extends A2uiLitElement {
                 ${(Array.isArray(item.checks) ? item.checks : []).map((chk) => litHtml`
                   <div class="chk-item">
                     <span>${chk.label || ''}</span>
-                    <span class=${chk.attached ? 'chk-ok' : 'chk-miss'}>${chk.status || (chk.attached ? 'Attached' : 'Missing → BSR Verification Required')}</span>
+                    <span class=${chk.attached ? 'chk-ok' : 'chk-miss'}>${chk.status || (chk.attached ? 'Attached' : 'Missing → LG Rep Verification Required')}</span>
                   </div>
                 `)}
               </div>
@@ -5216,7 +5216,7 @@ class LgSubmittalReadinessBoard extends A2uiLitElement {
         </div>
         ${actions.length ? litHtml`
           <div class="foot">
-            <span class="meta">Missing ADA, 208V derating, or BABA origin docs route to [UC7-TECH] BSR sign-off.</span>
+            <span class="meta">Missing ADA, 208V derating, or BABA origin docs route to your LG Sales Rep for technical sign-off.</span>
             <div class="btn-row">
               ${actions.map((act) => litHtml`
                 <button type="button" class="btn ${act.variant === 'primary' ? 'primary' : ''}"
@@ -5262,7 +5262,7 @@ class LgBsrCollabRequestComposer extends A2uiLitElement {
       <div class="card">
         <div class="hdr">
           <div>
-            <h3>${p.title || 'Structured BSR Collaboration Request'}</h3>
+            <h3>${p.title || 'Structured Sales Rep Review Request'}</h3>
             <div class="meta">Project ${p.projectId || ''} · Revision ${p.quoteRevisionId || 'REV-1'} · Delivery: ${p.deliveryTier || 'standard'}</div>
           </div>
           <span class="badge indigo">${p.pricingBadge || 'Reference Budget Estimate (Non-Binding)'}</span>
@@ -5283,7 +5283,7 @@ class LgBsrCollabRequestComposer extends A2uiLitElement {
         </div>
         ${actions.length ? litHtml`
           <div class="foot">
-            <span class="meta">Submitting freezes ${p.quoteRevisionId || 'revision'} and routes to assigned LG BSR.</span>
+            <span class="meta">Submitting freezes ${p.quoteRevisionId || 'revision'} and routes to your assigned LG Sales Rep.</span>
             <div class="btn-row">
               ${actions.map((act) => litHtml`
                 <button type="button" class="btn ${act.variant === 'primary' ? 'primary' : ''}"

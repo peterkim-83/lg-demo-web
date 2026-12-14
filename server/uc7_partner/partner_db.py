@@ -643,7 +643,7 @@ def seed_demo_data(
                             "delta_usd": round((confirmed_total or 0.0) - pricing["reference_total_usd"], 2),
                             "price_lock_expires_at": price_lock_exp,
                             "confirmed_delivery_eta": confirmed_eta,
-                            "bsr_comment": req_meta.get("comment") or "Approved by BSR.",
+                            "bsr_comment": req_meta.get("comment") or "Approved by LG Sales Rep.",
                         }
                     conn.execute(
                         """
@@ -754,7 +754,7 @@ def resolve_partner_account(
                         partner_type, tax_id_masked, resale_cert_verified,
                         reference_discount_band, reference_discount_pct,
                         assigned_bsr_name, assigned_bsr_email, sf_account_id, created_at
-                    ) VALUES (?, NULL, ?, ?, 'Multi-Family Builder', NULL, 0, 'Standard Builder Reference (10%)', 0.10, 'LG BSR Desk', 'bsr-desk@lge-b2b.example.com', NULL, ?)
+                    ) VALUES (?, NULL, ?, ?, 'Multi-Family Builder', NULL, 0, 'Standard Builder Reference (10%)', 0.10, 'LG Commercial Sales Desk', 'sales-desk@lge-b2b.example.com', NULL, ?)
                     """,
                     (acct_id, uid, company, now_iso),
                 )

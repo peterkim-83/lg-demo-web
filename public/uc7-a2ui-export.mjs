@@ -509,7 +509,7 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     return (
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
       `<tr><td style="padding:14px 16px;">` +
-      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'BSR Collaboration Request')} ([UC7-${escapeHtml(comp.selectedRequestType || 'SPA')}])</div>` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'Sales Rep Review Request')} ([UC7-${escapeHtml(comp.selectedRequestType || 'SPA')}])</div>` +
       `<div style="font-size:12px;color:#5c626e;margin:3px 0 8px;">${escapeHtml(comp.summaryDraft || '')}</div>` +
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rowsHtml}</table>` +
       `</td></tr></table>`
@@ -713,7 +713,7 @@ function renderPlainNode(compId, compMap, dataModel, itemCtx, visited, lines) {
     return;
   }
   if (type === 'BsrCollabRequestComposer') {
-    lines.push(`${comp.title || 'BSR Request'} ([UC7-${comp.selectedRequestType || 'SPA'}])`);
+    lines.push(`${comp.title || 'Sales Rep Request'} ([UC7-${comp.selectedRequestType || 'SPA'}])`);
     if (comp.summaryDraft) lines.push(comp.summaryDraft);
     for (const it of comp.lineItems || []) {
       lines.push(`- ${it.sku}: ${Number(it.qty || 1)} units`);
@@ -935,7 +935,7 @@ export function compileDistributorProposal({
     `<tbody>${rowsHtml}</tbody></table>` +
     `<div style="margin-top:12px;text-align:right;font-size:13px;">` +
     `<div>Reference Budget Total: <strong>$${refTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</strong></div>` +
-    (confTotal != null ? `<div style="color:#0d6e52;font-weight:700;">BSR Confirmed Cost: $${confTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</div>` : '') +
+    (confTotal != null ? `<div style="color:#0d6e52;font-weight:700;">LG Confirmed Cost: $${confTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</div>` : '') +
     `</div></td></tr></table>`;
 
   const plainText = [
@@ -944,7 +944,7 @@ export function compileDistributorProposal({
     `Bill-To: ${billToLabel} | Ship-To: ${shipToLabel}`,
     ...lineItems.map((it) => `- ${it.sku} x ${it.qty}: LG List $${Number(it.unit_msrp_usd || 0).toFixed(2)} | LG Net $${(Number(it.unit_msrp_usd || 0) * effectiveMultiplier).toFixed(2)}`),
     `Reference Budget Total: $${refTotal.toFixed(2)} USD`,
-    ...(confTotal != null ? [`BSR Confirmed Cost: $${confTotal.toFixed(2)} USD`] : []),
+    ...(confTotal != null ? [`LG Confirmed Cost: $${confTotal.toFixed(2)} USD`] : []),
   ].join('\n');
 
   return { mode: 'internal_cost', html, plainText };
@@ -981,7 +981,7 @@ export function buildSubmittalBinderHtml({ project = {}, audit = {}, partnerAcco
     <div style="background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;padding:16px 20px;margin-bottom:14px;">
       <div style="font-size:11px;font-weight:700;color:#a50034;">LG NORTH AMERICA B2B · SUBMITTAL GAP AUDIT BINDER</div>
       <h1 style="font-size:18px;margin:4px 0;">${escapeHtml(project.project_name || 'Project Submittal')}</h1>
-      <div style="font-size:12px;color:#5c626e;">Partner: ${escapeHtml(partnerAccount.company_name || '')} · Jobsite ZIP: ${escapeHtml(project.jobsite_zip || '')} · Readiness: ${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.missing_count || 0)} Missing → BSR Verification Required)</div>
+      <div style="font-size:12px;color:#5c626e;">Partner: ${escapeHtml(partnerAccount.company_name || '')} · Jobsite ZIP: ${escapeHtml(project.jobsite_zip || '')} · Readiness: ${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.missing_count || 0)} Missing → LG Rep Verification Required)</div>
     </div>
     ${sections}
   </div>

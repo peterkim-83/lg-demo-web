@@ -218,6 +218,28 @@ function ensureA2uiStyles() {
   }
 }
 
+export function formatUserFacingSource(rawSource = '', { isPreserve = false, isLocal = false } = {}) {
+  const src = String(rawSource || '').trim();
+  if (isPreserve || /advisory/i.test(src)) return 'LG B2B Advisory';
+  if (isLocal) return 'LG Demo Catalog';
+  if (/crosswalk|competitor/i.test(src)) return 'LG Spec & Crosswalk';
+  if (/live skulytics|live catalog|skulytics api/i.test(src)) return 'LG Verified Catalog (Live)';
+  if (!src || /sqlite|gpt-|decision-1|oci|fastapi|azure/i.test(src)) return 'LG Commercial Catalog';
+  return src;
+}
+
+export function sanitizeStatusBannerText(rawText = '') {
+  const txt = String(rawText || '').trim();
+  if (!txt) return '';
+  if (/^Error:/i.test(txt)) return txt;
+  if (/sqlite|skulytics\.db|partner_ops\.db|gpt-|decision-1|oci\s*fastapi|oci\s*live|azure\s*openai/i.test(txt)) {
+    if (/crosswalk/i.test(txt)) return 'LG Spec & Crosswalk ready';
+    if (/advisory/i.test(txt)) return 'LG B2B Advisory ready';
+    return 'LG Commercial Catalog';
+  }
+  return txt;
+}
+
 export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   if (!section) return null;
   ensureA2uiStyles();
@@ -625,9 +647,11 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
 
   function showStreamBanner(text, meta = '', isStreaming = true) {
     if (!dom.streamBanner) return;
-    dom.streamBanner.hidden = false;
+    if (!partnerShell.isActive() || partnerShell.getActiveTab() === 'a2ui_canvas') {
+      dom.streamBanner.hidden = false;
+    }
     dom.streamBanner.classList.toggle('is-streaming', Boolean(isStreaming));
-    if (dom.streamText) dom.streamText.textContent = text;
+    if (dom.streamText) dom.streamText.textContent = sanitizeStatusBannerText(text);
     if (dom.streamMeta) dom.streamMeta.textContent = meta;
     dom.surfaceHost?.classList.toggle('is-streaming', Boolean(isStreaming));
     if (!isStreaming) {
@@ -895,13 +919,13 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       return;
     }
     if (state.user) {
-      dom.authBadge.textContent = `Signed in · ${state.user.email || 'Live SQLite + gpt-6-luna'}`;
+      dom.authBadge.textContent = `Signed in · ${state.user.email || 'LG Partner Account'}`;
       dom.authBadge.classList.add('is-signed-in');
       pill?.classList.remove('is-warning');
       dom.authBtn.hidden = true;
       dom.authBtn.disabled = true;
     } else {
-      dom.authBadge.textContent = 'Sign in for Live OCI FastAPI';
+      dom.authBadge.textContent = 'Sign in for Partner Portal';
       dom.authBadge.classList.remove('is-signed-in');
       pill?.classList.add('is-warning');
       dom.authBtn.hidden = false;
@@ -964,20 +988,20 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
         applyA2uiMessages(res.a2ui_messages);
         dom.surfaceHost?.classList.remove('is-pending-hydration');
         appendStreamLogLine(`[local] ${res.stage} (${res.surfaceType || res.stage}) · ${state.latestComponentsMap.size} blocks`);
-        appendChatMessage('assistant', res.reply, res.dataSource);
-        setStatus(`Local Preset · ${res.dataSource}`);
-        finishStreamBanner(res.dataSource || 'Verified local catalog', `${state.latestComponentsMap.size} blocks`);
+        appendChatMessage('assistant', res.reply, formatUserFacingSource(res.dataSource, { isLocal: true }));
+        setStatus(`Demo Catalog · ${formatUserFacingSource(res.dataSource, { isLocal: true })}`);
+        finishStreamBanner(formatUserFacingSource(res.dataSource, { isLocal: true }), `${state.latestComponentsMap.size} blocks`);
       } else {
         state.lastTurnMessages = [];
         await ensureAuthClient();
         if (!state.user) {
-          throw new Error('Please sign in with Google before calling Live OCI FastAPI.');
+          throw new Error('Please sign in with Google to access the Partner Portal.');
         }
         const reasoningEffort = 'none';
-        setStatus('Streaming from OCI FastAPI (Decision-1 + gpt-5.4-mini)...');
+        setStatus('Generating LG commercial recommendation...');
         dom.surfaceHost?.classList.add('is-pending-hydration');
         setPipelinePhase('routing');
-        showStreamBanner('Routing intent with Decision-1 & querying SQLite...', 'SSE', true);
+        showStreamBanner('Analyzing request & checking LG commercial catalog...', 'Live', true);
         appendStreamLogLine('> POST /uc7/a2ui/turn');
         let streamedReply = null;
         let replyRendered = false;
@@ -1061,10 +1085,11 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               const bridges = Array.isArray(ev.data?.advisory_bridges) ? ev.data.advisory_bridges.slice(0, 3) : [];
               if (ev.data?.reply && !replyRendered) {
                 replyRendered = true;
+                const badgeLabel = formatUserFacingSource(ev.data.data_source, { isPreserve });
                 if (streamingBubble) {
-                  finalizeStreamingChatBubble(streamingBubble, ev.data.reply, ev.data.data_source || 'OCI FastAPI', bridges);
+                  finalizeStreamingChatBubble(streamingBubble, ev.data.reply, badgeLabel, bridges);
                 } else {
-                  appendChatMessage('assistant', ev.data.reply, ev.data.data_source || 'OCI FastAPI', bridges);
+                  appendChatMessage('assistant', ev.data.reply, badgeLabel, bridges);
                 }
               }
             } else if (ev.event === 'a2ui_message') {
@@ -1086,24 +1111,25 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
           if (line) appendStreamLogLine(line);
         }
         const metaBridges = Array.isArray(meta?.advisory_bridges) ? meta.advisory_bridges.slice(0, 3) : [];
+        const metaSourceLabel = formatUserFacingSource(meta?.data_source, { isPreserve: meta?.ui_action === 'preserve' });
         if (meta?.reply && !replyRendered) {
           if (streamingBubble) {
-            finalizeStreamingChatBubble(streamingBubble, meta.reply, meta.data_source || 'OCI FastAPI', metaBridges);
+            finalizeStreamingChatBubble(streamingBubble, meta.reply, metaSourceLabel, metaBridges);
           } else {
-            appendChatMessage('assistant', meta.reply, meta.data_source || 'OCI FastAPI', metaBridges);
+            appendChatMessage('assistant', meta.reply, metaSourceLabel, metaBridges);
           }
         } else if (streamingBubble) {
-          finalizeStreamingChatBubble(streamingBubble, streamingBubble.body.textContent, meta?.data_source || 'OCI FastAPI', metaBridges);
+          finalizeStreamingChatBubble(streamingBubble, streamingBubble.body.textContent, metaSourceLabel, metaBridges);
         }
         if (state.turnValidationError) {
           setStatus(`A2UI Validation Notice: ${state.turnValidationError}`, true);
         } else if (meta?.ui_action === 'preserve') {
-          setStatus(`OCI Live · ${meta?.data_source || 'B2B Advisory'}`);
+          setStatus(`Partner Portal · ${metaSourceLabel}`);
         } else {
-          setStatus(`OCI Live · ${meta?.data_source || 'Completed'}`);
+          setStatus(`Partner Portal · ${metaSourceLabel}`);
         }
         finishStreamBanner(
-          meta?.ui_action === 'preserve' ? 'B2B Advisory · Canvas preserved' : (meta?.data_source || 'OCI FastAPI'),
+          meta?.ui_action === 'preserve' ? 'LG B2B Advisory · Canvas preserved' : metaSourceLabel,
           `${state.latestComponentsMap.size} blocks`
         );
       }
@@ -1173,7 +1199,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     state.mode = 'live';
     syncModeUi();
     await ensureAuthClient();
-    setStatus('Live OCI FastAPI mode active (Azure OpenAI gpt-6-luna + SQLite).');
+    setStatus('Connected to LG Partner Portal (Live Catalog).');
   });
 
   dom.authBtn?.addEventListener('click', async () => {

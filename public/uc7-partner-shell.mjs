@@ -13,7 +13,7 @@ const PARTNER_TABS = [
   { id: 'my_desk', label: 'My Desk' },
   { id: 'projects_bom', label: 'Projects & BOM' },
   { id: 'submittals', label: 'Submittals' },
-  { id: 'bsr_requests', label: 'BSR Requests' },
+  { id: 'bsr_requests', label: 'Sales Rep Requests' },
   { id: 'a2ui_canvas', label: 'A2UI Workspace' },
 ];
 
@@ -23,7 +23,40 @@ const DELIVERY_OPTIONS = [
   { value: 'white_glove', label: 'White-Glove In-Unit ($240/u)' },
 ];
 
-const REQUEST_TYPES = ['SPA', 'EOL', 'TECH', 'COI', 'DISP'];
+const REQUEST_TYPE_OPTIONS = [
+  { value: 'SPA', label: 'SPA · Special Pricing & Price Lock' },
+  { value: 'EOL', label: 'EOL · Discontinued Model Substitute' },
+  { value: 'TECH', label: 'TECH · 208V / ADA / BABA Sign-Off' },
+  { value: 'COI', label: 'COI · Jobsite Delivery & Insurance' },
+  { value: 'DISP', label: 'DISP · Model Suite Display Allowance' },
+];
+
+function formatProjectStatus(rawStatus) {
+  const s = String(rawStatus || '').toUpperCase();
+  if (s === 'DRAFT') return 'Draft';
+  if (s === 'PENDING_BSR') return 'Pending LG Review';
+  if (s === 'BSR_CONFIRMED') return 'LG Confirmed';
+  if (s === 'PRICE_LOCK_EXPIRED') return 'Price Lock Expired';
+  return rawStatus || 'Draft';
+}
+
+function formatSyncStatus(rawSync) {
+  const s = String(rawSync || '').toUpperCase();
+  if (s === 'PENDING_SF') return 'Queued for Salesforce';
+  if (s === 'RECONCILE_NEEDED') return 'Updating Salesforce';
+  if (s === 'SYNCED') return 'Synced with Salesforce';
+  return rawSync || '';
+}
+
+function formatRequestDecision(rawStatus) {
+  const s = String(rawStatus || '').toUpperCase();
+  if (s === 'OPEN') return 'Open';
+  if (s === 'IN_REVIEW') return 'In Review';
+  if (s === 'CONFIRMED') return 'Confirmed';
+  if (s === 'COUNTER_OFFERED') return 'Counter-Offered';
+  if (s === 'DECLINED') return 'Declined';
+  return rawStatus || '';
+}
 
 function escapeHtml(raw) {
   return String(raw ?? '')
@@ -97,18 +130,18 @@ export function createUc7PartnerShell({
     }
     if (existing) {
       const lbl = existing.querySelector('[data-uc7-loading-label]');
-      if (lbl) lbl.textContent = loadingMessage || 'Syncing with OCI...';
+      if (lbl) lbl.textContent = loadingMessage || 'Syncing workspace...';
       return;
     }
     const overlay = document.createElement('div');
     overlay.className = 'uc7-pp-loading-overlay';
-    overlay.innerHTML = `<div class="uc7-pp-loading-pill" role="status" aria-live="polite"><span class="uc7-pp-spinner" aria-hidden="true"></span><span data-uc7-loading-label>${escapeHtml(loadingMessage || 'Syncing with OCI...')}</span></div>`;
+    overlay.innerHTML = `<div class="uc7-pp-loading-pill" role="status" aria-live="polite"><span class="uc7-pp-spinner" aria-hidden="true"></span><span data-uc7-loading-label>${escapeHtml(loadingMessage || 'Syncing workspace...')}</span></div>`;
     paneEl.prepend(overlay);
   }
 
   async function withLoading(message, fn) {
     loadingCount += 1;
-    loadingMessage = message || 'Syncing with OCI...';
+    loadingMessage = message || 'Syncing workspace...';
     renderLoadingOverlay();
     try {
       return await fn();
@@ -221,7 +254,7 @@ export function createUc7PartnerShell({
           <span class="uc7-ph-company">${escapeHtml(acct.company_name || 'Partner Account')}</span>
           <span class="uc7-ph-chip">${escapeHtml(acct.partner_type || 'Multi-Family Builder')}</span>
           <span class="uc7-ph-chip is-muted">${escapeHtml(taxBadge)}</span>
-          <span class="uc7-ph-bsr">BSR: <strong>${escapeHtml(acct.assigned_bsr_name || 'LG BSR')}</strong></span>
+          <span class="uc7-ph-bsr">Sales Rep: <strong>${escapeHtml(acct.assigned_bsr_name || 'LG Sales Rep')}</strong></span>
         </div>
         <div class="uc7-ph-controls">
           ${meData.demoPersonaSwitchAllowed && personas.length ? `
@@ -233,7 +266,7 @@ export function createUc7PartnerShell({
             </label>
           ` : ''}
           ${activeTab === 'a2ui_canvas' && tier1Intent?.selected_skus?.length ? `<button type="button" class="uc7-ph-btn is-accent" data-uc7-ph="promote" ${actionInFlight ? 'disabled' : ''}>Save Tier 1 (${tier1Intent.selected_skus.length} SKUs) → Project</button>` : ''}
-          ${meData.demoPersonaSwitchAllowed ? `<button type="button" class="uc7-ph-btn" data-uc7-ph="reset_demo" title="Reset partner_ops.db demo projects only">Demo Reset</button>` : ''}
+          ${meData.demoPersonaSwitchAllowed ? `<button type="button" class="uc7-ph-btn" data-uc7-ph="reset_demo" title="Reset partner demo workspace projects to initial seed data">Demo Reset</button>` : ''}
         </div>
       </div>
       <div class="uc7-ph-row2">
@@ -247,8 +280,8 @@ export function createUc7PartnerShell({
           `).join('')}
         </nav>
         <div class="uc7-ph-right-meta">
-          ${activeProject ? `<span class="uc7-ph-proj-pill" title="${escapeHtml(activeProject.project_name)}">${escapeHtml(activeProject.project_id)} · ${escapeHtml(activeProject.effective_status || activeProject.status)}</span>` : ''}
-          <button type="button" class="uc7-ph-btn" data-uc7-ph="refresh" title="Refresh partner state">↻ Sync</button>
+          ${activeProject ? `<span class="uc7-ph-proj-pill" title="${escapeHtml(activeProject.project_name)}">${escapeHtml(activeProject.project_id)} · ${escapeHtml(formatProjectStatus(activeProject.effective_status || activeProject.status))}</span>` : ''}
+          <button type="button" class="uc7-ph-btn" data-uc7-ph="refresh" title="Refresh partner workspace">↻ Sync</button>
         </div>
       </div>
     `;
@@ -261,12 +294,12 @@ export function createUc7PartnerShell({
     });
 
     headerEl.querySelector('[data-uc7-ph="reset_demo"]')?.addEventListener('click', async () => {
-      await withLoading('Resetting partner_ops.db demo workspace...', async () => {
+      await withLoading('Resetting demo workspace projects...', async () => {
         await apiClient.resetDemo();
         activeProject = null;
         await loadAll({ preserveProjectId: false });
       });
-      onStatus('Reset partner_ops.db demo projects (skulytics.db untouched).');
+      onStatus('Demo workspace projects reset to initial state.');
     });
 
     headerEl.querySelector('[data-uc7-ph="promote"]')?.addEventListener('click', async (ev) => {
@@ -284,8 +317,8 @@ export function createUc7PartnerShell({
     });
 
     headerEl.querySelector('[data-uc7-ph="refresh"]')?.addEventListener('click', async () => {
-      await withLoading('Synchronizing partner workspace with OCI...', () => loadAll({ preserveProjectId: true }));
-      onStatus('Synchronized partner workspace with OCI.');
+      await withLoading('Synchronizing partner workspace...', () => loadAll({ preserveProjectId: true }));
+      onStatus('Synchronized partner workspace.');
     });
 
     headerEl.querySelectorAll('[data-uc7-tab-btn]').forEach((btn) => {
@@ -303,7 +336,7 @@ export function createUc7PartnerShell({
     } else {
       showStaticPane(true);
       if (tabId === 'submittals' && activeProject?.project_id && !activeSubmittalAudit && apiClient) {
-        await withLoading('Running skulytics.db Submittal Gap Audit...', async () => {
+        await withLoading('Running Submittal Gap Audit...', async () => {
           activeSubmittalAudit = await apiClient.getSubmittalAudit(activeProject.project_id);
         });
       }
@@ -333,12 +366,12 @@ export function createUc7PartnerShell({
         <div class="uc7-pp-hero">
           <div>
             <h2>${escapeHtml(acct.company_name || 'Partner Command Center')}</h2>
-            <p>${escapeHtml(acct.partner_type || '')} · Reference Band: <strong>${escapeHtml(acct.reference_discount_band || '')}</strong> · Assigned BSR: ${escapeHtml(acct.assigned_bsr_name || '')}</p>
+            <p>${escapeHtml(acct.partner_type || '')} · Reference Band: <strong>${escapeHtml(acct.reference_discount_band || '')}</strong> · Assigned Sales Rep: ${escapeHtml(acct.assigned_bsr_name || '')}</p>
           </div>
           <div class="uc7-pp-kpis">
             <span class="uc7-pp-kpi"><strong>${draftCount}</strong> Draft</span>
-            <span class="uc7-pp-kpi is-warn"><strong>${pendCount}</strong> Pending BSR</span>
-            <span class="uc7-pp-kpi is-ok"><strong>${confCount}</strong> Confirmed</span>
+            <span class="uc7-pp-kpi is-warn"><strong>${pendCount}</strong> Pending LG Review</span>
+            <span class="uc7-pp-kpi is-ok"><strong>${confCount}</strong> LG Confirmed</span>
             ${expCount ? `<span class="uc7-pp-kpi is-err"><strong>${expCount}</strong> Expired</span>` : ''}
           </div>
         </div>
@@ -352,7 +385,7 @@ export function createUc7PartnerShell({
               <div class="uc7-pp-card" data-uc7-open-proj="${escapeHtml(p.project_id)}">
                 <div class="uc7-pp-card-top">
                   <span class="uc7-pp-code">${escapeHtml(p.project_id)}</span>
-                  <span class="uc7-pp-status st-${escapeHtml(st.toLowerCase())}">${escapeHtml(st)}</span>
+                  <span class="uc7-pp-status st-${escapeHtml(st.toLowerCase())}">${escapeHtml(formatProjectStatus(st))}</span>
                 </div>
                 <h3>${escapeHtml(p.project_name)}</h3>
                 <div class="uc7-pp-meta">ZIP ${escapeHtml(p.jobsite_zip)} · ${escapeHtml(p.construction_phase)} · Rev ${Number(rev.revision_no || 1)}</div>
@@ -375,7 +408,7 @@ export function createUc7PartnerShell({
 
     paneEl.querySelectorAll('[data-uc7-open-proj]').forEach((card) => {
       card.addEventListener('click', async () => {
-        await withLoading('Loading project BOM from OCI...', async () => {
+        await withLoading('Loading project BOM...', async () => {
           activeProject = await apiClient.getProject(card.dataset.uc7OpenProj);
           activeSubmittalAudit = null;
           await switchTab('projects_bom');
@@ -404,9 +437,9 @@ export function createUc7PartnerShell({
             <h2>${escapeHtml(p.project_name)}</h2>
           </div>
           <div class="uc7-pp-actions">
-            <span class="uc7-pp-status st-${escapeHtml((p.effective_status || p.status).toLowerCase())}">${escapeHtml(rev.pricing_badge || p.status)}</span>
+            <span class="uc7-pp-status st-${escapeHtml((p.effective_status || p.status).toLowerCase())}">${escapeHtml(rev.pricing_badge || formatProjectStatus(p.status))}</span>
             <button type="button" class="uc7-ph-btn" data-uc7-pb="go_submittal">Submittal Gap Audit</button>
-            <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="go_bsr">Submit BSR Request</button>
+            <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="go_bsr">Request Sales Rep Review</button>
           </div>
         </div>
 
@@ -428,7 +461,7 @@ export function createUc7PartnerShell({
         </div>
 
         <div class="uc7-pp-box">
-          <strong>Grounded Appliances (skulytics.db)</strong>
+          <strong>Verified LG Appliances</strong>
           <table class="uc7-pp-table">
             <thead><tr><th>SKU</th><th>Model</th><th>Width</th><th>Qty</th><th>Unit List</th><th>EOL Check</th></tr></thead>
             <tbody>
@@ -446,20 +479,20 @@ export function createUc7PartnerShell({
           </table>
           ${eolLookupResult ? `
             <div class="uc7-pp-eol">
-              <strong>AI EOL Substitutes for ${escapeHtml(eolLookupResult.target_sku || '')} (Strict Cutout ≤ ${eolLookupResult.constraints?.max_width_in ?? 'N/A'}"):</strong>
+              <strong>Recommended EOL Substitutes for ${escapeHtml(eolLookupResult.target_sku || '')} (Cutout Width ≤ ${eolLookupResult.constraints?.max_width_in ?? 'N/A'}"):</strong>
               ${(eolLookupResult.candidates || []).length
-                ? eolLookupResult.candidates.map((c) => `<div class="uc7-pp-meta">• <code>${escapeHtml(c.sku)}</code> (${c.width_in}"W, ${c.deltas?.price_delta_usd >= 0 ? '+' : ''}$${c.deltas?.price_delta_usd ?? 0}) — BSR confirmation required</div>`).join('')
+                ? eolLookupResult.candidates.map((c) => `<div class="uc7-pp-meta">• <code>${escapeHtml(c.sku)}</code> (${c.width_in}"W, ${c.deltas?.price_delta_usd >= 0 ? '+' : ''}$${c.deltas?.price_delta_usd ?? 0}) — LG Sales Rep confirmation required</div>`).join('')
                 : '<div class="uc7-pp-meta">No active candidates within strict cutout width.</div>'}
             </div>
           ` : ''}
         </div>
 
         <div class="uc7-pp-box">
-          <strong>Mandatory Installation Kits Checklist (Zero-Hallucination)</strong>
+          <strong>Mandatory Installation Kits Checklist</strong>
           ${accessories.map((a) => `
             <div class="uc7-pp-acc-row">
               <span>${escapeHtml(a.name)} (Qty ${Number(a.qty || 1)})</span>
-              <span class="uc7-pp-tbd">${escapeHtml(a.price_label || '$0 / TBD (BSR Quote Verification Required)')}</span>
+              <span class="uc7-pp-tbd">${escapeHtml(a.price_label || '$0 / TBD (LG Sales Rep Quote Required)')}</span>
             </div>
           `).join('')}
         </div>
@@ -468,7 +501,7 @@ export function createUc7PartnerShell({
           <div class="uc7-pp-section-head">
             <div>
               <strong>Quote Summary &amp; ${isDistributor ? 'Distributor Dual Proposal Export' : 'Proposal Export'}</strong>
-              <div class="uc7-pp-meta">Reference Total: $${Number(rev.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD · Tax: $${Number(rev.tax_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${rev.confirmed_total_usd != null ? `· BSR Confirmed: $${Number(rev.confirmed_total_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD` : ''}</div>
+              <div class="uc7-pp-meta">Reference Total: $${Number(rev.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD · Tax: $${Number(rev.tax_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${rev.confirmed_total_usd != null ? `· LG Confirmed: $${Number(rev.confirmed_total_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD` : ''}</div>
             </div>
             <div class="uc7-pp-inline">
               <label class="uc7-ph-select-wrap"><span>Markup %</span><input type="number" min="0" max="100" step="0.5" value="${markupPct}" data-uc7-pb="markup" style="width:64px;" /></label>
@@ -523,7 +556,7 @@ export function createUc7PartnerShell({
     }
     const audit = activeSubmittalAudit;
     if (!audit) {
-      paneEl.innerHTML = `<div class="uc7-pp-wrap"><p>Loading skulytics.db Submittal Gap Audit...</p></div>`;
+      paneEl.innerHTML = `<div class="uc7-pp-wrap"><p>Checking submittal specifications &amp; compliance documents...</p></div>`;
       apiClient?.getSubmittalAudit(activeProject.project_id).then((res) => {
         activeSubmittalAudit = res;
         if (activeTab === 'submittals') renderSubmittals();
@@ -535,11 +568,11 @@ export function createUc7PartnerShell({
         <div class="uc7-pp-section-head">
           <div>
             <h2>Submittal Gap Audit · ${escapeHtml(activeProject.project_name)}</h2>
-            <div class="uc7-pp-meta">${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.attached_count || 0)} Attached / ${Number(audit.missing_count || 0)} Missing → BSR Verification Required)</div>
+            <div class="uc7-pp-meta">${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.attached_count || 0)} Attached / ${Number(audit.missing_count || 0)} Missing → LG Rep Verification Required)</div>
           </div>
           <div class="uc7-pp-actions">
             <button type="button" class="uc7-ph-btn" data-uc7-sub="export_binder">Export Submittal Binder (.html)</button>
-            <button type="button" class="uc7-ph-btn is-accent" data-uc7-sub="send_tech">Create [UC7-TECH] Request</button>
+            <button type="button" class="uc7-ph-btn is-accent" data-uc7-sub="send_tech">Request Technical Sign-Off</button>
           </div>
         </div>
         ${(audit.items || []).map((it) => `
@@ -598,21 +631,21 @@ export function createUc7PartnerShell({
     paneEl.innerHTML = `
       <div class="uc7-pp-wrap">
         <div class="uc7-pp-box">
-          <h2>Submit Structured BSR Collaboration Request</h2>
+          <h2>Submit Sales Rep Review Request</h2>
           ${activeProject ? `
             <div class="uc7-pp-inline" style="margin-top:8px;">
               <select class="uc7-ph-select" data-uc7-req="type">
-                ${REQUEST_TYPES.map((t) => `<option value="${t}">[UC7-${t}]</option>`).join('')}
+                ${REQUEST_TYPE_OPTIONS.map((t) => `<option value="${t.value}">${escapeHtml(t.label)}</option>`).join('')}
               </select>
               <input type="text" class="uc7-pp-input" data-uc7-req="summary" placeholder="Request summary (e.g., 85-unit Price Lock, 208V sign-off, COI dock schedule)" />
-              <button type="button" class="uc7-ph-btn is-accent" data-uc7-req="submit">Freeze ${escapeHtml(rev?.quote_revision_id || 'Rev')} &amp; Submit</button>
+              <button type="button" class="uc7-ph-btn is-accent" data-uc7-req="submit">Lock ${escapeHtml(rev?.quote_revision_id || 'Rev')} &amp; Submit</button>
             </div>
           ` : '<div class="uc7-pp-meta">Select a project in My Desk first.</div>'}
         </div>
 
         <div class="uc7-pp-box">
           <div class="uc7-pp-section-head">
-            <strong>BSR Requests Timeline (5s Auto-Sync Active)</strong>
+            <strong>Sales Rep Review Timeline (Live Auto-Sync Active)</strong>
             <button type="button" class="uc7-ph-btn" data-uc7-req="copilot_help">Draft via AI Copilot</button>
           </div>
           ${requests.map((r) => {
@@ -628,32 +661,32 @@ export function createUc7PartnerShell({
                 <div class="uc7-pp-section-head">
                   <div>
                     <div class="uc7-pp-code">${escapeHtml(r.subject || r.request_id)}</div>
-                    <div class="uc7-pp-meta">Revision: ${escapeHtml(r.quote_revision_id)} · Sync: ${escapeHtml(r.sync_status)} · ${escapeHtml(r.effective_pricing_status || r.pricing_status || '')}</div>
+                    <div class="uc7-pp-meta">Revision: ${escapeHtml(r.quote_revision_id)} · ${escapeHtml(formatSyncStatus(r.sync_status))} · ${escapeHtml(r.effective_pricing_status || r.pricing_status || '')}</div>
                   </div>
                   <div class="uc7-pp-actions">
-                    <span class="uc7-pp-status st-${escapeHtml(String(r.status || '').toLowerCase())}">${escapeHtml(r.status)}</span>
+                    <span class="uc7-pp-status st-${escapeHtml(String(r.status || '').toLowerCase())}">${escapeHtml(formatRequestDecision(r.status))}</span>
                     ${showSim && isActionable ? `
-                      <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">${isSimOpen ? 'Close Review' : 'Demo BSR Review'}</button>
+                      <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">${isSimOpen ? 'Close Review' : 'Demo Rep Review (Simulator)'}</button>
                     ` : ''}
                   </div>
                 </div>
                 ${(resp.decision || resp.bsr_comment) ? `
                   <div class="uc7-pp-diff">
-                    <div><strong>BSR ${escapeHtml(resp.decision || r.status)}</strong> · Confirmed: $${Number(resp.confirmed_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD vs Reference $${Number(resp.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} (${deltaVal >= 0 ? '+' : '-'}$${Math.abs(deltaVal).toLocaleString('en-US', { minimumFractionDigits: 2 })}) ${resp.price_lock_expires_at ? `· Price Lock until ${escapeHtml(resp.price_lock_expires_at)}` : ''}</div>
+                    <div><strong>LG Sales Rep ${escapeHtml(formatRequestDecision(resp.decision || r.status))}</strong> · Confirmed: $${Number(resp.confirmed_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD vs Reference $${Number(resp.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} (${deltaVal >= 0 ? '+' : '-'}$${Math.abs(deltaVal).toLocaleString('en-US', { minimumFractionDigits: 2 })}) ${resp.price_lock_expires_at ? `· Price Lock until ${escapeHtml(resp.price_lock_expires_at)}` : ''}</div>
                     ${eolSub?.substitute_sku ? `<div>EOL Substitute Recommended: <code>${escapeHtml(eolSub.substitute_sku)}</code> (${eolSub.width_in || 'N/A'}"W) · Original Frozen Line Items Preserved</div>` : '<div>Original Line Items Preserved (Frozen Snapshot)</div>'}
                     ${resp.bsr_comment ? `<div>Note: ${escapeHtml(resp.bsr_comment)}</div>` : ''}
                   </div>
                 ` : ''}
                 ${isSimOpen ? `
                   <div class="uc7-pp-sim-panel" data-uc7-sim-panel="${escapeHtml(r.request_id)}">
-                    <strong>Demo-Admin BSR Simulator · ${escapeHtml(r.request_id)}</strong>
+                    <strong>Demo Sales Rep Simulator · ${escapeHtml(r.request_id)}</strong>
                     <div class="uc7-pp-sim-grid">
                       <label class="uc7-pp-sim-field">
                         <span>Decision</span>
                         <select data-uc7-sim-field="decision">
-                          <option value="CONFIRMED">CONFIRMED</option>
-                          <option value="COUNTER_OFFERED">COUNTER_OFFERED</option>
-                          <option value="DECLINED">DECLINED</option>
+                          <option value="CONFIRMED">Confirmed</option>
+                          <option value="COUNTER_OFFERED">Counter-Offered</option>
+                          <option value="DECLINED">Declined</option>
                         </select>
                       </label>
                       <label class="uc7-pp-sim-field">
@@ -670,11 +703,11 @@ export function createUc7PartnerShell({
                       </label>
                     </div>
                     <label class="uc7-pp-sim-field">
-                      <span>BSR Comment</span>
-                      <input type="text" data-uc7-sim-field="comment" value="Approved via Demo-Admin BSR Simulator." />
+                      <span>Sales Rep Note</span>
+                      <input type="text" data-uc7-sim-field="comment" value="Approved via Demo Sales Rep Simulator." />
                     </label>
                     <div class="uc7-pp-actions">
-                      <button type="button" class="uc7-ph-btn is-accent" data-uc7-sim-apply="${escapeHtml(r.request_id)}" data-uc7-sim-rev="${escapeHtml(r.quote_revision_id)}">Apply BSR Decision</button>
+                      <button type="button" class="uc7-ph-btn is-accent" data-uc7-sim-apply="${escapeHtml(r.request_id)}" data-uc7-sim-rev="${escapeHtml(r.quote_revision_id)}">Submit Sales Rep Decision</button>
                       <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">Cancel</button>
                     </div>
                   </div>
@@ -690,11 +723,11 @@ export function createUc7PartnerShell({
       if (actionInFlight) return;
       const summaryInput = paneEl.querySelector('[data-uc7-req="summary"]');
       const rType = paneEl.querySelector('[data-uc7-req="type"]')?.value || 'SPA';
-      const summary = String(summaryInput?.value || '').trim() || `${rType} collaboration request`;
+      const summary = String(summaryInput?.value || '').trim() || `${rType} review request`;
       actionInFlight = true;
       ev.currentTarget.disabled = true;
       try {
-        await withLoading(`Freezing revision & submitting [${rType}] request...`, async () => {
+        await withLoading(`Locking revision & submitting [${rType}] request...`, async () => {
           await apiClient.createRequest({
             project_id: activeProject.project_id,
             quote_revision_id: rev?.quote_revision_id,
@@ -712,7 +745,7 @@ export function createUc7PartnerShell({
     });
 
     paneEl.querySelector('[data-uc7-req="copilot_help"]')?.addEventListener('click', () => {
-      onAskCopilot(`Prepare a structured BSR review request for project ${activeProject?.project_name || ''}`);
+      onAskCopilot(`Prepare a structured Sales Rep review request for project ${activeProject?.project_name || ''}`);
     });
 
     paneEl.querySelectorAll('[data-uc7-sim-toggle]').forEach((btn) => {
@@ -733,7 +766,7 @@ export function createUc7PartnerShell({
         const totalRaw = panel?.querySelector('[data-uc7-sim-field="total"]')?.value;
         const eolSku = String(panel?.querySelector('[data-uc7-sim-field="eol"]')?.value || '').trim().toUpperCase();
         const lockDate = String(panel?.querySelector('[data-uc7-sim-field="lock"]')?.value || '').trim() || '2027-06-30';
-        const comment = String(panel?.querySelector('[data-uc7-sim-field="comment"]')?.value || '').trim() || 'Confirmed via Demo-Admin simulator.';
+        const comment = String(panel?.querySelector('[data-uc7-sim-field="comment"]')?.value || '').trim() || 'Confirmed via Demo Sales Rep Simulator.';
 
         const body = {
           decision,
@@ -752,14 +785,14 @@ export function createUc7PartnerShell({
         actionInFlight = true;
         btn.disabled = true;
         try {
-          await withLoading(`Applying BSR ${decision} decision...`, async () => {
+          await withLoading(`Submitting Sales Rep decision (${formatRequestDecision(decision)})...`, async () => {
             await apiClient.confirmRequest(rid, body);
             simOpenRequestId = '';
             await loadAll({ preserveProjectId: true });
           });
-          onStatus(`Updated ${rid} (${decision}) via isolated Demo-Admin simulator.`);
+          onStatus(`Updated ${rid} (${formatRequestDecision(decision)}) via Demo Sales Rep Simulator.`);
         } catch (err) {
-          onStatus(`Demo BSR Simulator error: ${err?.message || err}`, true);
+          onStatus(`Sales Rep Simulator error: ${err?.message || err}`, true);
         } finally {
           actionInFlight = false;
         }
@@ -773,14 +806,14 @@ export function createUc7PartnerShell({
     renderHeader();
     showStaticPane(true);
     if (paneEl) {
-      paneEl.innerHTML = `<div class="uc7-pp-wrap"><div class="uc7-pp-box"><div class="uc7-pp-inline"><span class="uc7-pp-spinner" aria-hidden="true"></span><strong>Saving Tier 1 selection to OCI project &amp; re-grounding prices in skulytics.db...</strong></div></div></div>`;
+      paneEl.innerHTML = `<div class="uc7-pp-wrap"><div class="uc7-pp-box"><div class="uc7-pp-inline"><span class="uc7-pp-spinner" aria-hidden="true"></span><strong>Saving Tier 1 selection to project &amp; verifying commercial pricing...</strong></div></div></div>`;
     }
-    return withLoading('Saving Tier 1 selection & re-grounding SKUs...', async () => {
+    return withLoading('Saving Tier 1 selection & verifying catalog specs...', async () => {
       const created = await apiClient.promoteTier1Project(intentPayload);
       activeProject = created;
       await loadAll({ preserveProjectId: true });
       await switchTab('projects_bom');
-      onStatus(`Promoted Tier 1 selection to ${created.project_id} (re-grounded from skulytics.db).`);
+      onStatus(`Saved Tier 1 selection to ${created.project_id} with verified commercial pricing.`);
       return created;
     });
   }

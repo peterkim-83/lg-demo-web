@@ -3182,7 +3182,7 @@ def build_discovery_surface(
     else:
         hdr_eyebrow = "LG NORTH AMERICA B2B · PRODUCT DISCOVERY"
         hdr_title = f"LG Commercial B2B Matches ({len(top)} Verified Models)"
-        hdr_sub = "SQLite Master Catalog clearances, street-low retail benchmarks, and 2026 ThinQ Warranty Rebate eligibility."
+        hdr_sub = "Verified LG Commercial Catalog clearances, street-low retail benchmarks, and 2026 ThinQ Warranty Rebate eligibility."
         hdr_badge = "ENERGY STAR & Spec Fit"
         hdr_tone = "emerald"
 
@@ -3981,7 +3981,7 @@ def build_clarification_surface(
             "component": "SectionHeader",
             "eyebrow": "GUIDED B2B PROJECT SCOPING",
             "title": "Narrow Your Commercial Appliance Specification",
-            "subtitle": clarifying_question or "Select an appliance category, installation constraint, or budget ceiling below based on live SQLite inventory.",
+            "subtitle": clarifying_question or "Select an appliance category, installation constraint, or budget ceiling below based on verified catalog inventory.",
             "badge": f"{total_cat} Verified Active SKUs",
             "badgeTone": "indigo",
         },
@@ -4096,7 +4096,7 @@ def build_narrow_preview_surface(
             "id": "nrwNext",
             "component": "InteractivePromptGrid",
             "title": "Narrow Further by Verified Specs",
-            "subtitle": "All counts reflect live SQLite availability",
+            "subtitle": "All counts reflect verified commercial catalog availability",
             "items": tiles,
         })
 
@@ -4359,7 +4359,7 @@ def build_concierge_surface(
             "id": "concPrompts",
             "component": "InteractivePromptGrid",
             "title": "Explore B2B Package, Value-Engineering & Engineering Workflows",
-            "subtitle": "Backed by Decision-1 routing + live SQLite facet verification",
+            "subtitle": "Verified LG commercial specifications, clearances & USD pricing",
             "items": [
                 {
                     "title": "90-Unit Multi-Family Suite BOM",
@@ -5623,7 +5623,7 @@ def _build_crosswalk_split_component(
         "id": comp_id,
         "component": "CrosswalkSplitCard",
         "title": f"Competitor Crosswalk: {comp_brand} {competitor['sku']} -> LG {top_lg['sku']}",
-        "subtitle": "Server-grounded SQLite spec & USD list comparison",
+        "subtitle": "Verified LG commercial spec & USD list comparison",
         "badge": "Upgrade Matched" if any(d.get("tone") == "positive" for d in deltas) else "Verified Match",
         "competitor": {
             "sku": competitor["sku"],
@@ -5667,9 +5667,9 @@ def _build_clearance_diagram_component(
         fit_status = "verify"
         status_label = "VERIFY SPEC PDF"
         margin_text = (
-            "Cabinet width/height not listed in SQLite — verify standard 24\" built-in cutout in official spec PDF"
+            "Cabinet width/height not published — verify standard 24\" built-in cutout in official spec PDF"
             if cat == "Dishwashers"
-            else "Outer dimensions not listed in SQLite — verify official CAD spec sheet"
+            else "Outer dimensions not published — verify official CAD spec sheet"
         )
     elif opening is not None:
         margin = round(opening - width_in, 2)
@@ -5755,12 +5755,12 @@ def _build_tco_chart_component(
                 "id": comp_id,
                 "component": "TcoBarChart",
                 "title": f"Fleet Equipment Net Comparison ({qty} Units · CapEx Only)",
-                "subtitle": f"{raw_capex[0][1]['discountRatePct']}% commercial tier · Annual kWh/yr not published in SQLite for this category",
+                "subtitle": f"{raw_capex[0][1]['discountRatePct']}% commercial tier · Annual kWh/yr not published for this category",
                 "mode": "capex_only",
                 "units": qty,
                 "discountRatePct": raw_capex[0][1]["discountRatePct"] if raw_capex else 0,
                 "series": series,
-                "footnote": "Annual kWh/yr is not published in Skulytics SQLite for this category; showing verified Equipment Net CapEx only (no fabricated energy estimate).",
+                "footnote": "Annual kWh/yr is not published in manufacturer specs for this category; showing verified Equipment Net CapEx only.",
             }
 
         series = []
@@ -5797,9 +5797,9 @@ def _build_tco_chart_component(
             "discountRatePct": raw_rows[0][1]["discountRatePct"] if raw_rows else 0,
             "series": series,
             "footnote": (
-                "*Items marked Est. lack published kWh/yr in SQLite and use the category baseline; verify EnergyGuide label."
+                "*Items marked Est. lack published kWh/yr in manufacturer specs and use the category baseline; verify EnergyGuide label."
                 if has_missing_kwh
-                else "All kWh/yr and USD figures sourced directly from SQLite LG Master Catalog."
+                else "All kWh/yr and USD figures sourced directly from LG Commercial Master Catalog."
             ),
         }
 
@@ -5883,7 +5883,7 @@ def _build_compliance_callout_component(
         "id": comp_id,
         "component": "ComplianceCallout",
         "title": title,
-        "message": " ".join(notes)[:260] if notes else "All displayed SKUs, dimensions, and USD list prices are verified from SQLite.",
+        "message": " ".join(notes)[:260] if notes else "All displayed SKUs, dimensions, and USD list prices are verified from LG Commercial Catalog.",
         "badge": pills[0]["text"] if pills else "Verified",
         "tone": tone,
         "pills": pills[:4],
@@ -6085,7 +6085,7 @@ def build_blueprint_scaffold_surface(
         pills.append({"text": category, "tone": "indigo"})
     if widget != "NONE":
         pills.append({"text": widget_labels.get(widget, widget), "tone": "emerald"})
-    pills.append({"text": "SQLite Grounding", "tone": "indigo"})
+    pills.append({"text": "Catalog Grounding", "tone": "indigo"})
 
     meta = {
         "template": template,
@@ -6101,8 +6101,8 @@ def build_blueprint_scaffold_surface(
             "component": "SectionHeader",
             "eyebrow": f"LIVE BLUEPRINT · {(category or 'COMMERCIAL CATALOG').upper()}",
             "title": title_map.get(template, "Matching Verified LG Commercial Models..."),
-            "subtitle": f"Decision-1 locked {surface_type} · Hydrating verified SQLite SKUs, dimensions, and USD pricing...",
-            "badge": "Hydrating SQLite...",
+            "subtitle": f"Selected {surface_type} · Verifying LG model dimensions and commercial pricing...",
+            "badge": "Verifying Specs...",
             "badgeTone": "indigo",
         },
         {
@@ -10054,10 +10054,10 @@ def build_submittal_readiness_surface(
         has_ada = bool(p.get("ada_compliant")) or ("ada" in cert_txt)
         has_baba = "baba" in cert_txt or "buy america" in cert_txt
         checks = [
-            {"key": "spec_sheet_doc", "label": "Spec Sheet / Manual", "attached": has_doc, "status": "Attached" if has_doc else "Missing → BSR Verification Required"},
-            {"key": "clearance_dimensions", "label": "Clearance & Cutout", "attached": has_clr, "status": "Attached" if has_clr else "Missing → BSR Verification Required"},
-            {"key": "ada_compliance", "label": "ADA Compliance", "attached": has_ada, "status": "Attached" if has_ada else "Missing → BSR Verification Required"},
-            {"key": "baba_origin", "label": "BABA Origin", "attached": has_baba, "status": "Attached" if has_baba else "Missing → BSR Verification Required"},
+            {"key": "spec_sheet_doc", "label": "Spec Sheet / Manual", "attached": has_doc, "status": "Attached" if has_doc else "Missing → LG Rep Verification Required"},
+            {"key": "clearance_dimensions", "label": "Clearance & Cutout", "attached": has_clr, "status": "Attached" if has_clr else "Missing → LG Rep Verification Required"},
+            {"key": "ada_compliance", "label": "ADA Compliance", "attached": has_ada, "status": "Attached" if has_ada else "Missing → LG Rep Verification Required"},
+            {"key": "baba_origin", "label": "BABA Origin", "attached": has_baba, "status": "Attached" if has_baba else "Missing → LG Rep Verification Required"},
         ]
         for chk in checks:
             total += 1
@@ -10083,9 +10083,9 @@ def build_submittal_readiness_surface(
                     {
                         "id": "hdrBlock",
                         "component": "SectionHeader",
-                        "eyebrow": "PARTNER SUBMITTAL GAP AUDIT · SKULYTICS.DB",
+                        "eyebrow": "PARTNER SUBMITTAL GAP AUDIT",
                         "title": f"Submittal Readiness Audit ({len(audited_items)} SKUs)",
-                        "subtitle": f"Project {proj_id} · Grounded specs, clearance diagrams, and BSR verification gaps.",
+                        "subtitle": f"Project {proj_id} · Verified specifications, clearances, and LG Sales Rep verification gaps.",
                         "badge": f"{readiness}% Attached",
                         "badgeTone": "emerald" if readiness >= 75 else "amber",
                     },
@@ -10100,7 +10100,7 @@ def build_submittal_readiness_surface(
                         "items": audited_items,
                         "actions": [
                             {"label": "Export Submittal Binder", "variant": "primary", "actionName": "export_submittal_binder", "context": {"projectId": proj_id}},
-                            {"label": "Request BSR Tech Sign-Off", "variant": "default", "actionName": "draft_tech_request", "context": {"projectId": proj_id, "requestType": "TECH"}},
+                            {"label": "Request Technical Sign-Off", "variant": "default", "actionName": "draft_tech_request", "context": {"projectId": proj_id, "requestType": "TECH"}},
                         ],
                     },
                 ],
@@ -10146,26 +10146,26 @@ def build_bsr_collab_composer_surface(
                     {
                         "id": "hdrBlock",
                         "component": "SectionHeader",
-                        "eyebrow": "HUMAN-IN-THE-LOOP · BSR COLLABORATION",
-                        "title": f"BSR Collaboration Request Composer ([UC7-{req_type}])",
-                        "subtitle": f"Project {proj_id} · Freeze revision {rev_id} and route to assigned LG BSR.",
+                        "eyebrow": "LG COMMERCIAL SALES COLLABORATION",
+                        "title": f"Sales Rep Review Request Composer ([UC7-{req_type}])",
+                        "subtitle": f"Project {proj_id} · Freeze revision {rev_id} and route to your assigned LG Sales Rep.",
                         "badge": f"UC7-{req_type}",
                         "badgeTone": "indigo",
                     },
                     {
                         "id": "collabComposer",
                         "component": "BsrCollabRequestComposer",
-                        "title": "Structured BSR Collaboration Request",
+                        "title": "Structured Sales Rep Review Request",
                         "projectId": proj_id,
                         "quoteRevisionId": rev_id,
                         "selectedRequestType": req_type,
                         "pricingBadge": "Reference Budget Estimate (Non-Binding)",
                         "deliveryTier": "standard",
-                        "accessoriesNote": "Mandatory install kits listed at $0 / TBD (BSR Quote Verification Required)",
+                        "accessoriesNote": "Mandatory install kits listed at $0 / TBD (LG Sales Rep Quote Required)",
                         "lineItems": line_items,
                         "summaryDraft": (user_message or f"{req_type} review request for {len(line_items)} LG models")[:160],
                         "actions": [
-                            {"label": "Open BSR Requests Tab", "variant": "primary", "actionName": "submit_bsr_request", "context": {"projectId": proj_id, "requestType": req_type}},
+                            {"label": "Open Sales Rep Requests", "variant": "primary", "actionName": "submit_bsr_request", "context": {"projectId": proj_id, "requestType": req_type}},
                             {"label": "Find EOL Substitutes", "variant": "default", "actionName": "open_eol_substitutes", "context": {"sku": line_items[0]["sku"] if line_items else ""}},
                         ],
                     },
@@ -10973,8 +10973,8 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             yield _sse_event("done", {"session_id": result["session_id"], "count": len(result["a2ui_messages"])})
             return
 
-        # Open SSE stream at t=0ms before awaiting Decision-1 / SQLite
-        yield _sse_event("status", {"stage": "routing", "message": "Routing intent with Decision-1 & querying SQLite..."})
+        # Open SSE stream at t=0ms before awaiting intent/catalog
+        yield _sse_event("status", {"stage": "routing", "message": "Analyzing request & checking LG commercial catalog..."})
 
         prep_queue: asyncio.Queue[tuple[str, dict[str, Any]]] = asyncio.Queue()
         scaffold_surface_created = False
@@ -11000,7 +11000,7 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "message": (
                     "Consulting North America B2B domain guidance..."
                     if is_adv
-                    else f"Decision-1 selected {tpl} (widget: {wgt}) · Resolving SQLite matches..."
+                    else f"Selected {_BLUEPRINT_SURFACE_TYPES.get(tpl, tpl)} · Verifying matching LG models..."
                 ),
                 "decision_trace": trace,
             }))
@@ -11154,7 +11154,7 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
             yield _sse_event("status", {
                 "stage": bp_stage,
                 "surfaceType": bp_surface_type,
-                "message": f"Grounded {len(nl_ctx['items'])} LG models ({bp['template']}) · Streaming executive brief...",
+                "message": f"Matched {len(nl_ctx['items'])} LG models · Preparing commercial brief...",
             })
             yield _sse_event("stream_block", {
                 "kind": "blueprint",
@@ -11283,7 +11283,7 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
         model_name = (cfg.get("llm") or {}).get("model") or DEFAULT_MODEL
         yield _sse_event("status", {
             "stage": "planning",
-            "message": f"Matched {len(nl_ctx['items'])} LG models ({nl_ctx['data_source']} · mode: {nl_ctx.get('turn_mode', 'DISCOVER')}) · Streaming A2UI from {model_name}...",
+            "message": f"Matched {len(nl_ctx['items'])} LG models · Preparing custom workspace...",
         })
         for preview_msg in build_streaming_preview_surface(nl_ctx["user_message"], nl_ctx["items"], model_name):
             if scaffold_surface_created:
