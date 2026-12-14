@@ -26,6 +26,7 @@ def _load_modules():
     _install_stubs()
     uc7_a2ui = importlib.reload(importlib.import_module("server.uc7_a2ui"))
     partner_db = importlib.reload(importlib.import_module("server.uc7_partner.partner_db"))
+    importlib.reload(importlib.import_module("server.uc7_partner.catalog_adapter"))
     pricing_provider = importlib.reload(importlib.import_module("server.uc7_partner.pricing_provider"))
     submittal_audit = importlib.reload(importlib.import_module("server.uc7_partner.submittal_audit"))
     collab_service = importlib.reload(importlib.import_module("server.uc7_partner.collab_service"))
@@ -722,3 +723,189 @@ def test_persona_scoped_partner_requests_and_me_portal_role(tmp_path, monkeypatc
     assert list_dist.status_code == 200
     assert len(list_dist.body["requests"]) >= 2
     assert all(r["company_name"] == "Pacific Crest Contract Supply" for r in list_dist.body["requests"])
+
+
+def test_wave_a_zero_hit_migration_bugs_and_isolation(tmp_path, monkeypatch):
+    uc7_a2ui, _, _, _, collab_service, _, sk_db, _ = _setup_env(tmp_path, monkeypatch)
+    sync_mod = importlib.import_module("scripts.sync_skulytics_sqlite")
+
+    # Inject: (a) ADA in spec only, (b) marketing fluff in certifications_json,
+    # (c) legacy recommended_packages sku_list shape, (d) 1 accessory row + 1 STUDIO row
+    conn = sqlite3.connect(str(sk_db))
+    conn.execute("UPDATE lg_products SET ada_compliant = 0 WHERE sku = 'LSEL6335F'")
+    conn.execute("DELETE FROM lg_product_specs WHERE sku = 'LSEL6335F' AND spec = 'ADA Compliant'")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('LSEL6335F', 'Convenience', 'ADA Compliant', 'Yes')")
+    conn.execute(
+        "UPDATE lg_product_details SET certifications_json = ? WHERE sku = 'LRFLC2716S'",
+        (json.dumps([{"name": "ENERGY STAR Certified"}, {"name": "Sleek FlushFit design that elevates your kitchen aesthetic!"}]),),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, name, status, category, subcategory, msrp_usd, effective_price_usd, synced_at) "
+        "VALUES ('WDP6B', 'LG', '27 Inch Laundry Pedestal', 'Active', 'Washers & Dryers', 'Laundry Parts & Accessories', 379.0, 379.0, '2026-12-08T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, name, status, category, subcategory, msrp_usd, effective_price_usd, synced_at) "
+        "VALUES ('LSCG307ST', 'LG Studio', 'LG STUDIO 30\" Gas Cooktop', 'Active', 'Cooking', 'Cooktops', 1799.0, 1799.0, '2026-12-08T00:00:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    mig = sync_mod.migrate_local_catalog_zero_hit(sk_db)
+    assert mig["api_hits_used"] == 0
+    assert mig["ada_recovered"] >= 1
+    assert mig["accessories_tagged"] >= 1
+
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    recovered = repo.get_lg_by_sku("LSEL6335F")
+    assert recovered["ada_compliant"] == 1
+    # Core default search isolates ACCESSORY and STUDIO
+    all_core, _ = repo.search_lg_products({}, limit=40)
+    core_skus = {p["sku"] for p in all_core}
+    assert "WDP6B" not in core_skus
+    assert "LSCG307ST" not in core_skus
+    # Explicit brand_tiers exposes STUDIO
+    studio_only, _ = repo.search_lg_products({"brand_tiers": ["STUDIO"]}, limit=10)
+    assert any(p["sku"] == "LSCG307ST" for p in studio_only)
+
+    # Certifications whitelist strips marketing fluff
+    from server.uc7_partner.catalog_adapter import clean_certifications
+    certs = clean_certifications(repo.get_lg_by_sku("LRFLC2716S"))
+    cert_names = [c["name"] for c in certs]
+    assert "ENERGY STAR Certified" in cert_names
+    assert all("aesthetic" not in n.lower() for n in cert_names)
+
+    # Fix L6488 recommended_packages key shape in LLM context payload
+    enriched = uc7_a2ui.build_llm_product_context([repo.get_lg_by_sku("LRFLC2716S")])
+    assert len(enriched[0]["recommended_packages"]) >= 1
+    assert "skus" in enriched[0]["recommended_packages"][0]
+
+
+def test_wave_a_frozen_fork_draft_mutation_and_fast_path(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path, repo, pricing_provider.ReferenceBandPricingProvider(), pricing_provider.build_mandatory_accessories,
+        {"auth_type": "salesforce_service_key", "caller": "sf"}, uc7_a2ui.load_uc7_config(), demo_persona_key="builder_vp",
+    )
+
+    # 1. Mutable draft mutation updates in place without creating rev 2
+    draft_mut = svc.create_revision(
+        acct,
+        "PRJ-DEMO-BLD-DRAFT",
+        {"line_items": [{"sku": "LRFLC2716S", "qty": 40}, {"sku": "LSIL6336F", "qty": 40}, {"sku": "LDP6810SS", "qty": 40}], "delivery_tier": "standard", "mutation_mode": "draft_in_place_or_fork"},
+        actor_id="buyer@co.com",
+    )
+    assert draft_mut["revision_no"] == 1
+    assert draft_mut["forked_from_frozen"] is False
+    assert draft_mut["mutation_result"] == "updated_draft"
+
+    # 2. Frozen LG Confirmed project forks Rev 2, resets pricing to REFERENCE_ESTIMATE, transitions project.status -> DRAFT, and preserves Rev 1
+    conf_before = svc.get_project_detail(acct, "PRJ-DEMO-BLD-CONF")
+    assert conf_before["status"] == "BSR_CONFIRMED"
+    assert conf_before["active_revision"]["is_frozen"] is True
+    forked = svc.create_revision(
+        acct,
+        "PRJ-DEMO-BLD-CONF",
+        {"line_items": [{"sku": "LRFLC2716S", "qty": 64}, {"sku": "LDP6810SS", "qty": 64}], "delivery_tier": "white_glove", "mutation_mode": "draft_in_place_or_fork"},
+        actor_id="buyer@co.com",
+    )
+    assert forked["revision_no"] == 2
+    assert forked["forked_from_frozen"] is True
+    assert forked["pricing_status"] == "REFERENCE_ESTIMATE"
+    assert forked["confirmed_total_usd"] is None
+    assert forked["price_lock_expires_at"] is None
+    conf_after = svc.get_project_detail(acct, "PRJ-DEMO-BLD-CONF")
+    assert conf_after["status"] == "DRAFT"
+    assert len(conf_after["revisions"]) == 2
+    assert conf_after["revisions"][1]["pricing_status"] == "BSR_CONFIRMED"
+
+    # 3. A2UI Action Fast-Path: apply_official_package + swap_variant_sku produce valid v1.0 surfaces
+    cfg = uc7_a2ui.load_uc7_config()
+    st_req = uc7_a2ui.Uc7TurnRequest(
+        action={"name": "apply_official_package", "context": {"packageName": "Builder Stainless Suite", "skus": ["LRFLC2716S", "LSIL6336F", "LDP6810SS"]}}
+    )
+    fp_pkg = uc7_a2ui._execute_action_fast_path(st_req, cfg, repo, "sess-pkg", {})
+    ok_pkg, errs_pkg = uc7_a2ui.validate_a2ui_v1_messages(fp_pkg["a2ui_messages"])
+    assert ok_pkg, errs_pkg
+    assert fp_pkg["fast_path"] is True
+
+    sw_req = uc7_a2ui.Uc7TurnRequest(
+        action={"name": "swap_variant_sku", "context": {"toSku": "LSEL6335F", "fromSku": "LSIL6336F"}}
+    )
+    fp_sw = uc7_a2ui._execute_action_fast_path(sw_req, cfg, repo, "sess-pkg", {})
+    ok_sw, errs_sw = uc7_a2ui.validate_a2ui_v1_messages(fp_sw["a2ui_messages"])
+    assert ok_sw, errs_sw
+    assert "LSEL6335F" in fp_sw["reply"]
+
+
+def test_wave_a_submittal_2_three_state_and_logistics_coi(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, submittal_audit, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+
+    # Seed special SKUs: 120V Heat Pump WashCombo + Dual-Fuel Range + Fridge with Shipping & Carton specs
+    conn = sqlite3.connect(str(sk_db))
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, name, status, category, subcategory, detail_category, energy_star, ada_compliant, fuel_type, venting_type, msrp_usd, effective_price_usd, shipping_weight_lbs, cubic_feet, synced_at) "
+        "VALUES ('WM6998HBA', 'LG', 'LG WashCombo All-in-One 120V Heat Pump', 'Active', 'Washers & Dryers', 'Specialty Laundry', 'All-in-One Washer/Dryer', 1, 1, 'Electric', 'Ventless', 2999, 2999, 265, 31.5, '2026-12-08T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, name, status, category, subcategory, detail_category, energy_star, ada_compliant, fuel_type, msrp_usd, effective_price_usd, synced_at) "
+        "VALUES ('LSD4913ST', 'LG', 'LG Dual Fuel Slide-In Range', 'Active', 'Cooking', 'Ranges', 'Slide-In Ranges', 0, 0, 'Dual Fuel', 3299, 3299, '2026-12-08T00:00:00Z')"
+    )
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('WM6998HBA', 'Power Source', 'Electrical Requirements', '120V, 15A')")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('WM6998HBA', 'Dimensions & Weight', 'Carton (WxHxD)', '30 1/2\" x 42\" x 34\"')")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('LSD4913ST', 'Power/Ratings', 'Amp Rating at 208V', '35.5A')")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('LSD4913ST', 'Convenience', 'ADA Compliant', 'No')")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('LRFLC2716S', 'Number of Boxes, Shipping Dimensions, & Shipping Weight', 'Shipping Width', '38.5 in.')")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('LRFLC2716S', 'Number of Boxes, Shipping Dimensions, & Shipping Weight', 'Shipping Height', '72.5 in.')")
+    conn.execute("INSERT INTO lg_product_specs (sku, section, spec, value) VALUES ('LRFLC2716S', 'Number of Boxes, Shipping Dimensions, & Shipping Weight', 'Shipping Length', '34.0 in.')")
+    conn.commit()
+    conn.close()
+
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path, repo, pricing_provider.ReferenceBandPricingProvider(), pricing_provider.build_mandatory_accessories,
+        {"auth_type": "salesforce_service_key", "caller": "sf"}, uc7_a2ui.load_uc7_config(), demo_persona_key="contract_dist",
+    )
+
+    # Check 3-state Submittal rules: 120V WashCombo -> mep_rough_in N/A; Dual-Fuel Range -> mep_rough_in Verified (208V), ADA N/A, Energy Star N/A
+    audit_priv = submittal_audit.build_submittal_audit(repo, [{"sku": "WM6998HBA", "qty": 2}, {"sku": "LSD4913ST", "qty": 2}], baba_required=False)
+    mep_combo = next(c for c in audit_priv["items"][0]["checks"] if c["key"] == "mep_rough_in")
+    baba_combo = next(c for c in audit_priv["items"][0]["checks"] if c["key"] == "baba_origin")
+    mep_df = next(c for c in audit_priv["items"][1]["checks"] if c["key"] == "mep_rough_in")
+    ada_df = next(c for c in audit_priv["items"][1]["checks"] if c["key"] == "ada_compliance")
+    assert mep_combo["state"] == "N/A"
+    assert baba_combo["state"] == "N/A"
+    assert mep_df["state"] == "Verified"
+    assert ada_df["state"] == "N/A"
+    assert audit_priv["na_count"] >= 4
+    assert audit_priv["overall_readiness_pct"] > 0
+
+    # Zero-applicable denominator -> 100.0% All N/A safe guard
+    zero_audit = submittal_audit.build_submittal_audit(repo, [], baba_required=False)
+    assert zero_audit["applicable_count"] == 0
+    assert zero_audit["overall_readiness_pct"] == 100.0
+
+    # Persist baba_required via update_project WITHOUT mutating frozen confirmed revision
+    before_conf = svc.get_project_detail(acct, "PRJ-DEMO-DIST-CONF")
+    orig_frozen = before_conf["active_revision"]["frozen_at"]
+    updated_conf = svc.update_project(acct, "PRJ-DEMO-DIST-CONF", {"baba_required": True}, actor_id="buyer@dist.com")
+    assert updated_conf["baba_required"] is True
+    assert updated_conf["active_revision"]["frozen_at"] == orig_frozen
+    baba_audit = svc.get_submittal_audit(acct, "PRJ-DEMO-DIST-CONF")
+    assert baba_audit["baba_required"] is True
+    assert any(c["key"] == "baba_origin" and c["state"] == "Missing" for it in baba_audit["items"] for c in it["checks"])
+
+    # Create COI request -> auto-attaches logistics_summary_lines, NO warranty/rebate mixing
+    coi = svc.create_collab_request(
+        acct,
+        {"project_id": "PRJ-DEMO-DIST-CONF", "quote_revision_id": updated_conf["active_revision_id"], "request_type": "COI", "summary": "Dock & COI check"},
+        actor_id="buyer@dist.com",
+    )
+    assert len(coi.get("logistics_summary_lines") or []) == 3
+    joined_lines = "\n".join(coi["logistics_summary_lines"])
+    assert "Total Shipping Weight:" in joined_lines
+    assert "Coverage:" in joined_lines
+    assert "Extended Warranty" not in joined_lines
+

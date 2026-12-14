@@ -166,6 +166,25 @@ global with sharing class Uc7A2uiProxyRest {
                 lines.add('Partner Summary: ' + summary);
             }
         }
+        if (reqType == 'COI') {
+            Object rawLogiLines = reqItem.get('logistics_summary_lines');
+            if (!(rawLogiLines instanceof List<Object>) && (buyerObj instanceof Map<String, Object>)) {
+                Object ls = ((Map<String, Object>) buyerObj).get('logistics_summary');
+                if (ls instanceof Map<String, Object>) {
+                    rawLogiLines = ((Map<String, Object>) ls).get('summary_lines');
+                }
+            }
+            if (rawLogiLines instanceof List<Object> && !((List<Object>) rawLogiLines).isEmpty()) {
+                lines.add('');
+                lines.add('Logistics Summary:');
+                for (Object ln : (List<Object>) rawLogiLines) {
+                    String s = stringOrEmpty(ln);
+                    if (String.isNotBlank(s)) {
+                        lines.add('- ' + s);
+                    }
+                }
+            }
+        }
         return String.join(lines, '\n').left(32000);
     }
 
@@ -890,6 +909,14 @@ global with sharing class Uc7A2uiProxyRest {
                 forwardPartnerCall(
                     'POST',
                     appendPersonaQuery('/uc7/partner/projects/' + EncodingUtil.urlEncode(parts[0], 'UTF-8') + '/revisions'),
+                    payload
+                );
+                return;
+            }
+            if (parts.size() == 2 && isSafePartnerId(parts[0]) && parts[1].toLowerCase() == 'metadata') {
+                forwardPartnerCall(
+                    'PATCH',
+                    appendPersonaQuery('/uc7/partner/projects/' + EncodingUtil.urlEncode(parts[0], 'UTF-8')),
                     payload
                 );
                 return;

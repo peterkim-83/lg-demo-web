@@ -5,6 +5,10 @@ import {
   createPartnerApiClient,
   createSalesforceApexPartnerTransport,
 } from '../public/uc7-partner-transport.mjs';
+import {
+  buildSubmittalBinderHtml,
+  compileDistributorProposal,
+} from '../public/uc7-a2ui-export.mjs';
 import { createUc7PartnerShell } from '../public/uc7-partner-shell.mjs';
 import { readFileSync } from 'node:fs';
 
@@ -197,4 +201,72 @@ test('createUc7PartnerShell supports rootEl injection, hostMode salesforce (no D
   assert.equal(headerEl.hidden, true);
   assert.equal(paneEl.hidden, true);
   assert.equal(headerEl.innerHTML, '');
+});
+
+test('SalesforceApexPartnerTransport falls back from PATCH to POST /metadata when PATCH returns 405', async () => {
+  const calls = [];
+  const fakeFetch = async (url, init) => {
+    calls.push({ url, method: init.method, body: init.body });
+    if (init.method === 'PATCH') {
+      return { ok: false, status: 405, async text() { return 'Method Not Allowed'; } };
+    }
+    return {
+      ok: true,
+      status: 200,
+      async text() {
+        return JSON.stringify({ project_id: 'PRJ-1', baba_required: true });
+      },
+    };
+  };
+  const transport = createSalesforceApexPartnerTransport({ fetchImpl: fakeFetch });
+  const client = createPartnerApiClient({ transport, getDemoPersonaKey: () => 'builder_vp' });
+  const updated = await client.updateProject('PRJ-1', { baba_required: true });
+  assert.equal(updated.baba_required, true);
+  assert.equal(calls.length, 2);
+  assert.equal(calls[0].method, 'PATCH');
+  assert.equal(calls[1].method, 'POST');
+  assert.match(calls[1].url, /\/partner\/projects\/PRJ-1\/metadata\?persona=builder_vp$/);
+});
+
+test('Submittal Binder & Projects BOM render 3-state audit, Discontinued without (null), and logistics summary', async () => {
+  const binderHtml = buildSubmittalBinderHtml({
+    project: { project_name: 'Senior Tower', jobsite_zip: '85004' },
+    partnerAccount: { company_name: 'Summit Ridge' },
+    audit: {
+      overall_readiness_pct: 75.0,
+      verified_count: 3,
+      applicable_count: 4,
+      na_count: 2,
+      missing_count: 1,
+      baba_required: true,
+      items: [
+        {
+          sku: 'LRFLC2716S',
+          name: 'Counter-Depth Max',
+          qty: 10,
+          warranty_summary: { summary_line: 'Parts/Labor 1 Year · Compressor 5 Year' },
+          documents: [{ role: 'Spec Sheet', url: 'https://example.com/spec.pdf' }],
+          checks: [
+            { label: 'Spec Sheet', state: 'Verified', status: 'Verified', attached: true, detail: 'https://example.com/spec.pdf' },
+            { label: 'MEP Rough-In', state: 'N/A', status: 'N/A', attached: false, detail: '120V standard — N/A' },
+            { label: 'BABA Origin', state: 'Missing', status: 'Missing → LG Rep Verification Required', attached: false, detail: 'Verify' },
+          ],
+        },
+      ],
+    },
+  });
+  assert.match(binderHtml, /3 Verified \/ 4 Applicable/);
+  assert.match(binderHtml, /Public \/ BABA Required/);
+  assert.match(binderHtml, /Parts\/Labor 1 Year/);
+
+  const prop = compileDistributorProposal({
+    project: { project_name: 'Clean Bid', jobsite_zip: '90012' },
+    revision: { line_items: [{ sku: 'LRFLC2716S', name: 'Fridge', qty: 2, unit_msrp_usd: 3199 }], reference_subtotal_usd: 5438.3, tax_usd: 0 },
+    mode: 'client_proposal',
+    markupPct: 12,
+    partnerAccount: { company_name: 'Pacific Crest', reference_discount_pct: 0.15 },
+    warrantyRebate: { rebate_eligible_units: 2, rebate_program: { name: 'ThinQ 2-Yr', end_date: '12/31/2026' } },
+  });
+  assert.doesNotMatch(prop.html, /0\.15|15% off|INTERNAL COST/i);
+  assert.match(prop.html, /ThinQ 2-Yr/);
 });

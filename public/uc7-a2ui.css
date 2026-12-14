@@ -1860,7 +1860,39 @@ body.uc7-active #view-uc7 {
   font-size: 12px;
 }
 #view-uc7 .uc7-pp-chk.is-ok strong { color: #0D6E52; }
+#view-uc7 .uc7-pp-chk.is-na strong { color: #5C626E; }
 #view-uc7 .uc7-pp-chk.is-miss strong { color: #B45309; }
+#view-uc7 .uc7-pp-chk-detail { font-size: 11px; color: var(--uc7-ink-subtle); margin-top: 2px; word-break: break-word; }
+#view-uc7 .uc7-pp-doc-links {
+  display: flex; flex-wrap: wrap; align-items: center; gap: 8px;
+  margin-top: 8px; padding-top: 6px; border-top: 1px dashed #E5E3DC; font-size: 11.5px; color: var(--uc7-ink-muted);
+}
+#view-uc7 .uc7-pp-doc-links a { color: #1E40AF; text-decoration: none; font-weight: 600; }
+#view-uc7 .uc7-pp-doc-links a:hover { text-decoration: underline; }
+#view-uc7 .uc7-pp-baba-toggle {
+  display: inline-flex; align-items: center; gap: 6px; font-size: 12px; font-weight: 600;
+  color: var(--uc7-ink); background: #F6F5F2; border: 1px solid var(--uc7-outline);
+  border-radius: var(--uc7-radius-sm); padding: 4px 8px; cursor: pointer;
+}
+#view-uc7 .uc7-pp-row-acts { display: flex; flex-wrap: wrap; gap: 4px; }
+#view-uc7 .uc7-pp-disc-badge {
+  display: inline-block; margin-top: 3px; padding: 1px 6px; border-radius: 4px;
+  background: #FEF6EC; border: 1px solid #F6CCA3; color: #B45309; font-size: 10.5px; font-weight: 700;
+}
+#view-uc7 .uc7-pp-rel-drawer {
+  margin-top: 10px; padding: 10px 12px; border: 1px solid var(--uc7-outline-strong);
+  border-radius: 6px; background: #F9F8F5; display: flex; flex-direction: column; gap: 8px;
+}
+#view-uc7 .uc7-pp-rel-group { display: flex; flex-direction: column; gap: 4px; }
+#view-uc7 .uc7-pp-rel-item {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 5px 8px; background: #FFFFFF; border: 1px solid #E5E3DC; border-radius: var(--uc7-radius-sm); font-size: 12px;
+}
+#view-uc7 .uc7-pp-fork-banner {
+  display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px;
+  padding: 8px 12px; border-radius: 6px; background: #EFF4FF; border: 1px solid #BFDBFE;
+  color: #1E3A8A; font-size: 12px; font-weight: 600;
+}
 #view-uc7 .uc7-pp-diff {
   margin-top: 6px;
   padding: 8px 10px;

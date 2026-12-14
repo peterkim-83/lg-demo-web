@@ -251,6 +251,7 @@ _SCHEMA_DDL_STATEMENTS: tuple[str, ...] = (
         active_revision_id TEXT,
         sf_opportunity_id TEXT,
         sync_status TEXT NOT NULL DEFAULT 'PENDING_SF' CHECK (sync_status IN ('PENDING_SF', 'SYNCED', 'RECONCILE_NEEDED')),
+        baba_required INTEGER NOT NULL DEFAULT 0,
         created_at TEXT NOT NULL,
         updated_at TEXT NOT NULL
     )
@@ -265,6 +266,8 @@ _SCHEMA_DDL_STATEMENTS: tuple[str, ...] = (
         delivery_tier TEXT NOT NULL CHECK (delivery_tier IN ('drop_ship', 'standard', 'white_glove')),
         line_items_json TEXT NOT NULL,
         accessories_json TEXT NOT NULL DEFAULT '[]',
+        selected_oem_accessories_json TEXT NOT NULL DEFAULT '[]',
+        pricing_breakdown_json TEXT NOT NULL DEFAULT '{}',
         rfp_context_json TEXT NOT NULL DEFAULT '{}',
         reference_subtotal_usd REAL NOT NULL,
         tax_usd REAL NOT NULL,
@@ -383,10 +386,14 @@ def init_partner_db(db_path: str | Path) -> None:
             for r in conn.execute("SELECT name FROM sqlite_master WHERE type = 'table'").fetchall()
         }
         if all(tbl in existing_tables for tbl in _REQUIRED_TABLES):
+            proj_cols = {r[1] for r in conn.execute("PRAGMA table_info(partner_projects)").fetchall()}
             rev_cols = {r[1] for r in conn.execute("PRAGMA table_info(project_quote_revisions)").fetchall()}
             req_cols = {r[1] for r in conn.execute("PRAGMA table_info(bsr_collab_requests)").fetchall()}
             if (
-                "frozen_at" in rev_cols
+                "baba_required" in proj_cols
+                and "frozen_at" in rev_cols
+                and "selected_oem_accessories_json" in rev_cols
+                and "pricing_breakdown_json" in rev_cols
                 and "create_idempotency_key" in req_cols
                 and "confirm_idempotency_key" in req_cols
             ):
@@ -397,13 +404,25 @@ def init_partner_db(db_path: str | Path) -> None:
     def _apply_schema(tx_conn: sqlite3.Connection) -> None:
         for stmt in _SCHEMA_DDL_STATEMENTS:
             tx_conn.execute(stmt)
-        rev_cols = {r[1] for r in tx_conn.execute("PRAGMA table_info(project_quote_revisions)").fetchall()}
-        if "frozen_at" not in rev_cols:
+        proj_cols = {r[1] for r in tx_conn.execute("PRAGMA table_info(partner_projects)").fetchall()}
+        if "baba_required" not in proj_cols:
             try:
-                tx_conn.execute("ALTER TABLE project_quote_revisions ADD COLUMN frozen_at TEXT")
+                tx_conn.execute("ALTER TABLE partner_projects ADD COLUMN baba_required INTEGER NOT NULL DEFAULT 0")
             except sqlite3.OperationalError as exc:
                 if "duplicate column name" not in str(exc).lower():
                     raise
+        rev_cols = {r[1] for r in tx_conn.execute("PRAGMA table_info(project_quote_revisions)").fetchall()}
+        for col, col_def in (
+            ("frozen_at", "TEXT"),
+            ("selected_oem_accessories_json", "TEXT NOT NULL DEFAULT '[]'"),
+            ("pricing_breakdown_json", "TEXT NOT NULL DEFAULT '{}'"),
+        ):
+            if col not in rev_cols:
+                try:
+                    tx_conn.execute(f"ALTER TABLE project_quote_revisions ADD COLUMN {col} {col_def}")
+                except sqlite3.OperationalError as exc:
+                    if "duplicate column name" not in str(exc).lower():
+                        raise
         req_cols = {r[1] for r in tx_conn.execute("PRAGMA table_info(bsr_collab_requests)").fetchall()}
         for col in ("create_idempotency_key", "confirm_idempotency_key"):
             if col not in req_cols:

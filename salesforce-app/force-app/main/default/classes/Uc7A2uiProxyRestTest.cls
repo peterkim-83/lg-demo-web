@@ -472,6 +472,47 @@ private class Uc7A2uiProxyRestTest {
         System.assert(mock.lastEndpoint.endsWith('/uc7/partner/projects/PRJ-1?persona=contract_dist'));
         System.assertEquals('PATCH', mock.lastMethod);
 
+        setupRestContext('POST', '/services/apexrest/uc7/a2ui/partner/projects/PRJ-1/metadata?persona=builder_vp', '{"baba_required":true}');
+        Uc7A2uiProxyRest.handlePost();
+        System.assertEquals(200, RestContext.response.statusCode);
+        System.assert(mock.lastEndpoint.endsWith('/uc7/partner/projects/PRJ-1?persona=builder_vp'));
+        System.assertEquals('PATCH', mock.lastMethod);
+
+        setupRestContext('POST', '/services/apexrest/uc7/a2ui/partner/requests', JSON.serialize(new Map<String, Object>{
+            'request_id' => 'REQ-2026-COI1',
+            'project_id' => 'PRJ-COI-1',
+            'quote_revision_id' => 'REV-PRJ-COI-1-1',
+            'request_type' => 'COI',
+            'project_name' => 'Dock Tower',
+            'company_name' => 'Test Co',
+            'subject' => '[REQ-2026-COI1][UC7-COI] Dock Tower',
+            'logistics_summary_lines' => new List<String>{
+                'Total Shipping Weight: 6,480.0 lbs | Total Volume: 1,042.0 ft3 | Boxes: 20',
+                'Max Pass-Through Carton: 38.5"W x 72.5"H x 34"D (Shipping Spec)',
+                'Logistics Spec Coverage: 2/2 appliance SKUs'
+            }
+        }));
+        mock = new MockHttp(201, JSON.serialize(new Map<String, Object>{
+            'request_id' => 'REQ-2026-COI1',
+            'project_id' => 'PRJ-COI-1',
+            'quote_revision_id' => 'REV-PRJ-COI-1-1',
+            'request_type' => 'COI',
+            'project_name' => 'Dock Tower',
+            'company_name' => 'Test Co',
+            'subject' => '[REQ-2026-COI1][UC7-COI] Dock Tower',
+            'logistics_summary_lines' => new List<String>{
+                'Total Shipping Weight: 6,480.0 lbs | Total Volume: 1,042.0 ft3 | Boxes: 20',
+                'Max Pass-Through Carton: 38.5"W x 72.5"H x 34"D (Shipping Spec)',
+                'Logistics Spec Coverage: 2/2 appliance SKUs'
+            }
+        }));
+        Test.setMock(HttpCalloutMock.class, mock);
+        Uc7A2uiProxyRest.handlePost();
+        System.assertEquals(201, RestContext.response.statusCode);
+        Task coiTask = [SELECT Description FROM Task WHERE Subject LIKE '[REQ-2026-COI1]%' LIMIT 1];
+        System.assert(coiTask.Description.contains('Logistics Summary:'));
+        System.assert(coiTask.Description.contains('6,480.0 lbs'));
+
         setupRestContext('PATCH', '/services/apexrest/uc7/a2ui/partner/unknown', '{}');
         Uc7A2uiProxyRest.handlePatch();
         System.assertEquals(404, RestContext.response.statusCode);

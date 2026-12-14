@@ -132,7 +132,48 @@ _LG_PRODUCTS_EXTRA_COLUMNS = (
     ("noise_dba", "REAL"),
     ("fuel_type", "TEXT"),
     ("venting_type", "TEXT"),
+    ("item_role", "TEXT DEFAULT 'APPLIANCE'"),
+    ("brand_tier", "TEXT DEFAULT 'CORE'"),
+    ("upc", "TEXT"),
+    ("discontinued_at", "TEXT"),
+    ("successor_sku", "TEXT"),
 )
+
+
+def infer_item_role(item: dict[str, Any]) -> str:
+    explicit = str(item.get("item_role") or "").strip().upper()
+    if explicit in ("APPLIANCE", "ACCESSORY"):
+        return explicit
+    hay = f"{item.get('subcategory') or ''} {item.get('detail_category') or ''}".lower()
+    if any(tok in hay for tok in ("part", "accessor", "pedestal", "stacking", "filter", "ice maker", "venting kit")):
+        return "ACCESSORY"
+    return "APPLIANCE"
+
+
+def infer_brand_tier(brand_name: Any) -> str:
+    low = str(brand_name or "").strip().lower()
+    if "signature" in low:
+        return "SIGNATURE"
+    if "studio" in low:
+        return "STUDIO"
+    return "CORE"
+
+
+def increment_cumulative_hits(conn: sqlite3.Connection, delta: int) -> int:
+    """Atomically accumulate API hit count into sync_meta.cumulative_api_hits_tracked."""
+    row = conn.execute("SELECT value FROM sync_meta WHERE key = 'cumulative_api_hits_tracked'").fetchone()
+    if row is None:
+        seed_row = conn.execute("SELECT value FROM sync_meta WHERE key = 'stage2_api_hits_used'").fetchone()
+        base = int(seed_row[0]) if seed_row and str(seed_row[0]).isdigit() else 0
+    else:
+        base = int(row[0]) if str(row[0]).isdigit() else 0
+    new_total = base + max(0, int(delta))
+    conn.execute(
+        "INSERT INTO sync_meta (key, value) VALUES ('cumulative_api_hits_tracked', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(new_total),),
+    )
+    return new_total
 
 
 def init_db(db_path: str | Path) -> sqlite3.Connection:
@@ -177,6 +218,11 @@ def init_db(db_path: str | Path) -> sqlite3.Connection:
             noise_dba REAL,
             fuel_type TEXT,
             venting_type TEXT,
+            item_role TEXT DEFAULT 'APPLIANCE',
+            brand_tier TEXT DEFAULT 'CORE',
+            upc TEXT,
+            discontinued_at TEXT,
+            successor_sku TEXT,
             review_rating REAL,
             review_count INTEGER DEFAULT 0,
             product_url TEXT,
@@ -1110,6 +1156,8 @@ def upsert_lg_product(conn: sqlite3.Connection, item: dict[str, Any], synced_at:
     """Insert or replace one normalized LG product and refresh its filters/specs/FTS rows."""
     derive_domain_attributes(item)
     sku = str(item["sku"]).strip()
+    item_role = infer_item_role(item)
+    brand_tier = str(item.get("brand_tier") or infer_brand_tier(item.get("brand_name"))).strip().upper()
     eff_price = (
         item.get("effective_price_usd")
         or item.get("msrp_usd")
@@ -1126,29 +1174,43 @@ def upsert_lg_product(conn: sqlite3.Connection, item: dict[str, Any], synced_at:
             door_open_width_in, door_open_depth_in, clearance_text,
             energy_kwh_yr, shipping_weight_lbs, cubic_feet,
             energy_star, ada_compliant, noise_dba, fuel_type, venting_type,
+            item_role, brand_tier, upc, discontinued_at, successor_sku,
             review_rating, review_count,
             product_url, short_description, synced_at
-        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?)
         ON CONFLICT(sku) DO UPDATE SET
             product_id=excluded.product_id, brand_sku=excluded.brand_sku, brand_name=excluded.brand_name,
             name=excluded.name, status=excluded.status, category=excluded.category,
             subcategory=excluded.subcategory, detail_category=excluded.detail_category,
             primary_image=excluded.primary_image, color=excluded.color, built_in=excluded.built_in,
-            msrp_usd=excluded.msrp_usd, map_usd=excluded.map_usd,
-            retail_low_usd=excluded.retail_low_usd, retail_source=excluded.retail_source,
-            effective_price_usd=excluded.effective_price_usd,
-            width_in=excluded.width_in, depth_in=excluded.depth_in, height_in=excluded.height_in,
-            weight_lbs=excluded.weight_lbs,
-            door_open_width_in=excluded.door_open_width_in, door_open_depth_in=excluded.door_open_depth_in,
-            clearance_text=excluded.clearance_text,
-            energy_kwh_yr=excluded.energy_kwh_yr, shipping_weight_lbs=excluded.shipping_weight_lbs,
-            cubic_feet=excluded.cubic_feet,
-            energy_star=excluded.energy_star, ada_compliant=excluded.ada_compliant,
+            msrp_usd=COALESCE(excluded.msrp_usd, lg_products.msrp_usd),
+            map_usd=COALESCE(excluded.map_usd, lg_products.map_usd),
+            retail_low_usd=COALESCE(excluded.retail_low_usd, lg_products.retail_low_usd),
+            retail_source=COALESCE(excluded.retail_source, lg_products.retail_source),
+            effective_price_usd=COALESCE(excluded.effective_price_usd, lg_products.effective_price_usd),
+            width_in=COALESCE(excluded.width_in, lg_products.width_in),
+            depth_in=COALESCE(excluded.depth_in, lg_products.depth_in),
+            height_in=COALESCE(excluded.height_in, lg_products.height_in),
+            weight_lbs=COALESCE(excluded.weight_lbs, lg_products.weight_lbs),
+            door_open_width_in=COALESCE(excluded.door_open_width_in, lg_products.door_open_width_in),
+            door_open_depth_in=COALESCE(excluded.door_open_depth_in, lg_products.door_open_depth_in),
+            clearance_text=COALESCE(excluded.clearance_text, lg_products.clearance_text),
+            energy_kwh_yr=COALESCE(excluded.energy_kwh_yr, lg_products.energy_kwh_yr),
+            shipping_weight_lbs=COALESCE(excluded.shipping_weight_lbs, lg_products.shipping_weight_lbs),
+            cubic_feet=COALESCE(excluded.cubic_feet, lg_products.cubic_feet),
+            energy_star=MAX(excluded.energy_star, lg_products.energy_star),
+            ada_compliant=MAX(excluded.ada_compliant, lg_products.ada_compliant),
             noise_dba=COALESCE(excluded.noise_dba, lg_products.noise_dba),
             fuel_type=COALESCE(excluded.fuel_type, lg_products.fuel_type),
             venting_type=COALESCE(excluded.venting_type, lg_products.venting_type),
+            item_role=COALESCE(excluded.item_role, lg_products.item_role),
+            brand_tier=COALESCE(excluded.brand_tier, lg_products.brand_tier),
+            upc=COALESCE(excluded.upc, lg_products.upc),
+            discontinued_at=COALESCE(excluded.discontinued_at, lg_products.discontinued_at),
+            successor_sku=COALESCE(excluded.successor_sku, lg_products.successor_sku),
             review_rating=excluded.review_rating, review_count=excluded.review_count,
-            product_url=excluded.product_url, short_description=excluded.short_description,
+            product_url=COALESCE(excluded.product_url, lg_products.product_url),
+            short_description=COALESCE(excluded.short_description, lg_products.short_description),
             synced_at=excluded.synced_at
         """,
         (
@@ -1184,6 +1246,11 @@ def upsert_lg_product(conn: sqlite3.Connection, item: dict[str, Any], synced_at:
             item.get("noise_dba"),
             item.get("fuel_type"),
             item.get("venting_type"),
+            item_role,
+            brand_tier,
+            item.get("upc"),
+            item.get("discontinued_at"),
+            item.get("successor_sku"),
             item.get("review_rating"),
             item.get("review_count") or 0,
             item.get("product_url"),
@@ -1414,16 +1481,23 @@ def normalize_skulytics_product(raw: dict[str, Any]) -> dict[str, Any]:
     if ada_compliant:
         certs.append({"name": "ADA Compliant"})
 
+    brand_name = brand_obj.get("brand_name") or "LG"
+    subcat_name = sub_obj.get("subcategory_name")
+    detcat_name = det_obj.get("detail_category_name")
+    raw_status = str(raw.get("status") or "").strip() or "Active"
+    replaced_raw = raw.get("replaced_sku")
+    successor_sku = str(replaced_raw).strip().upper() if isinstance(replaced_raw, str) and replaced_raw.strip() else None
+
     return {
         "sku": str(raw.get("sku") or raw.get("brand_sku") or "").strip(),
         "product_id": raw.get("product_id"),
         "brand_sku": raw.get("brand_sku") or raw.get("sku"),
-        "brand_name": brand_obj.get("brand_name") or "LG",
+        "brand_name": brand_name,
         "name": str(raw.get("name") or raw.get("brand_sku") or "Unnamed Model").strip(),
-        "status": "Active",
+        "status": raw_status,
         "category": cat_obj.get("category_name"),
-        "subcategory": sub_obj.get("subcategory_name"),
-        "detail_category": det_obj.get("detail_category_name"),
+        "subcategory": subcat_name,
+        "detail_category": detcat_name,
         "primary_image": raw.get("primary_image"),
         "color": color,
         "built_in": built_in_val,
@@ -1444,6 +1518,11 @@ def normalize_skulytics_product(raw: dict[str, Any]) -> dict[str, Any]:
         "cubic_feet": None,
         "energy_star": 1 if energy_star else 0,
         "ada_compliant": 1 if ada_compliant else 0,
+        "item_role": infer_item_role({"subcategory": subcat_name, "detail_category": detcat_name}),
+        "brand_tier": infer_brand_tier(brand_name),
+        "upc": str(raw.get("upc")).strip() if raw.get("upc") else None,
+        "discontinued_at": None,
+        "successor_sku": successor_sku,
         "review_rating": None,
         "review_count": 0,
         "product_url": raw.get("link"),
@@ -1460,7 +1539,9 @@ def normalize_skulytics_product(raw: dict[str, Any]) -> dict[str, Any]:
 
 
 def apply_status_to_item(item: dict[str, Any], status_record: dict[str, Any]) -> None:
-    """Parse nested markets[0].country.zipcodes[0].status from /v3/e-commerce/product/status."""
+    """Parse nested markets[0].country.zipcodes[0].status & date_discontinued from /v3/e-commerce/product/status."""
+    if isinstance(status_record.get("date_discontinued"), str) and status_record["date_discontinued"].strip():
+        item["discontinued_at"] = status_record["date_discontinued"].strip()
     if isinstance(status_record.get("status"), str) and status_record["status"].strip():
         item["status"] = status_record["status"].strip()
         return
@@ -1471,6 +1552,8 @@ def apply_status_to_item(item: dict[str, Any], status_record: dict[str, Any]) ->
         for zc in country.get("zipcodes") or []:
             if isinstance(zc, dict) and zc.get("status"):
                 item["status"] = str(zc["status"]).strip()
+                if zc.get("date_discontinued") and not item.get("discontinued_at"):
+                    item["discontinued_at"] = str(zc["date_discontinued"]).strip()
                 return
 
 
@@ -1576,6 +1659,9 @@ def apply_specs_to_item(item: dict[str, Any], specs_rows: list[dict[str, Any]]) 
         val_str = str(s.get("value") or "").strip()
         val = parse_number(val_str)
 
+        if "ada compliant" in spec_name and val_str.lower() in ("yes", "true", "1"):
+            item["ada_compliant"] = 1
+            continue
         if "installation clearance" in spec_name and val_str:
             item["clearance_text"] = val_str
             continue
@@ -1762,6 +1848,71 @@ def prune_expired_records(
     return {"lg_products_pruned": lg_pruned, "competitor_refs_pruned": comp_pruned, "skipped": False}
 
 
+def migrate_local_catalog_zero_hit(db_path: str | Path) -> dict[str, Any]:
+    """Run non-destructive 0-hit local catalog migration: additive columns, ADA +15 fix, role/tier tags, hit counter."""
+    conn = init_db(db_path)
+    try:
+        ada_before = int(conn.execute("SELECT COUNT(*) FROM lg_products WHERE ada_compliant = 1").fetchone()[0])
+        ada_spec_skus = [
+            r[0]
+            for r in conn.execute(
+                "SELECT DISTINCT sku FROM lg_product_specs WHERE LOWER(spec) LIKE '%ada%' AND LOWER(TRIM(value)) = 'yes'"
+            ).fetchall()
+        ]
+        if ada_spec_skus:
+            placeholders = ",".join("?" for _ in ada_spec_skus)
+            conn.execute(f"UPDATE lg_products SET ada_compliant = 1 WHERE sku IN ({placeholders})", ada_spec_skus)
+        ada_after = int(conn.execute("SELECT COUNT(*) FROM lg_products WHERE ada_compliant = 1").fetchone()[0])
+
+        conn.execute(
+            """
+            UPDATE lg_products
+            SET item_role = CASE
+                WHEN LOWER(COALESCE(subcategory, '')) LIKE '%part%'
+                  OR LOWER(COALESCE(subcategory, '')) LIKE '%accessor%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%part%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%accessor%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%pedestal%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%stacking%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%water filter%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%ice maker%'
+                  OR LOWER(COALESCE(detail_category, '')) LIKE '%venting kit%'
+                THEN 'ACCESSORY'
+                ELSE 'APPLIANCE'
+            END
+            """
+        )
+        conn.execute(
+            """
+            UPDATE lg_products
+            SET brand_tier = CASE
+                WHEN LOWER(COALESCE(brand_name, '')) LIKE '%signature%' THEN 'SIGNATURE'
+                WHEN LOWER(COALESCE(brand_name, '')) LIKE '%studio%' THEN 'STUDIO'
+                ELSE 'CORE'
+            END
+            """
+        )
+        accessories_tagged = int(conn.execute("SELECT COUNT(*) FROM lg_products WHERE item_role = 'ACCESSORY'").fetchone()[0])
+        total_tracked = increment_cumulative_hits(conn, 0)
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES ('last_zero_hit_migration', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (datetime.now(timezone.utc).isoformat(),),
+        )
+        conn.commit()
+        return {
+            "mode": "migrate_local_only",
+            "api_hits_used": 0,
+            "ada_before": ada_before,
+            "ada_after": ada_after,
+            "ada_recovered": max(0, ada_after - ada_before),
+            "accessories_tagged": accessories_tagged,
+            "cumulative_api_hits_tracked": total_tracked,
+        }
+    finally:
+        conn.close()
+
+
 def sync_live_from_skulytics(
     db_path: str | Path,
     api_key: str,
@@ -1774,6 +1925,7 @@ def sync_live_from_skulytics(
     date_added_from: str = DEFAULT_DATE_ADDED_FROM,
     cache_first: bool = True,
     retention_ttl_seconds: int = 0,
+    include_reviews: bool = False,
 ) -> dict[str, Any]:
     """Pull rich LG master catalog across 10 endpoints + small competitor refs into SQLite."""
     if not api_key:
@@ -1886,7 +2038,11 @@ def sync_live_from_skulytics(
                             ("/v3/e-commerce/product/assets", "assets"),
                             ("/v3/e-commerce/product/documents", "documents"),
                             ("/v3/e-commerce/product/certifications", "certifications"),
-                            ("/v3/e-commerce/product-reviews", "reviews"),
+                            *(
+                                [("/v3/e-commerce/product-reviews", "reviews")]
+                                if include_reviews
+                                else []
+                            ),
                         ])
 
                     for ep, kind in enrich_endpoints:
@@ -1976,6 +2132,7 @@ def sync_live_from_skulytics(
             "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
             (synced_at,),
         )
+        increment_cumulative_hits(conn, budget.hits)
         conn.commit()
         return {
             "lg_products_synced": len(lg_by_sku),
@@ -2000,6 +2157,8 @@ def main() -> int:
     parser.add_argument("--max-hits", type=int, default=200, help="Hard cap on API hits for this run (max 5000)")
     parser.add_argument("--no-enrich-details", action="store_true", help="Skip features/assets/documents/certifications/rebates/reviews calls")
     parser.add_argument("--seed-builtin", action="store_true", help="Seed built-in NA LG B2B + Competitor Ref rows (0 API hits)")
+    parser.add_argument("--migrate-local-only", action="store_true", help="Run non-destructive 0-hit schema/ADA/role migration on local SQLite")
+    parser.add_argument("--include-reviews", action="store_true", help="Include /product-reviews endpoint during live sync")
     parser.add_argument("--dry-run", action="store_true", help="Print planned API calls and estimated hits without calling Skulytics")
     parser.add_argument("--force-refresh", action="store_true", help="Bypass cache-first skip for competitor SKUs already in SQLite")
     parser.add_argument("--prune-ttl-seconds", type=int, default=0, help="Retention TTL seconds (0 = disabled cumulative retention)")
@@ -2020,6 +2179,11 @@ def main() -> int:
     if args.seed_builtin:
         counts = seed_builtin_db(args.db)
         print(json.dumps({"mode": "seed_builtin", "db": args.db, **counts}, indent=2))
+        return 0
+
+    if args.migrate_local_only:
+        mig = migrate_local_catalog_zero_hit(args.db)
+        print(json.dumps({"db": args.db, **mig}, indent=2))
         return 0
 
     api_key, base_url = resolve_skulytics_api_key(args.config)

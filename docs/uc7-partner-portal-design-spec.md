@@ -315,3 +315,63 @@ sequenceDiagram
 | **Track 1 — Phase 0** | 안전한 백엔드·DB·모듈 기반 확보 | `server/uc7_partner/` 패키지 분리 (`partner_db.py`, `pricing_provider.py`, `submittal_audit.py`, `collab_service.py`, `partner_router.py`), `partner_ops.db` WAL 분리 및 데모 리셋, `/uc7/partner/*` API, `FirebasePartnerTransport` |
 | **Track 1 — Phase 1** | Web App 검증 샌드박스 완성 | `hostMode: "web"` 콤팩트 2단 헤더(`<= 80px`), 영속 프로젝트/리비전, Tier 1→2 승격 서버 재그라운딩, 부자재(`$0/TBD`)·배송등급 견적, EOL 폭 이하 대체 추천, `SubmittalReadinessBoard` + `BsrCollabRequestComposer`(A2UI 2종 상한), 유통사 이중 내보내기, Web 단독 Demo Rep Simulator (`TECH`/`COI`/`DISP` 비가격 가드 포함)<br>**게이트**: `pytest` + `node --test` 전체 통과 |
 | **Track 2 — Phase 2** | Salesforce App 리패키징 & Sales Cloud 양방향 통신 | `uc7-partner-shell.mjs`(`rootEl` + `destroy()` + `hostMode: "salesforce"` + Polling 제거) Zero-Fork 동기화, `Uc7A2uiProxyRest.cls` 파트너 포털 프록시·`POST /partner/requests`(Callout-before-DML Opp/Task 생성 + `Uc7PartnerLinkQueueable`)·`GET /partner/requests`(Sales Cloud Return Path 병합)<br>**게이트**: `Uc7A2uiProxyRestTest.cls` + Vitest + `asset3-dev` Org 배포 및 E2E 왕복 검증 통과 |
+| **HS B2B — Wave A (0-Hit)** | 기보유 실데이터 자산·3대 버그 수정 & Vendor-Agnostic 어댑터 | `CatalogDomainAdapter` 신설, 3대 버그 수정(ADA +15 복구·인증 화이트리스트 정제·`recommended_packages` 키 일치), `skulytics.db` 0-hit 마이그레이션, `recommended_packages`·`type_relation`·`color_relation` BOM 인라인 스왑(Draft 즉시 갱신 / 동결 `Rev N+1` 분기) + A2UI Action Fast-Path, Submittal 2.0 3상태(`Verified`/`N/A`/`Missing`) + `baba_required` 영속 토글, 실측 물류 합계 & `[UC7-COI]` 자동 첨부, 보증/2026 리베이트 요약, `scripts/deploy-uc7-oci.ps1`<br>**게이트**: Pytest + Node + Vitest + Apex 테스트 + OCI `--migrate-local-only` + `asset3-dev` `PATCH` 실측 검증 통과 |
+| **HS B2B — Wave B (Target Cache)** | 콘솔 실잔여 쿼터 확인 후 오프라인 타겟 캐싱 & 프리미엄·부자재·EOL 확장 | 실측 LG OEM 부자재(`item_role='ACCESSORY'`, 0% 자동 할인 / 누락 시 `$0/TBD` 폴백) + 2-Hop `replaced_sku` EOL 승계(상한 40 SKU, 6 엔드포인트) + `LG Studio`/`LG Signature`(`brand_tier` 격리, Good/Better/Best 업그레이드, 0% 자동 할인, 럭셔리 경쟁사/SKS Zero-Hallucination 가드레일), `pricing_breakdown_json` 3분할 스냅샷 & 유통사 원가 0% 할인 제로 리키지<br>**예상 히트**: `~136~206 hits` (런타임 API 0회 유지) |
+
+---
+
+## 8. HS B2B 도메인 확장 — Wave A (0-Hit) & Wave B (오프라인 타겟 캐싱) 상세 명세
+
+### 8.1 Q1~Q6 아키텍처 결정 요약 및 실행 전략
+- **2-Wave 분리 원칙**: 외부 API 호출 **0회**인 **Wave A**를 먼저 완결·배포·검증한 뒤, Skulytics 계정 콘솔의 실잔여 쿼터(목표 `>= 500 hits`)를 확인하고 **Wave B** 오프라인 타겟 캐싱을 실행합니다. 런타임 턴 처리 중 외부 API 호출은 여전히 `0`회를 원칙으로 합니다.
+- **Vendor-Agnostic 정규화 경계 (`server/uc7_partner/catalog_adapter.py`)**: 향후 LG전자 자체 MDM/PIM으로 전환 시 SQLite 원시 스키마에 종속되지 않도록 `CatalogDomainAdapter`가 `item_role`, `brand_tier`, `lifecycle`, `mep_spec`, `logistics_spec`, `warranty_summary`, `documents_grouped`, `certifications_clean`, `relations`를 표준 도메인 객체로 정규화합니다. 구형/임시 테스트 DB 호환을 위해 `PRAGMA table_info(lg_products)` 기반 폴백을 강제합니다.
+- **원자적 동결 분기 상태 머신 (`mutation_mode = "draft_in_place_or_fork"`)**:
+  - 모든 BOM 변경(`create_revision`) 및 협업 요청 동결(`create_collab_request`)은 `_run_immediate_tx()` 내부에서 직렬화해 동시성 경합을 차단합니다.
+  - 활성 리비전이 Mutable Draft(`frozen_at IS NULL AND pricing_status = 'REFERENCE_ESTIMATE'`)이면 동일 리비전을 즉시 갱신하고 서버가 `skulytics.db` 기준으로 단가·부자재·물류를 재그라운딩합니다.
+  - 활성 리비전이 동결(`frozen_at IS NOT NULL` 또는 `BSR_CONFIRMED`) 상태이면 **기존 리비전과 확정 이력은 `revisions[]`에 불변 보존**하고, 신규 `Rev N+1`(`pricing_status='REFERENCE_ESTIMATE'`, `confirmed_total_usd=NULL`, `price_lock_expires_at=NULL`)을 생성하며 **`partner_projects.status = 'DRAFT'`로 전이**합니다.
+- **A2UI 컴포넌트 상한 유지**: 신규 커스텀 컴포넌트는 추가하지 않으며(17종 / 총 35종 유지), A2UI 캔버스 내 패키지 편입(`apply_official_package`)·형제 스왑(`swap_variant_sku`)은 표준 `Button` + `_execute_action_fast_path`로 처리합니다.
+
+### 8.2 Wave A 스키마 무중단 마이그레이션 & 3대 버그 수정
+1. **`skulytics.db` 비파괴 확장 (`--migrate-local-only`, 0 API hits)**:
+   - `DROP`/`TRUNCATE`/일괄 `DELETE` 없이 `ALTER TABLE lg_products ADD COLUMN`으로 `item_role TEXT DEFAULT 'APPLIANCE'`, `brand_tier TEXT DEFAULT 'CORE'`, `upc TEXT`, `discontinued_at TEXT`, `successor_sku TEXT` 추가.
+   - `sync_meta.cumulative_api_hits_tracked` 누적 카운터 도입(`stage2_api_hits_used` 초기 승계).
+   - **3대 버그 수정**:
+     1. `lg_product_specs`의 `ADA Compliant = Yes`를 통합 반영해 `ada_compliant` **+15건 복구**(37→52건, 파서도 영구 교정).
+     2. `certifications_json`에 혼입된 마케팅 문구를 화이트리스트(`ENERGY STAR`, `ADA Compliant`, `UL Listed`, `NSF`, `CEE`, `BABA`)로 정제.
+     3. [uc7_a2ui.py](../server/uc7_a2ui.py#L6488)의 `recommended_packages` 키 불일치(`r.get("sku")` → `pkg.get("name")` + `sku_list[].sku`) 수정.
+2. **`partner_ops.db` 무중단 마이그레이션 (`init_partner_db()`)**:
+   - `partner_projects`에 `baba_required INTEGER NOT NULL DEFAULT 0` 추가 (`PATCH /uc7/partner/projects/{id}` 및 Salesforce `POST .../metadata` 폴백 경로 지원).
+   - `project_quote_revisions`에 `selected_oem_accessories_json TEXT NOT NULL DEFAULT '[]'` 및 `pricing_breakdown_json TEXT NOT NULL DEFAULT '{}'`(Wave B 3분할 소계의 동결 스냅샷 불변 보존용) 추가.
+
+### 8.3 Submittal 2.0 3상태 정규화 & 물류·보증/리베이트 규칙
+- **3상태 판정 (`Verified` / `N/A` / `Missing → LG Rep Verification Required`)**:
+  - 준비율 산식: `applicable = verified + missing`, `overall_readiness_pct = 100.0 if applicable == 0 else round(verified * 100 / applicable, 1)` (`N/A`는 분모 제외, UI·Binder에 `Verified / Applicable` 병기).
+  - `mep_rough_in`: `Dryer Electrical Requirements (240V/208V)` 및 `Amp/kW @ 208V/240V`까지 파싱하되, **전기식 조리(`Electric`/`Induction`/`Dual Fuel` 레인지·월오븐·전기/인덕션 쿡탑) 및 208V/240V 전기식 건조기·Laundry Center만 208V/240V 필수 평가 대상으로 분류**합니다. `120V` 히트펌프 All-in-One WashCombo, 가스 전용 조리·건조기, 120V 일반 세탁기, 냉장고, 식기세척기, 레인지후드, 카운터탑 전자레인지는 **`N/A`** 처리해 208V 누락 오탐을 제거합니다.
+  - `ada_compliance`: `lg_products.ada_compliant` + `filters` + `specs` 통합 — `Yes`→`Verified`, 명시적 `No`→`N/A`(일반 주거용 스펙), 미기재→`Missing`.
+  - `energy_star`: 인증/`Yes`→`Verified`, `Cooking` 등 비적용 또는 명시적 `No`→`N/A`, 미기재→`Missing`.
+  - `baba_origin`: `baba_required == 0`→`N/A`, `baba_required == 1`→`Missing` (`[UC7-TECH]` Draft 자동 포함, Read-time 평가로 동결 리비전 불변).
+- **물류 물리 합계 (`Shipping W×H×D` 우선 → `Carton` 폴백) & `[UC7-COI]` 분리**:
+  - 추측성 트럭 적재율(`%`)을 계산하지 않고 실측 물리 합계(총 중량 lbs, 총 체적 ft³, 체적중량, 박스 수, 최대 통과 치수 `W×H×D`, `Coverage X/Y appliance SKUs` + 미확보 SKU 목록)만 계산합니다(`$0/TBD` 부자재 분모 제외).
+  - `[UC7-COI]` 요청 제출 시 `buyer_payload.logistics_summary` 및 Salesforce `Task.Description`에 3~4줄 물류 요약 블록을 자동 첨부하며, **보증(94%) 및 2026 ThinQ 연장보증 리베이트(233 SKU) 요약은 `[UC7-COI]` 본문에 섞지 않고 Projects & BOM·Proposal·Submittal Binder에만 Read-time으로 표시**합니다.
+
+### 8.4 Wave B 상세 명세 (콘솔 쿼터 확인 후 오프라인 타겟 캐싱 · 예상 `~136~206 hits`)
+1. **오프라인 타겟 캐싱 예산 (`~136~206 hits`, `product-reviews` 제외)**:
+   - 실측 LG OEM 부자재(~65 SKUs, 7배치 × 6 엔드포인트 `product+price+specs+status+documents+assets`): **~42 hits**
+   - 단종 70건 1-Hop 백필(`product+status` → `replaced_sku`/`discontinued_at`): **~14 hits**
+   - 후속 `replaced_sku` 2-Hop 보충(미적재 Active `APPLIANCE` 한정, **하드 캡 최대 40 SKUs** × 6 엔드포인트, 재귀 금지): **최대 24 hits**
+   - `LG Studio`(116건) · `LG Signature`(54건) 선별 적재: `/product` 페이지 조회 시 응답 내 `status` 필드 유무를 먼저 확인해 이미 판정 가능할 경우 불필요한 `/status` 중복 호출을 제거하고, 4대 핵심 카테고리 `Active` 완제품만 6 엔드포인트(`documents`+`assets` 포함)로 적재(공기청정기 등 비지원·Discontinued 제외, `WDP5K`/`WD205CK` 등은 `item_role='ACCESSORY'`): **~56~126 hits**
+   - **원천 쿼리 전수 감사**: Wave B 적재 전 [server/uc7_a2ui.py](../server/uc7_a2ui.py) 및 [scripts/sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) 내 모든 `brand_name='LG'` 하드코딩 필터/판별 로직을 `_LG_BRAND_NAMES` (`LG`, `LG Studio`, `LG Signature`) + `brand_tier` 기반으로 통일합니다.
+2. **2계층 부자재 & 3분할 가격 엔진 (`pricing_breakdown_json`)**:
+   - `pricing_provider.py`는 ① `core_appliances_subtotal_usd`(파트너 참고 할인밴드 적용), ② `premium_appliances_subtotal_usd`(`STUDIO`/`SIGNATURE` 0% 자동 할인 · Sales Rep SPA 확인), ③ `oem_accessories_subtotal_usd`(`item_role='ACCESSORY'` Opt-in 정가 0% 자동 할인) 3분할 소계를 계산하고 동결 시 `pricing_breakdown_json`에 불변 저장합니다.
+   - 단가가 `0`/누락인 OEM 부자재는 무료(`$0.00`)로 합산하지 않고 Layer 2(`$0 / TBD — Sales Rep Quote Verification Required`)로 자동 폴백합니다.
+   - **유통사 제안서 제로 리키지**: `Client Proposal View` 생성 시 3분할 소계 전체에서 LG 매입원가 및 `0%` 자동 할인 문구·내부 배지를 완전히 제거하고 마크업 적용 판매가만 출력합니다(회귀 테스트 필수).
+3. **Good / Better / Best 업그레이드 매칭 & 럭셔리 경쟁사 가드레일**:
+   - 기본 검색·FTS5·VE·Suite BOM은 `item_role='APPLIANCE'` 및 `brand_tier='CORE'` 격리를 기본 유지합니다.
+   - Good(`CORE`) → Better(`STUDIO`) → Best(`SIGNATURE`) 업그레이드 매칭 규칙: **동일 `category`, 동일 `fuel_type`, 동일 `venting_type`, 동일 `installation_depth`(Counter/Standard), `candidate.width_in <= target.width_in`, 기존 ADA 요구(`ada_compliant == 1`) 보존** 조건 하에서 **폭 차이 최소 → 최저 MSRP 순**으로 선택합니다. 대응 Active 모델이 없는 슬롯은 컷아웃 초과 치환 없이 `"No LG Signature equivalent — Kept best available tier"`를 표기합니다.
+   - `SKS(Signature Kitchen Suite)` 및 미보유 럭셔리 경쟁사(`Sub-Zero`·`Thermador`·`Miele`·`Wolf` 등) 요청 시 런타임 API 호출 없이(0회) 기존 17종 A2UI 컴포넌트 범위에서 Zero-Hallucination 안내 카드와 `[UC7-SPA]` 원클릭 전환을 제공합니다.
+4. **EOL 2-Hop 승계**: 1순위 `Official LG Successor`(`replaced_sku`, 폭 초과·ADA 불일치 시 `Verify Cutout / Spec Delta` 경고 병기) / 2순위 `Spec-Matched Alternative` 배지 구분, 미적재·연쇄 단종 시 `successor_sku` 코드 안내 + `[UC7-EOL]` 폴백.
+
+---
+
+## 9. OCI 동기화·배포 표준화 (`scripts/deploy-uc7-oci.ps1`)
+- `server/uc7_a2ui.py`, `server/uc7_partner/`, `scripts/sync_skulytics_sqlite.py`를 OCI 운영 경로(`/home/ubuntu/n8n-docker/fastapi/app/uc7/`, `/home/ubuntu/n8n-docker/fastapi/scripts/` 및 `.team-runs/ps-runtime-optimization-20261102/fastapi/app/uc7/`)에 일괄 동기화한 뒤, 옵션(`-RunLocalMigrate`)에 따라 `--migrate-local-only`를 실행하고 `docker compose restart fastapi-app` + 10초 대기 및 retry 기반 `/uc7/a2ui/health` 검증을 단일 커맨드로 수행합니다.

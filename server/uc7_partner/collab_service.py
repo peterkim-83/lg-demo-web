@@ -10,7 +10,8 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .partner_db import connect_partner_db, init_partner_db
+    from .catalog_adapter import CatalogDomainAdapter, infer_item_role
+    from .partner_db import _run_immediate_tx, connect_partner_db, init_partner_db
     from .pricing_provider import (
         DELIVERY_TIER_RATES_USD,
         PricingProvider,
@@ -20,7 +21,8 @@ try:
     )
     from .submittal_audit import build_submittal_audit
 except ImportError:
-    from partner_db import connect_partner_db, init_partner_db
+    from catalog_adapter import CatalogDomainAdapter, infer_item_role
+    from partner_db import _run_immediate_tx, connect_partner_db, init_partner_db
     from pricing_provider import (
         DELIVERY_TIER_RATES_USD,
         PricingProvider,
@@ -141,6 +143,8 @@ def _extract_sku_qty_requests(payload: dict[str, Any]) -> tuple[list[tuple[str, 
 def _reground_skus_from_catalog(
     catalog_repo: Any,
     sku_qty_pairs: list[tuple[str, int]],
+    *,
+    require_appliance: bool = False,
 ) -> tuple[list[dict[str, Any]], list[str]]:
     """Re-ground every SKU strictly against skulytics.db (Zero-Hallucination)."""
     grounded: list[dict[str, Any]] = []
@@ -148,6 +152,9 @@ def _reground_skus_from_catalog(
     for sku, qty in sku_qty_pairs:
         prod = catalog_repo.get_lg_by_sku(sku)
         if prod is None:
+            unresolved.append(sku)
+            continue
+        if require_appliance and infer_item_role(prod) != "APPLIANCE":
             unresolved.append(sku)
             continue
         unit_msrp = float(prod.get("effective_price_usd") or prod.get("msrp_usd") or 0.0)
@@ -185,14 +192,17 @@ class PartnerCollabService:
         self.db_path = Path(db_path)
         self.catalog_repo = catalog_repo
         self.pricing_provider = pricing_provider or ReferenceBandPricingProvider()
+        self.adapter = CatalogDomainAdapter(catalog_repo)
         init_partner_db(self.db_path)
 
     def _hydrate_revision(self, rev_row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         rev = dict(rev_row)
         rev["line_items"] = _json_loads(rev.pop("line_items_json", "[]"), [])
         rev["accessories"] = _json_loads(rev.pop("accessories_json", "[]"), [])
+        rev["selected_oem_accessories"] = _json_loads(rev.pop("selected_oem_accessories_json", "[]"), [])
+        rev["pricing_breakdown"] = _json_loads(rev.pop("pricing_breakdown_json", "{}"), {})
         rev["rfp_context"] = _json_loads(rev.pop("rfp_context_json", "{}"), {})
-        rev["is_frozen"] = bool(rev.get("frozen_at"))
+        rev["is_frozen"] = bool(rev.get("frozen_at")) or rev.get("pricing_status") == "BSR_CONFIRMED"
         derived = derive_pricing_status(rev)
         rev.update(derived)
         return rev
@@ -205,6 +215,7 @@ class PartnerCollabService:
 
     def _hydrate_project(self, conn: sqlite3.Connection, proj_row: sqlite3.Row | dict[str, Any]) -> dict[str, Any]:
         proj = dict(proj_row)
+        proj["baba_required"] = bool(proj.get("baba_required"))
         proj["bill_to"] = _json_loads(proj.pop("bill_to_json", "{}"), {})
         proj["ship_to"] = _json_loads(proj.pop("ship_to_json", "{}"), {})
         active_rev = None
@@ -297,6 +308,36 @@ class PartnerCollabService:
             ]
             proj["revisions"] = revs
             proj["requests"] = reqs
+
+            active_lines = (proj.get("active_revision") or {}).get("line_items") or []
+            bom_relations: dict[str, Any] = {}
+            discontinued_skus: list[dict[str, Any]] = []
+            for line in active_lines:
+                sku = _clean_str(line.get("sku")).upper()
+                if not sku or sku in bom_relations:
+                    continue
+                norm = self.adapter.get_normalized_product(sku)
+                if norm is not None:
+                    rel_info = self.adapter.resolve_grounded_relations(norm)
+                    lc = norm.get("lifecycle") or {}
+                    bom_relations[sku] = {
+                        **rel_info,
+                        "lifecycle": lc,
+                    }
+                    if str(lc.get("status") or "Active").lower() != "active":
+                        discontinued_skus.append(
+                            {
+                                "sku": norm["sku"],
+                                "name": norm.get("name") or norm["sku"],
+                                "status": lc.get("status"),
+                                "discontinued_at": lc.get("discontinued_at"),
+                                "successor_sku": lc.get("successor_sku"),
+                            }
+                        )
+            proj["bom_relations"] = bom_relations
+            proj["discontinued_skus"] = discontinued_skus
+            proj["logistics_summary"] = self.adapter.aggregate_project_logistics(active_lines)
+            proj["warranty_rebate_summary"] = self.adapter.aggregate_warranty_and_rebates(active_lines)
             return proj
         finally:
             conn.close()
@@ -434,8 +475,7 @@ class PartnerCollabService:
         payload: dict[str, Any],
         actor_id: str,
     ) -> dict[str, Any]:
-        conn = connect_partner_db(self.db_path)
-        try:
+        def _tx(conn: sqlite3.Connection) -> None:
             proj = self._assert_project_access(conn, project_id, partner_account["partner_account_id"])
             project_name = _clean_str(payload.get("project_name")) or proj["project_name"]
             jobsite_zip = _clean_str(payload.get("jobsite_zip")) or proj["jobsite_zip"]
@@ -447,6 +487,11 @@ class PartnerCollabService:
                 if "target_trim_out_date" in payload
                 else proj["target_trim_out_date"]
             )
+            baba_required = (
+                1 if payload["baba_required"] else 0
+                if "baba_required" in payload and payload["baba_required"] is not None
+                else int(proj["baba_required"] if "baba_required" in proj.keys() else 0)
+            )
             bill_to = payload["bill_to"] if isinstance(payload.get("bill_to"), dict) else _json_loads(proj["bill_to_json"], {})
             ship_to = payload["ship_to"] if isinstance(payload.get("ship_to"), dict) else _json_loads(proj["ship_to_json"], {})
             now_iso = _utc_now_iso()
@@ -454,7 +499,8 @@ class PartnerCollabService:
                 """
                 UPDATE partner_projects
                 SET project_name = ?, jobsite_zip = ?, construction_phase = ?,
-                    target_trim_out_date = ?, bill_to_json = ?, ship_to_json = ?, updated_at = ?
+                    target_trim_out_date = ?, bill_to_json = ?, ship_to_json = ?,
+                    baba_required = ?, updated_at = ?
                 WHERE project_id = ?
                 """,
                 (
@@ -464,15 +510,23 @@ class PartnerCollabService:
                     target_date,
                     json.dumps(bill_to),
                     json.dumps(ship_to),
+                    baba_required,
                     now_iso,
                     project_id,
                 ),
             )
-            self._log_audit(conn, "project", project_id, "update_metadata", "buyer", actor_id, {"phase": phase})
-            conn.commit()
-            return self.get_project_detail(partner_account, project_id)
-        finally:
-            conn.close()
+            self._log_audit(
+                conn,
+                "project",
+                project_id,
+                "update_metadata",
+                "buyer",
+                actor_id,
+                {"phase": phase, "baba_required": bool(baba_required)},
+            )
+
+        _run_immediate_tx(self.db_path, _tx)
+        return self.get_project_detail(partner_account, project_id)
 
     def create_revision(
         self,
@@ -485,21 +539,87 @@ class PartnerCollabService:
         if not sku_pairs:
             raise PartnerServiceError(422, "Revision requires at least one LG SKU in line_items or selected_skus")
 
-        grounded_lines, unresolved = _reground_skus_from_catalog(self.catalog_repo, sku_pairs)
+        grounded_lines, unresolved = _reground_skus_from_catalog(
+            self.catalog_repo,
+            sku_pairs,
+            require_appliance=True,
+        )
         if not grounded_lines:
-            raise PartnerServiceError(422, f"No valid LG SKUs found in verified LG commercial catalog ({', '.join(unresolved)})")
+            raise PartnerServiceError(422, f"No valid LG appliance SKUs found in verified LG commercial catalog ({', '.join(unresolved)})")
 
         delivery_tier = _clean_str(payload.get("delivery_tier") or "standard").lower()
         if delivery_tier not in DELIVERY_TIER_RATES_USD:
             delivery_tier = "standard"
 
+        mutation_mode = _clean_str(payload.get("mutation_mode") or "always_fork").lower()
+        if mutation_mode not in ("always_fork", "draft_in_place_or_fork"):
+            mutation_mode = "always_fork"
+
         pricing = self.pricing_provider.calculate_reference_pricing(partner_account, grounded_lines, delivery_tier)
         accessories = build_mandatory_accessories(grounded_lines)
         now_iso = _utc_now_iso()
 
-        conn = connect_partner_db(self.db_path)
-        try:
-            self._assert_project_access(conn, project_id, partner_account["partner_account_id"])
+        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
+            proj = self._assert_project_access(conn, project_id, partner_account["partner_account_id"])
+            active_rev_row = None
+            if proj["active_revision_id"]:
+                active_rev_row = conn.execute(
+                    "SELECT * FROM project_quote_revisions WHERE quote_revision_id = ?",
+                    (proj["active_revision_id"],),
+                ).fetchone()
+
+            active_is_frozen = bool(
+                active_rev_row is not None
+                and (active_rev_row["frozen_at"] or active_rev_row["pricing_status"] == "BSR_CONFIRMED")
+            )
+
+            if mutation_mode == "draft_in_place_or_fork" and active_rev_row is not None and not active_is_frozen:
+                rev_id = active_rev_row["quote_revision_id"]
+                merged_rfp = _json_loads(active_rev_row["rfp_context_json"], {})
+                if rfp_context:
+                    merged_rfp.update(rfp_context)
+                conn.execute(
+                    """
+                    UPDATE project_quote_revisions
+                    SET delivery_tier = ?, line_items_json = ?, accessories_json = ?,
+                        rfp_context_json = ?, pricing_breakdown_json = ?,
+                        reference_subtotal_usd = ?, tax_usd = ?, reference_total_usd = ?
+                    WHERE quote_revision_id = ?
+                    """,
+                    (
+                        delivery_tier,
+                        json.dumps(grounded_lines),
+                        json.dumps(accessories),
+                        json.dumps(merged_rfp),
+                        json.dumps(pricing),
+                        pricing["reference_subtotal_usd"],
+                        pricing["tax_usd"],
+                        pricing["reference_total_usd"],
+                        rev_id,
+                    ),
+                )
+                conn.execute(
+                    "UPDATE partner_projects SET status = 'DRAFT', updated_at = ? WHERE project_id = ?",
+                    (now_iso, project_id),
+                )
+                self._log_audit(
+                    conn,
+                    "revision",
+                    rev_id,
+                    "update_draft_revision",
+                    "buyer",
+                    actor_id,
+                    {"project_id": project_id, "revision_no": int(active_rev_row["revision_no"])},
+                )
+                rev_row = conn.execute(
+                    "SELECT * FROM project_quote_revisions WHERE quote_revision_id = ?", (rev_id,)
+                ).fetchone()
+                out = self._hydrate_revision(rev_row)
+                out["forked_from_frozen"] = False
+                out["mutation_result"] = "updated_draft"
+                out["previous_revision_no"] = int(active_rev_row["revision_no"])
+                return out
+
             max_no_row = conn.execute(
                 "SELECT COALESCE(MAX(revision_no), 0) FROM project_quote_revisions WHERE project_id = ?",
                 (project_id,),
@@ -511,11 +631,11 @@ class PartnerCollabService:
                 """
                 INSERT INTO project_quote_revisions (
                     quote_revision_id, project_id, revision_no, pricing_status,
-                    delivery_tier, line_items_json, accessories_json, rfp_context_json,
+                    delivery_tier, line_items_json, accessories_json, pricing_breakdown_json, rfp_context_json,
                     reference_subtotal_usd, tax_usd, reference_total_usd,
                     confirmed_total_usd, price_lock_expires_at, confirmed_delivery_eta,
                     frozen_at, created_by, created_at
-                ) VALUES (?, ?, ?, 'REFERENCE_ESTIMATE', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+                ) VALUES (?, ?, ?, 'REFERENCE_ESTIMATE', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
                 """,
                 (
                     rev_id,
@@ -524,6 +644,7 @@ class PartnerCollabService:
                     delivery_tier,
                     json.dumps(grounded_lines),
                     json.dumps(accessories),
+                    json.dumps(pricing),
                     json.dumps(rfp_context),
                     pricing["reference_subtotal_usd"],
                     pricing["tax_usd"],
@@ -544,21 +665,24 @@ class PartnerCollabService:
                 conn,
                 "revision",
                 rev_id,
-                "create_revision",
+                "fork_from_frozen_revision" if active_is_frozen else "create_revision",
                 "buyer",
                 actor_id,
-                {"project_id": project_id, "revision_no": next_no},
+                {"project_id": project_id, "revision_no": next_no, "forked_from_frozen": active_is_frozen},
             )
-            conn.commit()
             rev_row = conn.execute(
                 "SELECT * FROM project_quote_revisions WHERE quote_revision_id = ?", (rev_id,)
             ).fetchone()
             out = self._hydrate_revision(rev_row)
-            out["pricing_summary"] = pricing
-            out["unresolved_skus"] = unresolved
+            out["forked_from_frozen"] = active_is_frozen
+            out["mutation_result"] = "forked_new_revision"
+            out["previous_revision_no"] = int(active_rev_row["revision_no"]) if active_rev_row is not None else None
             return out
-        finally:
-            conn.close()
+
+        out = _run_immediate_tx(self.db_path, _tx)
+        out["pricing_summary"] = pricing
+        out["unresolved_skus"] = unresolved
+        return out
 
     def get_submittal_audit(
         self,
@@ -568,7 +692,11 @@ class PartnerCollabService:
     ) -> dict[str, Any]:
         proj = self.get_project_detail(partner_account, project_id, is_bsr_caller=is_bsr_caller)
         active_rev = proj.get("active_revision") or {}
-        audit = build_submittal_audit(self.catalog_repo, active_rev.get("line_items") or [])
+        audit = build_submittal_audit(
+            self.catalog_repo,
+            active_rev.get("line_items") or [],
+            baba_required=bool(proj.get("baba_required")),
+        )
         audit["project_id"] = project_id
         audit["project_name"] = proj["project_name"]
         audit["quote_revision_id"] = active_rev.get("quote_revision_id")
@@ -588,8 +716,7 @@ class PartnerCollabService:
         create_idem = _clean_str(payload.get("create_idempotency_key") or payload.get("idempotency_key")) or None
         summary = _clean_str(payload.get("summary") or payload.get("subject")) or f"{request_type} collaboration request"
 
-        conn = connect_partner_db(self.db_path)
-        try:
+        def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
             proj = self._assert_project_access(conn, project_id, partner_account["partner_account_id"])
             if create_idem:
                 existing = conn.execute(
@@ -614,6 +741,9 @@ class PartnerCollabService:
                     ).fetchone()
                     if replay_rev is not None:
                         res["reference_total_usd"] = replay_rev["reference_total_usd"]
+                    saved_logi = (res.get("buyer_payload") or {}).get("logistics_summary")
+                    if isinstance(saved_logi, dict) and isinstance(saved_logi.get("summary_lines"), list):
+                        res["logistics_summary_lines"] = saved_logi["summary_lines"]
                     return res
 
             rev_id = _clean_str(payload.get("quote_revision_id")) or _clean_str(proj["active_revision_id"])
@@ -633,11 +763,18 @@ class PartnerCollabService:
 
             request_id = f"REQ-{datetime.now(timezone.utc).year}-{uuid.uuid4().hex[:6].upper()}"
             subject = f"[{request_id}][UC7-{request_type}] {proj['project_name']} — {summary}"[:240]
-            buyer_payload = payload.get("buyer_payload") if isinstance(payload.get("buyer_payload"), dict) else {
+            buyer_payload = dict(payload.get("buyer_payload")) if isinstance(payload.get("buyer_payload"), dict) else {
                 k: v for k, v in payload.items()
                 if k not in ("create_idempotency_key", "idempotency_key", "project_id", "quote_revision_id", "request_type")
             }
             buyer_payload.setdefault("summary", summary)
+
+            logistics_summary_lines: list[str] | None = None
+            if request_type == "COI":
+                rev_lines = _json_loads(rev_row["line_items_json"], [])
+                logi_summary = self.adapter.aggregate_project_logistics(rev_lines)
+                buyer_payload["logistics_summary"] = logi_summary
+                logistics_summary_lines = logi_summary.get("summary_lines") or []
 
             conn.execute(
                 """
@@ -675,7 +812,6 @@ class PartnerCollabService:
                 actor_id,
                 {"project_id": project_id, "quote_revision_id": rev_id, "request_type": request_type},
             )
-            conn.commit()
             row = conn.execute("SELECT * FROM bsr_collab_requests WHERE request_id = ?", (request_id,)).fetchone()
             res = self._hydrate_request(row)
             res["idempotent_replay"] = False
@@ -685,9 +821,11 @@ class PartnerCollabService:
             res["company_name"] = partner_account.get("company_name")
             res["sf_account_id"] = partner_account.get("sf_account_id")
             res["reference_total_usd"] = rev_row["reference_total_usd"]
+            if logistics_summary_lines is not None:
+                res["logistics_summary_lines"] = logistics_summary_lines
             return res
-        finally:
-            conn.close()
+
+        return _run_immediate_tx(self.db_path, _tx)
 
     def confirm_collab_request(
         self,

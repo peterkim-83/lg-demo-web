@@ -785,6 +785,7 @@ export function compileDistributorProposal({
   mode = 'internal_cost',
   markupPct = 12,
   partnerAccount = {},
+  warrantyRebate = null,
 } = {}) {
   const isClientView = mode === 'client_proposal';
   const safeMarkup = Math.max(0, Math.min(100, Number(markupPct || 0)));
@@ -865,6 +866,9 @@ export function compileDistributorProposal({
       )
       .join('');
 
+    const rebatesInfo = warrantyRebate?.rebate_program
+      ? `<div style="margin-top:8px;font-size:11.5px;color:#3e434d;"><strong>Manufacturer Promotion:</strong> ${escapeHtml(warrantyRebate.rebate_program.name || '')} (${Number(warrantyRebate.rebate_eligible_units || 0)} eligible units through ${escapeHtml(warrantyRebate.rebate_program.end_date || '12/31/2026')})</div>`
+      : '';
     const html =
       `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#141619;">` +
       `<tr><td style="padding:18px 20px;border-bottom:2px solid #141619;">` +
@@ -878,6 +882,7 @@ export function compileDistributorProposal({
       `<thead><tr style="background:#f6f5f2;"><th align="left" style="padding:8px;border-bottom:1px solid #d6d4ce;">Model</th><th align="left" style="padding:8px;border-bottom:1px solid #d6d4ce;">Description</th><th align="right" style="padding:8px;border-bottom:1px solid #d6d4ce;">Qty</th><th align="right" style="padding:8px;border-bottom:1px solid #d6d4ce;">Unit Price</th><th align="right" style="padding:8px;border-bottom:1px solid #d6d4ce;">Extended</th></tr></thead>` +
       `<tbody>${rowsHtml}</tbody></table>` +
       (accHtml ? `<div style="margin-top:12px;font-size:12px;"><strong>Installation Kits Checklist:</strong><ul style="margin:6px 0 0 18px;padding:0;">${accHtml}</ul></div>` : '') +
+      rebatesInfo +
       `<div style="margin-top:14px;padding-top:10px;border-top:1px solid #d6d4ce;text-align:right;font-size:13px;">` +
       `<div>Proposal Subtotal (incl. ${escapeHtml(deliveryLabel)}): <strong>$${clientSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</strong></div>` +
       `<div>Tax: <strong>$${taxVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</strong></div>` +
@@ -955,20 +960,40 @@ export function compileDistributorProposal({
  */
 export function buildSubmittalBinderHtml({ project = {}, audit = {}, partnerAccount = {} } = {}) {
   const items = Array.isArray(audit.items) ? audit.items : [];
+  const verifiedCnt = Number(audit.verified_count ?? audit.attached_count ?? 0);
+  const applicableCnt = Number(audit.applicable_count ?? (verifiedCnt + Number(audit.missing_count || 0)));
+  const naCnt = Number(audit.na_count || 0);
+  const missingCnt = Number(audit.missing_count || 0);
+  const readinessTxt = applicableCnt === 0
+    ? `100% (All N/A · ${naCnt} N/A)`
+    : `${Number(audit.overall_readiness_pct || 0)}% Ready (${verifiedCnt} Verified / ${applicableCnt} Applicable · ${naCnt} N/A · ${missingCnt} Missing → LG Rep Verification Required)`;
+
   const sections = items
     .map((item) => {
       const checksHtml = (Array.isArray(item.checks) ? item.checks : [])
-        .map(
-          (chk) =>
+        .map((chk) => {
+          const st = chk.state || (chk.attached ? 'Verified' : 'Missing');
+          const clr = st === 'Verified' ? '#0d6e52' : (st === 'N/A' ? '#5c626e' : '#b45309');
+          return (
             `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-weight:600;">${escapeHtml(chk.label || '')}</td>` +
-            `<td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;color:${chk.attached ? '#0d6e52' : '#b45309'};font-weight:700;">${escapeHtml(chk.status || '')}</td>` +
+            `<td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;color:${clr};font-weight:700;">${escapeHtml(chk.status || '')}</td>` +
             `<td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;color:#3e434d;">${escapeHtml(chk.detail || '')}</td></tr>`
-        )
+          );
+        })
         .join('');
+      const docs = Array.isArray(item.documents) ? item.documents : [];
+      const docsHtml = docs.length
+        ? `<div style="margin-top:8px;font-size:11.5px;color:#3e434d;"><strong>Documents:</strong> ${docs.slice(0, 6).map((d) => `<a href="${escapeHtml(d.url || '')}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.role || 'PDF')} ↗</a>`).join(' &nbsp;|&nbsp; ')}</div>`
+        : '';
+      const warrHtml = item.warranty_summary?.summary_line
+        ? `<div style="margin-top:4px;font-size:11.5px;color:#5c626e;"><strong>Warranty:</strong> ${escapeHtml(item.warranty_summary.summary_line)}</div>`
+        : '';
       return (
         `<div style="margin-bottom:14px;border:1px solid #d6d4ce;border-radius:8px;padding:12px 14px;background:#ffffff;">` +
         `<div style="font-size:14px;font-weight:700;">${escapeHtml(item.sku || '')} — ${escapeHtml(item.name || '')} (Qty ${Number(item.qty || 1)})</div>` +
         `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;font-size:12px;">${checksHtml}</table>` +
+        warrHtml +
+        docsHtml +
         `</div>`
       );
     })
@@ -981,7 +1006,8 @@ export function buildSubmittalBinderHtml({ project = {}, audit = {}, partnerAcco
     <div style="background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;padding:16px 20px;margin-bottom:14px;">
       <div style="font-size:11px;font-weight:700;color:#a50034;">LG NORTH AMERICA B2B · SUBMITTAL GAP AUDIT BINDER</div>
       <h1 style="font-size:18px;margin:4px 0;">${escapeHtml(project.project_name || 'Project Submittal')}</h1>
-      <div style="font-size:12px;color:#5c626e;">Partner: ${escapeHtml(partnerAccount.company_name || '')} · Jobsite ZIP: ${escapeHtml(project.jobsite_zip || '')} · Readiness: ${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.missing_count || 0)} Missing → LG Rep Verification Required)</div>
+      <div style="font-size:12px;color:#5c626e;">Partner: ${escapeHtml(partnerAccount.company_name || '')} · Jobsite ZIP: ${escapeHtml(project.jobsite_zip || '')} · BABA Scope: ${audit.baba_required ? 'Public / BABA Required' : 'Private (N/A)'}</div>
+      <div style="font-size:12px;color:#141619;margin-top:4px;"><strong>Readiness:</strong> ${escapeHtml(readinessTxt)}</div>
     </div>
     ${sections}
   </div>

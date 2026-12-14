@@ -922,6 +922,11 @@ class CatalogRepository:
                     noise_dba REAL,
                     fuel_type TEXT,
                     venting_type TEXT,
+                    item_role TEXT DEFAULT 'APPLIANCE',
+                    brand_tier TEXT DEFAULT 'CORE',
+                    upc TEXT,
+                    discontinued_at TEXT,
+                    successor_sku TEXT,
                     review_rating REAL,
                     review_count INTEGER DEFAULT 0,
                     product_url TEXT,
@@ -1004,7 +1009,16 @@ class CatalogRepository:
                 """
             )
             existing_cols = {r[1] for r in conn.execute("PRAGMA table_info(lg_products)").fetchall()}
-            for col_name, col_type in (("noise_dba", "REAL"), ("fuel_type", "TEXT"), ("venting_type", "TEXT")):
+            for col_name, col_type in (
+                ("noise_dba", "REAL"),
+                ("fuel_type", "TEXT"),
+                ("venting_type", "TEXT"),
+                ("item_role", "TEXT DEFAULT 'APPLIANCE'"),
+                ("brand_tier", "TEXT DEFAULT 'CORE'"),
+                ("upc", "TEXT"),
+                ("discontinued_at", "TEXT"),
+                ("successor_sku", "TEXT"),
+            ):
                 if col_name not in existing_cols:
                     conn.execute(f"ALTER TABLE lg_products ADD COLUMN {col_name} {col_type}")
             return conn
@@ -1390,6 +1404,20 @@ class CatalogRepository:
             "LOWER(COALESCE(detail_category, '')) NOT LIKE '%part%'",
         ]
         params: list[Any] = []
+        if "item_role" in cols and not criteria.get("include_accessories"):
+            clauses.append("COALESCE(item_role, 'APPLIANCE') = 'APPLIANCE'")
+        if "brand_tier" in cols:
+            req_tiers = [
+                str(t).strip().upper()
+                for t in (criteria.get("brand_tiers") or [])
+                if str(t).strip().upper() in ("CORE", "STUDIO", "SIGNATURE")
+            ]
+            if req_tiers:
+                t_ph = ",".join("?" for _ in req_tiers)
+                clauses.append(f"COALESCE(brand_tier, 'CORE') IN ({t_ph})")
+                params.extend(req_tiers)
+            else:
+                clauses.append("COALESCE(brand_tier, 'CORE') = 'CORE'")
         if use_cat and criteria.get("categories"):
             cats = criteria["categories"]
             placeholders = ",".join("?" for _ in cats)
@@ -1483,6 +1511,10 @@ class CatalogRepository:
             "LOWER(COALESCE(subcategory, '')) NOT LIKE '%part%'",
             "LOWER(COALESCE(detail_category, '')) NOT LIKE '%part%'",
         ]
+        if "item_role" in cols and not criteria.get("include_accessories"):
+            base_clauses.append("COALESCE(item_role, 'APPLIANCE') = 'APPLIANCE'")
+        if "brand_tier" in cols and not criteria.get("brand_tiers"):
+            base_clauses.append("COALESCE(brand_tier, 'CORE') = 'CORE'")
         by_cat_rows = conn.execute(
             f"SELECT category, COUNT(*) AS cnt FROM lg_products WHERE {' AND '.join(base_clauses)} GROUP BY category"
         ).fetchall()
@@ -3281,6 +3313,7 @@ def build_product_detail_surface(
     product: dict[str, Any],
     surface_id: str = DEFAULT_SURFACE_ID,
     selected_finish: str = "",
+    repo: CatalogRepository | None = None,
 ) -> list[dict[str, Any]]:
     """Build structured custom-catalog Product Inspector surface."""
     assets = product.get("assets") if isinstance(product.get("assets"), list) else []
@@ -3296,15 +3329,47 @@ def build_product_detail_surface(
             finish_options.append({"label": f"{cr.get('color') or 'Alternate'} — {cr['sku']}", "value": str(cr["sku"])})
 
     packages = relations.get("recommended_packages") if isinstance(relations.get("recommended_packages"), list) else []
-    pkg_rows = [
-        {
+    actionable_pkg: tuple[str, list[str]] | None = None
+    pkg_rows = []
+    for pkg in packages[:4]:
+        if not isinstance(pkg, dict):
+            continue
+        raw_skus = [str(s.get("sku")).strip().upper() for s in (pkg.get("sku_list") or []) if isinstance(s, dict) and s.get("sku")]
+        if repo is not None and raw_skus:
+            valid_skus = []
+            for p_sku in raw_skus:
+                found = repo.get_lg_by_sku(p_sku)
+                if found and str(found.get("status") or "Active").lower() == "active" and str(found.get("item_role") or "APPLIANCE").upper() == "APPLIANCE":
+                    valid_skus.append(found["sku"])
+            if valid_skus and actionable_pkg is None:
+                actionable_pkg = (_clean_str(pkg.get("name")) or "Commercial Suite", valid_skus)
+        elif raw_skus and actionable_pkg is None:
+            actionable_pkg = (_clean_str(pkg.get("name")) or "Commercial Suite", raw_skus)
+        pkg_rows.append({
             "label": pkg.get("name", "Commercial Suite"),
-            "value": ", ".join(str(s.get("sku")) for s in (pkg.get("sku_list") or []) if isinstance(s, dict) and s.get("sku")) or "Matched Package",
+            "value": ", ".join(raw_skus) or "Matched Package",
             "mono": True,
+        })
+    if not pkg_rows:
+        pkg_rows = [{"label": "Commercial Suite Pairing", "value": "LSIL6336F (Induction Range) · LDP6810SS (Dishwasher)", "mono": True}]
+
+    type_rels = relations.get("type_relation") if isinstance(relations.get("type_relation"), list) else []
+    actionable_variant: dict[str, str] | None = None
+    for tr in type_rels[:4]:
+        if not isinstance(tr, dict) or not tr.get("sku"):
+            continue
+        vsku = str(tr["sku"]).strip().upper()
+        if vsku == str(product["sku"]).strip().upper():
+            continue
+        if repo is not None:
+            found = repo.get_lg_by_sku(vsku)
+            if not found or str(found.get("status") or "Active").lower() != "active" or str(found.get("item_role") or "APPLIANCE").upper() != "APPLIANCE":
+                continue
+        actionable_variant = {
+            "sku": vsku,
+            "label": f"{_clean_str(tr.get('type_name') or 'Variant')}: {_clean_str(tr.get('type_value') or vsku)} ({vsku})",
         }
-        for pkg in packages[:4]
-        if isinstance(pkg, dict)
-    ] or [{"label": "Commercial Suite Pairing", "value": "LSIL6336F (Induction Range) · LDP6810SS (Dishwasher)", "mono": True}]
+        break
 
     feat_rows = [
         {"label": f.get("feature") or "Engineering Feature", "value": f.get("description") or "Commercial LG Specification"}
@@ -3391,9 +3456,61 @@ def build_product_detail_surface(
             "rows": clearance_rows,
             "footerNote": "Verify cut-out opening width and 90° hinge swing clearance before commercial PO approval.",
         },
-        {"id": "tabFeatCol", "component": "Column", "children": ["tabFeatTable", "tabPkgTable"]},
+        {"id": "tabFeatCol", "component": "Column", "children": (["tabFeatTable", "tabPkgTable", "tabPkgActionRow"] if (actionable_pkg or actionable_variant) else ["tabFeatTable", "tabPkgTable"])},
         {"id": "tabFeatTable", "component": "SpecTable", "title": "Key Engineering Features", "rows": feat_rows},
         {"id": "tabPkgTable", "component": "SpecTable", "title": "Recommended Kitchen Suite Pairings", "rows": pkg_rows},
+        *(
+            [
+                {
+                    "id": "tabPkgActionRow",
+                    "component": "Row",
+                    "children": [
+                        *(["pkgApplyBtn"] if actionable_pkg else []),
+                        *(["varSwapBtn"] if actionable_variant else []),
+                    ],
+                },
+                *(
+                    [
+                        {
+                            "id": "pkgApplyBtn",
+                            "component": "Button",
+                            "variant": "primary",
+                            "child": "pkgApplyTxt",
+                            "action": {
+                                "event": {
+                                    "name": "apply_official_package",
+                                    "context": {"packageName": actionable_pkg[0], "skus": actionable_pkg[1]},
+                                }
+                            },
+                        },
+                        {"id": "pkgApplyTxt", "component": "Text", "text": f"Load {actionable_pkg[0]} ({len(actionable_pkg[1])} SKUs)", "variant": "body"},
+                    ]
+                    if actionable_pkg
+                    else []
+                ),
+                *(
+                    [
+                        {
+                            "id": "varSwapBtn",
+                            "component": "Button",
+                            "variant": "default",
+                            "child": "varSwapTxt",
+                            "action": {
+                                "event": {
+                                    "name": "swap_variant_sku",
+                                    "context": {"toSku": actionable_variant["sku"], "fromSku": product["sku"]},
+                                }
+                            },
+                        },
+                        {"id": "varSwapTxt", "component": "Text", "text": f"Switch to {actionable_variant['label']}", "variant": "body"},
+                    ]
+                    if actionable_variant
+                    else []
+                ),
+            ]
+            if (actionable_pkg or actionable_variant)
+            else []
+        ),
         {"id": "tabPriceCol", "component": "Column", "children": ["tabPriceTable", "rebateModal"]},
         {
             "id": "tabPriceTable",
@@ -6485,7 +6602,14 @@ def build_llm_product_context(
             ],
             "rebates": rebates,
             "color_variants": [c.get("sku") for c in (relations.get("color_relation") or [])[:4] if isinstance(c, dict) and c.get("sku")],
-            "recommended_packages": [r.get("sku") for r in (relations.get("recommended_packages") or [])[:3] if isinstance(r, dict) and r.get("sku")],
+            "recommended_packages": [
+                {
+                    "name": pkg.get("name"),
+                    "skus": [s.get("sku") for s in (pkg.get("sku_list") or []) if isinstance(s, dict) and s.get("sku")],
+                }
+                for pkg in (relations.get("recommended_packages") or [])[:3]
+                if isinstance(pkg, dict)
+            ],
             "competitor_delta": _compute_competitor_delta(p, competitor),
         })
     return enriched
@@ -9134,6 +9258,87 @@ def _execute_action_fast_path(
     act_name = req.action.name
     ctx = req.action.context or {}
 
+    if act_name == "apply_official_package":
+        raw_skus = [str(s).strip().upper() for s in (ctx.get("skus") or []) if str(s).strip()]
+        pkg_name = _clean_str(ctx.get("packageName") or "Official LG Suite")
+        grounded_prods: list[dict[str, Any]] = []
+        seen_pkg: set[str] = set()
+        for ps in raw_skus:
+            if ps in seen_pkg:
+                continue
+            p = repo.get_lg_by_sku(ps)
+            if p is None:
+                continue
+            if str(p.get("status") or "Active").lower() != "active":
+                continue
+            if str(p.get("item_role") or "APPLIANCE").upper() != "APPLIANCE":
+                continue
+            seen_pkg.add(ps)
+            grounded_prods.append(p)
+        if not grounded_prods:
+            raise HTTPException(404, "No active LG appliance SKUs found in requested official package", headers=_NO_STORE_HEADERS)
+        suite = build_default_typologies(repo, session_state.get("activeSlots") or {}, seed_products=grounded_prods)
+        session_state["activeSuite"] = suite
+        session_state["lastProducts"] = grounded_prods[:5]
+        session_state["candidateSkus"] = [p["sku"] for p in grounded_prods[:5]]
+        session_state["stage"] = "discover"
+        msgs = build_unit_mix_surface(suite, repo=repo)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Suite BOM & Quote",
+            "data_source": "Official LG Package Fast-Path",
+            "fast_path": True,
+            "reply": f"Loaded {pkg_name} ({', '.join(p['sku'] for p in grounded_prods[:4])}) into Suite BOM.",
+            "a2ui_messages": msgs,
+        }
+
+    if act_name == "swap_variant_sku":
+        target_sku = _clean_str(ctx.get("toSku") or ctx.get("sku")).upper()
+        new_prod = repo.get_lg_by_sku(target_sku) if target_sku else None
+        if (
+            new_prod is None
+            or str(new_prod.get("status") or "Active").lower() != "active"
+            or str(new_prod.get("item_role") or "APPLIANCE").upper() != "APPLIANCE"
+        ):
+            raise HTTPException(404, f"Active LG appliance variant '{target_sku}' not found", headers=_NO_STORE_HEADERS)
+        if isinstance(session_state.get("activeSuite"), dict) and ctx.get("applyToSuite"):
+            suite = session_state["activeSuite"]
+            for typ in suite.get("typologies") or []:
+                for sl in typ.get("slots") or []:
+                    if sl.get("category") == new_prod.get("category"):
+                        sl["product"] = new_prod
+                        alts = [a for a in (sl.get("alternatives") or []) if isinstance(a, dict) and a.get("sku") != new_prod["sku"]]
+                        sl["alternatives"] = [new_prod, *alts[:3]]
+            session_state["activeSuite"] = suite
+            session_state["stage"] = "discover"
+            msgs = build_unit_mix_surface(suite, repo=repo)
+            _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+            return {
+                "session_id": session_id,
+                "stage": "discover",
+                "surfaceType": "Suite BOM & Quote",
+                "data_source": "Sibling Variant Fast-Path",
+                "fast_path": True,
+                "reply": f"Swapped {new_prod.get('category')} slot to variant {new_prod['sku']}.",
+                "a2ui_messages": msgs,
+            }
+        session_state["stage"] = "inspect"
+        session_state["selectedSku"] = new_prod["sku"]
+        session_state["lastProducts"] = [new_prod]
+        session_state["candidateSkus"] = [new_prod["sku"]]
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "inspect",
+            "surfaceType": "Spec Inspector",
+            "data_source": "Sibling Variant Fast-Path",
+            "fast_path": True,
+            "reply": f"Switched inspector to sibling variant {new_prod['sku']} ({new_prod.get('fuel_type') or new_prod.get('color') or 'LG'}).",
+            "a2ui_messages": build_product_detail_surface(new_prod, selected_finish=new_prod["sku"], repo=repo),
+        }
+
     if act_name == "update_suite_mix":
         suite = session_state.get("activeSuite") or build_default_typologies(repo, session_state.get("activeSlots") or {})
         tid = _clean_str(ctx.get("typologyId"))
@@ -9519,7 +9724,7 @@ def _execute_action_fast_path(
             "data_source": "SQLite Deep-Richness Specs & Assets",
             "fast_path": True,
             "reply": f"Loaded gallery, clearances, packages, and 2026 rebate details for {sku_str}.",
-            "a2ui_messages": build_product_detail_surface(product, selected_finish=sku_str),
+            "a2ui_messages": build_product_detail_surface(product, selected_finish=sku_str, repo=repo),
         }
 
     if act_name in ("select_product", "recalculate_quote"):
@@ -10403,7 +10608,7 @@ def _finalize_nl_turn(
                 "fast_path": False,
                 "decision_trace": decision_trace,
                 "reply": reply_txt,
-                "a2ui_messages": build_product_detail_surface(product),
+                "a2ui_messages": build_product_detail_surface(product, repo=CatalogRepository(sqlite_path)),
             }
 
         if criteria["intent"] == "package_quote" and items:

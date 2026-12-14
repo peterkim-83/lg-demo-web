@@ -133,6 +133,8 @@ export function createUc7PartnerShell({
   let activeSubmittalAudit = null;
   let requests = [];
   let eolLookupResult = null;
+  let expandedRelSku = '';
+  let lastForkNotice = '';
   let markupPct = 12;
   let lastViewBeforeA2ui = 'my_desk';
   let simOpenRequestId = '';
@@ -462,6 +464,14 @@ export function createUc7PartnerShell({
     const lines = Array.isArray(rev.line_items) ? rev.line_items : [];
     const accessories = Array.isArray(rev.accessories) ? rev.accessories : [];
     const isDistributor = acct.partner_type === 'Contract Distributor';
+    const bomRelations = p.bom_relations || {};
+    const discMap = new Map((Array.isArray(p.discontinued_skus) ? p.discontinued_skus : []).map((d) => [String(d.sku || '').toUpperCase(), d]));
+    const logi = p.logistics_summary || {};
+    const warrReb = p.warranty_rebate_summary || {};
+    const activeRelSku = expandedRelSku && lines.some((l) => String(l.sku || '').toUpperCase() === expandedRelSku)
+      ? expandedRelSku
+      : '';
+    const activeRel = activeRelSku ? (bomRelations[activeRelSku] || {}) : null;
 
     resolvedPaneEl.innerHTML = `
       <div class="uc7-pp-wrap">
@@ -477,6 +487,8 @@ export function createUc7PartnerShell({
             <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="go_bsr">Request Sales Rep Review</button>
           </div>
         </div>
+
+        ${lastForkNotice ? `<div class="uc7-pp-fork-banner"><span>${escapeHtml(lastForkNotice)}</span><button type="button" class="uc7-ph-btn" data-uc7-pb="dismiss_fork">Dismiss</button></div>` : ''}
 
         <div class="uc7-pp-split">
           <div class="uc7-pp-box">
@@ -498,20 +510,66 @@ export function createUc7PartnerShell({
         <div class="uc7-pp-box">
           <strong>Verified LG Appliances</strong>
           <table class="uc7-pp-table">
-            <thead><tr><th>SKU</th><th>Model</th><th>Width</th><th>Qty</th><th>Unit List</th><th>EOL Check</th></tr></thead>
+            <thead><tr><th>SKU</th><th>Model</th><th>Width</th><th>Qty</th><th>Unit List</th><th>Actions</th></tr></thead>
             <tbody>
-              ${lines.map((it) => `
-                <tr>
-                  <td><code>${escapeHtml(it.sku)}</code></td>
-                  <td>${escapeHtml(it.name || '')}</td>
-                  <td>${it.width_in ? `${it.width_in}"` : 'N/A'}</td>
-                  <td>${Number(it.qty || 1)}</td>
-                  <td>$${Number(it.unit_msrp_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
-                  <td><button type="button" class="uc7-ph-btn" data-uc7-eol="${escapeHtml(it.sku)}">EOL Subs ≤${it.width_in || ''}"</button></td>
-                </tr>
-              `).join('')}
+              ${lines.map((it) => {
+                const skuUp = String(it.sku || '').toUpperCase();
+                const rel = bomRelations[skuUp] || {};
+                const disc = discMap.get(skuUp) || (rel.lifecycle && String(rel.lifecycle.status || 'Active').toLowerCase() !== 'active' ? rel.lifecycle : null);
+                const discLabel = disc ? (disc.discontinued_at ? `Discontinued (${disc.discontinued_at})` : 'Discontinued') : '';
+                const hasOpts = Boolean((rel.official_packages || []).length || (rel.variant_swaps || []).length || (rel.color_swaps || []).length);
+                return `
+                  <tr>
+                    <td>
+                      <code>${escapeHtml(it.sku)}</code>
+                      ${discLabel ? `<div class="uc7-pp-disc-badge">${escapeHtml(discLabel)}</div>` : ''}
+                    </td>
+                    <td>${escapeHtml(it.name || '')}</td>
+                    <td>${it.width_in ? `${it.width_in}"` : 'N/A'}</td>
+                    <td>${Number(it.qty || 1)}</td>
+                    <td>$${Number(it.unit_msrp_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                    <td>
+                      <div class="uc7-pp-row-acts">
+                        ${hasOpts ? `<button type="button" class="uc7-ph-btn" data-uc7-rel-toggle="${escapeHtml(skuUp)}">${activeRelSku === skuUp ? 'Hide Suite/Swap' : 'Suite / Swap'}</button>` : ''}
+                        <button type="button" class="uc7-ph-btn" data-uc7-eol="${escapeHtml(it.sku)}">EOL Subs ≤${it.width_in || ''}"</button>
+                      </div>
+                    </td>
+                  </tr>
+                `;
+              }).join('')}
             </tbody>
           </table>
+          ${activeRel ? `
+            <div class="uc7-pp-rel-drawer">
+              <div class="uc7-pp-section-head">
+                <strong>Suite Packages &amp; Sibling Swaps · ${escapeHtml(activeRelSku)}</strong>
+                <button type="button" class="uc7-ph-btn" data-uc7-rel-toggle="${escapeHtml(activeRelSku)}">Close</button>
+              </div>
+              ${(activeRel.official_packages || []).length ? `
+                <div class="uc7-pp-rel-group">
+                  <div class="uc7-pp-meta"><strong>Official LG Kitchen / Laundry Packages</strong></div>
+                  ${activeRel.official_packages.map((pkg, idx) => `
+                    <div class="uc7-pp-rel-item">
+                      <span><strong>${escapeHtml(pkg.name)}</strong>: ${(pkg.items || []).map((pi) => `<code>${escapeHtml(pi.sku)}</code>${pi.actionable ? '' : ' (Inactive/Unavailable)'}`).join(' · ')}</span>
+                      <button type="button" class="uc7-ph-btn ${pkg.actionable ? 'is-accent' : ''}" data-uc7-pkg-add="${idx}" ${pkg.actionable ? '' : 'disabled'}>${pkg.actionable ? `Add ${pkg.actionable_skus.length} SKUs to BOM` : 'Unavailable'}</button>
+                    </div>
+                  `).join('')}
+                </div>
+              ` : ''}
+              ${(activeRel.variant_swaps || []).length || (activeRel.color_swaps || []).length ? `
+                <div class="uc7-pp-rel-group">
+                  <div class="uc7-pp-meta"><strong>Sibling Fuel / Depth / Finish Variants</strong></div>
+                  <div class="uc7-pp-inline" style="margin-top:4px;">
+                    ${[...(activeRel.variant_swaps || []), ...(activeRel.color_swaps || [])].map((sw) => `
+                      <button type="button" class="uc7-ph-btn" data-uc7-var-swap="${escapeHtml(sw.sku)}" ${sw.actionable ? '' : 'disabled'}>
+                        ${escapeHtml(sw.sku)} · ${escapeHtml(sw.relation_value || sw.color || sw.relation_kind || 'Variant')}${sw.actionable ? (sw.unit_msrp_usd ? ` ($${Number(sw.unit_msrp_usd).toLocaleString('en-US')})` : '') : ' (Unavailable)'}
+                      </button>
+                    `).join('')}
+                  </div>
+                </div>
+              ` : ''}
+            </div>
+          ` : ''}
           ${eolLookupResult ? `
             <div class="uc7-pp-eol">
               <strong>Recommended EOL Substitutes for ${escapeHtml(eolLookupResult.target_sku || '')} (Cutout Width ≤ ${eolLookupResult.constraints?.max_width_in ?? 'N/A'}"):</strong>
@@ -532,6 +590,25 @@ export function createUc7PartnerShell({
           `).join('')}
         </div>
 
+        <div class="uc7-pp-split">
+          <div class="uc7-pp-box">
+            <strong>Logistics &amp; Freight Summary</strong>
+            <div class="uc7-pp-meta" style="margin-top:6px;">Weight: <strong>${Number(logi.total_shipping_weight_lbs || 0).toLocaleString('en-US', { maximumFractionDigits: 1 })} lbs</strong> · Volume: <strong>${Number(logi.total_cubic_feet || 0).toLocaleString('en-US', { maximumFractionDigits: 1 })} ft³</strong> · Dim Weight: <strong>${Number(logi.total_dim_weight_lbs || 0).toLocaleString('en-US', { maximumFractionDigits: 1 })} lbs</strong> · Boxes: <strong>${Number(logi.total_boxes || 0)}</strong></div>
+            <div class="uc7-pp-meta">Max Pass-Through Carton: <strong>${escapeHtml(logi.max_pass_through?.label || 'N/A')}</strong></div>
+            <div class="uc7-pp-meta">Coverage: ${Number(logi.coverage_count || 0)}/${Number(logi.total_appliance_skus || 0)} appliance SKUs${(logi.missing_skus || []).length ? ` (Missing: ${escapeHtml(logi.missing_skus.join(', '))})` : ''}</div>
+          </div>
+          <div class="uc7-pp-box">
+            <strong>Warranty &amp; 2026 Promotion Summary</strong>
+            ${(warrReb.warranties || []).slice(0, 4).map((w) => `<div class="uc7-pp-meta"><code>${escapeHtml(w.sku)}</code>: ${escapeHtml(w.summary || '')}</div>`).join('')}
+            ${warrReb.rebate_program ? `
+              <div class="uc7-pp-meta" style="margin-top:6px;">
+                <strong>2026 Promotion:</strong> ${escapeHtml(warrReb.rebate_program.name)} · <strong>${Number(warrReb.rebate_eligible_units || 0)}</strong> eligible units (through ${escapeHtml(warrReb.rebate_program.end_date || '12/31/2026')})
+                ${warrReb.rebate_program.url ? `· <a href="${escapeHtml(warrReb.rebate_program.url)}" target="_blank" rel="noopener noreferrer">Official PDF ↗</a>` : ''}
+              </div>
+            ` : '<div class="uc7-pp-meta">No active manufacturer promotion matched on current BOM SKUs.</div>'}
+          </div>
+        </div>
+
         <div class="uc7-pp-box">
           <div class="uc7-pp-section-head">
             <div>
@@ -550,6 +627,10 @@ export function createUc7PartnerShell({
 
     resolvedPaneEl.querySelector('[data-uc7-pb="go_submittal"]')?.addEventListener('click', () => switchTab('submittals'), sigOpts);
     resolvedPaneEl.querySelector('[data-uc7-pb="go_bsr"]')?.addEventListener('click', () => switchTab('bsr_requests'), sigOpts);
+    resolvedPaneEl.querySelector('[data-uc7-pb="dismiss_fork"]')?.addEventListener('click', () => {
+      lastForkNotice = '';
+      renderPane();
+    }, sigOpts);
     resolvedPaneEl.querySelector('[data-uc7-pb="markup"]')?.addEventListener('change', (e) => {
       markupPct = Math.max(0, Math.min(100, Number(e.target.value || 0)));
     }, sigOpts);
@@ -564,6 +645,67 @@ export function createUc7PartnerShell({
       });
       onStatus(`Created immutable-ready Revision ${activeProject.active_revision?.revision_no}.`);
     }, sigOpts);
+    resolvedPaneEl.querySelectorAll('[data-uc7-rel-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const skuKey = String(btn.dataset.uc7RelToggle || '').toUpperCase();
+        expandedRelSku = expandedRelSku === skuKey ? '' : skuKey;
+        renderPane();
+      }, sigOpts);
+    });
+    const runBomMutation = async (nextLines, noticeLabel) => {
+      const tier = resolvedPaneEl.querySelector('[data-uc7-pb="delivery_tier"]')?.value || rev.delivery_tier;
+      await withLoading(noticeLabel, async () => {
+        const revRes = await apiClient.createRevision(p.project_id, {
+          line_items: nextLines,
+          delivery_tier: tier,
+          mutation_mode: 'draft_in_place_or_fork',
+        });
+        if (revRes?.forked_from_frozen) {
+          lastForkNotice = `Preserved locked Rev ${revRes.previous_revision_no || rev.revision_no || 1} — Created Draft Rev ${revRes.revision_no} (Reference Estimate).`;
+        } else {
+          lastForkNotice = '';
+        }
+        activeProject = await apiClient.getProject(p.project_id);
+        projects = projects.map((pr) => (pr.project_id === activeProject.project_id ? activeProject : pr));
+        activeSubmittalAudit = null;
+        renderHeader();
+        renderPane();
+      });
+      onStatus(lastForkNotice || `Updated Draft Revision ${activeProject.active_revision?.revision_no}.`);
+    };
+    resolvedPaneEl.querySelectorAll('[data-uc7-pkg-add]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (actionInFlight || !activeRel) return;
+        const pkg = (activeRel.official_packages || [])[Number(btn.dataset.uc7PkgAdd)];
+        if (!pkg || !pkg.actionable) return;
+        const anchorLine = lines.find((l) => String(l.sku || '').toUpperCase() === activeRelSku);
+        const defaultQty = Number(anchorLine?.qty || 10);
+        const bySku = new Map(lines.map((l) => [String(l.sku || '').toUpperCase(), { sku: String(l.sku || '').toUpperCase(), qty: Number(l.qty || 1) }]));
+        for (const pkgSku of pkg.actionable_skus || []) {
+          const up = String(pkgSku || '').toUpperCase();
+          if (up && !bySku.has(up)) {
+            bySku.set(up, { sku: up, qty: defaultQty });
+          }
+        }
+        await runBomMutation(Array.from(bySku.values()), `Adding ${pkg.name} to BOM...`);
+      }, sigOpts);
+    });
+    resolvedPaneEl.querySelectorAll('[data-uc7-var-swap]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (actionInFlight || !activeRelSku) return;
+        const targetSku = String(btn.dataset.uc7VarSwap || '').toUpperCase();
+        if (!targetSku) return;
+        const merged = new Map();
+        for (const l of lines) {
+          const cur = String(l.sku || '').toUpperCase();
+          const finalSku = cur === activeRelSku ? targetSku : cur;
+          merged.set(finalSku, (merged.get(finalSku) || 0) + Number(l.qty || 1));
+        }
+        const nextLines = Array.from(merged.entries()).map(([sku, qty]) => ({ sku, qty }));
+        expandedRelSku = targetSku;
+        await runBomMutation(nextLines, `Swapping ${activeRelSku} to ${targetSku}...`);
+      }, sigOpts);
+    });
     resolvedPaneEl.querySelectorAll('[data-uc7-eol]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         await withLoading(`Searching active LG EOL substitutes for ${btn.dataset.uc7Eol}...`, async () => {
@@ -573,12 +715,12 @@ export function createUc7PartnerShell({
       }, sigOpts);
     });
     resolvedPaneEl.querySelector('[data-uc7-pb="export_internal"]')?.addEventListener('click', () => {
-      const out = compileDistributorProposal({ project: p, revision: rev, mode: 'internal_cost', markupPct, partnerAccount: acct });
+      const out = compileDistributorProposal({ project: p, revision: rev, mode: 'internal_cost', markupPct, partnerAccount: acct, warrantyRebate: warrReb });
       downloadHtmlFile(`${p.project_id}-internal-cost.html`, out.html);
       onStatus('Exported Internal Cost View.');
     }, sigOpts);
     resolvedPaneEl.querySelector('[data-uc7-pb="export_client"]')?.addEventListener('click', () => {
-      const out = compileDistributorProposal({ project: p, revision: rev, mode: 'client_proposal', markupPct, partnerAccount: acct });
+      const out = compileDistributorProposal({ project: p, revision: rev, mode: 'client_proposal', markupPct, partnerAccount: acct, warrantyRebate: warrReb });
       downloadHtmlFile(`${p.project_id}-client-proposal.html`, out.html);
       onStatus(`Exported Client Proposal View (+${markupPct}% markup, LG cost masked).`);
     }, sigOpts);
@@ -599,35 +741,75 @@ export function createUc7PartnerShell({
       }).catch(() => {});
       return;
     }
+    const verifiedCnt = Number(audit.verified_count ?? audit.attached_count ?? 0);
+    const applicableCnt = Number(audit.applicable_count ?? (verifiedCnt + Number(audit.missing_count || 0)));
+    const naCnt = Number(audit.na_count || 0);
+    const missingCnt = Number(audit.missing_count || 0);
+    const readinessSummary = applicableCnt === 0
+      ? `100% (All N/A · ${naCnt} N/A)`
+      : `${Number(audit.overall_readiness_pct || 0)}% Ready (${verifiedCnt} Verified / ${applicableCnt} Applicable · ${naCnt} N/A · ${missingCnt} Missing)`;
+
     resolvedPaneEl.innerHTML = `
       <div class="uc7-pp-wrap">
         <div class="uc7-pp-section-head">
           <div>
             <h2>Submittal Gap Audit · ${escapeHtml(activeProject.project_name)}</h2>
-            <div class="uc7-pp-meta">${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.attached_count || 0)} Attached / ${Number(audit.missing_count || 0)} Missing → LG Rep Verification Required)</div>
+            <div class="uc7-pp-meta">${escapeHtml(readinessSummary)}</div>
           </div>
           <div class="uc7-pp-actions">
+            <label class="uc7-pp-baba-toggle">
+              <input type="checkbox" data-uc7-sub="baba_toggle" ${audit.baba_required ? 'checked' : ''} />
+              <span>Public / Federally Funded (BABA Required)</span>
+            </label>
             <button type="button" class="uc7-ph-btn" data-uc7-sub="export_binder">Export Submittal Binder (.html)</button>
             <button type="button" class="uc7-ph-btn is-accent" data-uc7-sub="send_tech">Request Technical Sign-Off</button>
           </div>
         </div>
-        ${(audit.items || []).map((it) => `
-          <div class="uc7-pp-box">
-            <div class="uc7-pp-section-head">
-              <strong><code>${escapeHtml(it.sku)}</code> · ${escapeHtml(it.name || '')} (Qty ${Number(it.qty || 1)})</strong>
-            </div>
-            <div class="uc7-pp-chk-grid">
-              ${(it.checks || []).map((chk) => `
-                <div class="uc7-pp-chk ${chk.attached ? 'is-ok' : 'is-miss'}">
-                  <span>${escapeHtml(chk.label)}</span>
-                  <strong>${escapeHtml(chk.status)}</strong>
+        ${(audit.items || []).map((it) => {
+          const docs = Array.isArray(it.documents) ? it.documents : [];
+          return `
+            <div class="uc7-pp-box">
+              <div class="uc7-pp-section-head">
+                <strong><code>${escapeHtml(it.sku)}</code> · ${escapeHtml(it.name || '')} (Qty ${Number(it.qty || 1)})</strong>
+                ${it.warranty_summary?.summary_line ? `<span class="uc7-pp-meta">Warranty: ${escapeHtml(it.warranty_summary.summary_line)}</span>` : ''}
+              </div>
+              <div class="uc7-pp-chk-grid">
+                ${(it.checks || []).map((chk) => {
+                  const st = chk.state || (chk.attached ? 'Verified' : 'Missing');
+                  const cls = st === 'Verified' ? 'is-ok' : (st === 'N/A' ? 'is-na' : 'is-miss');
+                  return `
+                    <div class="uc7-pp-chk ${cls}">
+                      <div style="min-width:0;">
+                        <div>${escapeHtml(chk.label)}</div>
+                        ${chk.detail ? `<div class="uc7-pp-chk-detail">${escapeHtml(chk.detail)}</div>` : ''}
+                      </div>
+                      <strong>${escapeHtml(chk.status)}</strong>
+                    </div>
+                  `;
+                }).join('')}
+              </div>
+              ${docs.length ? `
+                <div class="uc7-pp-doc-links">
+                  <span>Documents:</span>
+                  ${docs.slice(0, 6).map((d) => `<a href="${escapeHtml(d.url)}" target="_blank" rel="noopener noreferrer">${escapeHtml(d.role || 'Spec PDF')} ↗</a>`).join('')}
                 </div>
-              `).join('')}
+              ` : ''}
             </div>
-          </div>
-        `).join('')}
+          `;
+        }).join('')}
       </div>
     `;
+
+    resolvedPaneEl.querySelector('[data-uc7-sub="baba_toggle"]')?.addEventListener('change', async (ev) => {
+      if (actionInFlight) return;
+      const checked = Boolean(ev.target.checked);
+      await withLoading('Updating BABA compliance scope...', async () => {
+        activeProject = await apiClient.updateProject(activeProject.project_id, { baba_required: checked });
+        activeSubmittalAudit = await apiClient.getSubmittalAudit(activeProject.project_id);
+        renderPane();
+      });
+      onStatus(`Updated BABA requirement (${checked ? 'Required' : 'Private / N/A'}).`);
+    }, sigOpts);
 
     resolvedPaneEl.querySelector('[data-uc7-sub="export_binder"]')?.addEventListener('click', () => {
       const html = buildSubmittalBinderHtml({ project: activeProject, audit, partnerAccount: meData?.partnerAccount || {} });

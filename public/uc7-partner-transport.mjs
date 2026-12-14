@@ -99,8 +99,22 @@ export function createSalesforceApexPartnerTransport({
         headers['Content-Type'] = 'application/json';
         init.body = JSON.stringify(body);
       }
-      const resp = await fetchImpl(url, init);
-      return parseJsonResponse(resp);
+      try {
+        const resp = await fetchImpl(url, init);
+        if (method === 'PATCH' && /^\/projects\/[^/]+$/.test(subPath) && (resp.status === 405 || resp.status === 501)) {
+          const fbUrl = buildPartnerUrl(`${cleanBaseUrl(apexProxyBase)}/partner`, `${subPath}/metadata`, query);
+          const fbResp = await fetchImpl(fbUrl, { ...init, method: 'POST' });
+          return parseJsonResponse(fbResp);
+        }
+        return parseJsonResponse(resp);
+      } catch (err) {
+        if (method === 'PATCH' && /^\/projects\/[^/]+$/.test(subPath)) {
+          const fbUrl = buildPartnerUrl(`${cleanBaseUrl(apexProxyBase)}/partner`, `${subPath}/metadata`, query);
+          const fbResp = await fetchImpl(fbUrl, { ...init, method: 'POST' });
+          return parseJsonResponse(fbResp);
+        }
+        throw err;
+      }
     },
   };
 }
