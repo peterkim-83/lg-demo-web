@@ -36,7 +36,11 @@ function escapeHtml(raw) {
 
 function downloadHtmlFile(filename, htmlText) {
   if (typeof document === 'undefined') return;
-  const blob = new Blob([htmlText], { type: 'text/html;charset=utf-8' });
+  const trimmed = String(htmlText || '');
+  const docHtml = /^<!doctype/i.test(trimmed.trimStart())
+    ? trimmed
+    : `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>${escapeHtml(filename)}</title></head><body style="margin:0;padding:24px;background:#F6F5F2;">${trimmed}</body></html>`;
+  const blob = new Blob([docHtml], { type: 'text/html;charset=utf-8' });
   const url = URL.createObjectURL(blob);
   const a = document.createElement('a');
   a.href = url;
@@ -72,6 +76,8 @@ export function createUc7PartnerShell({
   let lastViewBeforeA2ui = 'my_desk';
   let simOpenRequestId = '';
   let actionInFlight = false;
+  let loadingCount = 0;
+  let loadingMessage = '';
 
   const apiClient = transport
     ? createPartnerApiClient({
@@ -80,6 +86,38 @@ export function createUc7PartnerShell({
         getDemoPersonaKey: () => demoPersonaKey,
       })
     : null;
+
+  function renderLoadingOverlay() {
+    headerEl?.classList?.toggle('is-loading', loadingCount > 0);
+    if (!paneEl || typeof paneEl.querySelector !== 'function' || typeof document === 'undefined') return;
+    const existing = paneEl.querySelector('.uc7-pp-loading-overlay');
+    if (loadingCount <= 0) {
+      existing?.remove();
+      return;
+    }
+    if (existing) {
+      const lbl = existing.querySelector('[data-uc7-loading-label]');
+      if (lbl) lbl.textContent = loadingMessage || 'Syncing with OCI...';
+      return;
+    }
+    const overlay = document.createElement('div');
+    overlay.className = 'uc7-pp-loading-overlay';
+    overlay.innerHTML = `<div class="uc7-pp-loading-pill" role="status" aria-live="polite"><span class="uc7-pp-spinner" aria-hidden="true"></span><span data-uc7-loading-label>${escapeHtml(loadingMessage || 'Syncing with OCI...')}</span></div>`;
+    paneEl.prepend(overlay);
+  }
+
+  async function withLoading(message, fn) {
+    loadingCount += 1;
+    loadingMessage = message || 'Syncing with OCI...';
+    renderLoadingOverlay();
+    try {
+      return await fn();
+    } finally {
+      loadingCount = Math.max(0, loadingCount - 1);
+      if (loadingCount === 0) loadingMessage = '';
+      renderLoadingOverlay();
+    }
+  }
 
   function showStaticPane(show) {
     if (paneEl) paneEl.hidden = !show;
@@ -218,14 +256,16 @@ export function createUc7PartnerShell({
     headerEl.querySelector('[data-uc7-ph="persona"]')?.addEventListener('change', async (e) => {
       demoPersonaKey = e.target.value || '';
       activeProject = null;
-      await loadAll({ preserveProjectId: false });
+      await withLoading('Switching partner persona...', () => loadAll({ preserveProjectId: false }));
       onStatus(`Switched partner persona to ${meData?.partnerAccount?.company_name || demoPersonaKey}.`);
     });
 
     headerEl.querySelector('[data-uc7-ph="reset_demo"]')?.addEventListener('click', async () => {
-      await apiClient.resetDemo();
-      activeProject = null;
-      await loadAll({ preserveProjectId: false });
+      await withLoading('Resetting partner_ops.db demo workspace...', async () => {
+        await apiClient.resetDemo();
+        activeProject = null;
+        await loadAll({ preserveProjectId: false });
+      });
       onStatus('Reset partner_ops.db demo projects (skulytics.db untouched).');
     });
 
@@ -244,7 +284,7 @@ export function createUc7PartnerShell({
     });
 
     headerEl.querySelector('[data-uc7-ph="refresh"]')?.addEventListener('click', async () => {
-      await loadAll({ preserveProjectId: true });
+      await withLoading('Synchronizing partner workspace with OCI...', () => loadAll({ preserveProjectId: true }));
       onStatus('Synchronized partner workspace with OCI.');
     });
 
@@ -263,7 +303,9 @@ export function createUc7PartnerShell({
     } else {
       showStaticPane(true);
       if (tabId === 'submittals' && activeProject?.project_id && !activeSubmittalAudit && apiClient) {
-        activeSubmittalAudit = await apiClient.getSubmittalAudit(activeProject.project_id);
+        await withLoading('Running skulytics.db Submittal Gap Audit...', async () => {
+          activeSubmittalAudit = await apiClient.getSubmittalAudit(activeProject.project_id);
+        });
       }
       renderPane();
     }
@@ -276,6 +318,7 @@ export function createUc7PartnerShell({
     else if (activeTab === 'projects_bom') renderProjectsBom();
     else if (activeTab === 'submittals') renderSubmittals();
     else if (activeTab === 'bsr_requests') renderBsrRequests();
+    renderLoadingOverlay();
   }
 
   function renderMyDesk() {
@@ -332,9 +375,11 @@ export function createUc7PartnerShell({
 
     paneEl.querySelectorAll('[data-uc7-open-proj]').forEach((card) => {
       card.addEventListener('click', async () => {
-        activeProject = await apiClient.getProject(card.dataset.uc7OpenProj);
-        activeSubmittalAudit = null;
-        await switchTab('projects_bom');
+        await withLoading('Loading project BOM from OCI...', async () => {
+          activeProject = await apiClient.getProject(card.dataset.uc7OpenProj);
+          activeSubmittalAudit = null;
+          await switchTab('projects_bom');
+        });
       });
     });
   }
@@ -442,17 +487,21 @@ export function createUc7PartnerShell({
     });
     paneEl.querySelector('[data-uc7-pb="fork_rev"]')?.addEventListener('click', async () => {
       const tier = paneEl.querySelector('[data-uc7-pb="delivery_tier"]')?.value || rev.delivery_tier;
-      await apiClient.createRevision(p.project_id, { line_items: lines, delivery_tier: tier });
-      activeProject = await apiClient.getProject(p.project_id);
-      activeSubmittalAudit = null;
-      renderHeader();
-      renderPane();
+      await withLoading('Creating new quote revision...', async () => {
+        await apiClient.createRevision(p.project_id, { line_items: lines, delivery_tier: tier });
+        activeProject = await apiClient.getProject(p.project_id);
+        activeSubmittalAudit = null;
+        renderHeader();
+        renderPane();
+      });
       onStatus(`Created immutable-ready Revision ${activeProject.active_revision?.revision_no}.`);
     });
     paneEl.querySelectorAll('[data-uc7-eol]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        eolLookupResult = await apiClient.findEolSubstitutes({ sku: btn.dataset.uc7Eol });
-        renderPane();
+        await withLoading(`Searching active LG EOL substitutes for ${btn.dataset.uc7Eol}...`, async () => {
+          eolLookupResult = await apiClient.findEolSubstitutes({ sku: btn.dataset.uc7Eol });
+          renderPane();
+        });
       });
     });
     paneEl.querySelector('[data-uc7-pb="export_internal"]')?.addEventListener('click', () => {
@@ -522,17 +571,19 @@ export function createUc7PartnerShell({
       actionInFlight = true;
       ev.currentTarget.disabled = true;
       try {
-        const payload = audit.recommended_tech_request_payload || {};
-        await apiClient.createRequest({
-          project_id: activeProject.project_id,
-          quote_revision_id: activeProject.active_revision?.quote_revision_id,
-          request_type: 'TECH',
-          summary: payload.summary || '208V / ADA / BABA submittal gap sign-off',
-          buyer_payload: payload,
-          create_idempotency_key: `tech-${activeProject.project_id}-${Date.now()}`,
+        await withLoading('Freezing revision & submitting [UC7-TECH] request...', async () => {
+          const payload = audit.recommended_tech_request_payload || {};
+          await apiClient.createRequest({
+            project_id: activeProject.project_id,
+            quote_revision_id: activeProject.active_revision?.quote_revision_id,
+            request_type: 'TECH',
+            summary: payload.summary || '208V / ADA / BABA submittal gap sign-off',
+            buyer_payload: payload,
+            create_idempotency_key: `tech-${activeProject.project_id}-${Date.now()}`,
+          });
+          await loadAll({ preserveProjectId: true });
+          await switchTab('bsr_requests');
         });
-        await loadAll({ preserveProjectId: true });
-        await switchTab('bsr_requests');
         onStatus('Submitted [UC7-TECH] request and froze revision.');
       } finally {
         actionInFlight = false;
@@ -643,15 +694,17 @@ export function createUc7PartnerShell({
       actionInFlight = true;
       ev.currentTarget.disabled = true;
       try {
-        await apiClient.createRequest({
-          project_id: activeProject.project_id,
-          quote_revision_id: rev?.quote_revision_id,
-          request_type: rType,
-          summary,
-          create_idempotency_key: `req-${activeProject.project_id}-${Date.now()}`,
+        await withLoading(`Freezing revision & submitting [${rType}] request...`, async () => {
+          await apiClient.createRequest({
+            project_id: activeProject.project_id,
+            quote_revision_id: rev?.quote_revision_id,
+            request_type: rType,
+            summary,
+            create_idempotency_key: `req-${activeProject.project_id}-${Date.now()}`,
+          });
+          if (summaryInput) summaryInput.value = '';
+          await loadAll({ preserveProjectId: true });
         });
-        if (summaryInput) summaryInput.value = '';
-        await loadAll({ preserveProjectId: true });
         onStatus(`Submitted [${rType}] request and froze ${rev?.quote_revision_id || 'revision'}.`);
       } finally {
         actionInFlight = false;
@@ -699,9 +752,11 @@ export function createUc7PartnerShell({
         actionInFlight = true;
         btn.disabled = true;
         try {
-          await apiClient.confirmRequest(rid, body);
-          simOpenRequestId = '';
-          await loadAll({ preserveProjectId: true });
+          await withLoading(`Applying BSR ${decision} decision...`, async () => {
+            await apiClient.confirmRequest(rid, body);
+            simOpenRequestId = '';
+            await loadAll({ preserveProjectId: true });
+          });
           onStatus(`Updated ${rid} (${decision}) via isolated Demo-Admin simulator.`);
         } catch (err) {
           onStatus(`Demo BSR Simulator error: ${err?.message || err}`, true);
@@ -714,12 +769,20 @@ export function createUc7PartnerShell({
 
   async function promoteFromTier1(intentPayload) {
     if (!apiClient || !active) return null;
-    const created = await apiClient.promoteTier1Project(intentPayload);
-    activeProject = created;
-    await loadAll({ preserveProjectId: true });
-    await switchTab('projects_bom');
-    onStatus(`Promoted Tier 1 selection to ${created.project_id} (re-grounded from skulytics.db).`);
-    return created;
+    activeTab = 'projects_bom';
+    renderHeader();
+    showStaticPane(true);
+    if (paneEl) {
+      paneEl.innerHTML = `<div class="uc7-pp-wrap"><div class="uc7-pp-box"><div class="uc7-pp-inline"><span class="uc7-pp-spinner" aria-hidden="true"></span><strong>Saving Tier 1 selection to OCI project &amp; re-grounding prices in skulytics.db...</strong></div></div></div>`;
+    }
+    return withLoading('Saving Tier 1 selection & re-grounding SKUs...', async () => {
+      const created = await apiClient.promoteTier1Project(intentPayload);
+      activeProject = created;
+      await loadAll({ preserveProjectId: true });
+      await switchTab('projects_bom');
+      onStatus(`Promoted Tier 1 selection to ${created.project_id} (re-grounded from skulytics.db).`);
+      return created;
+    });
   }
 
   function onA2uiTurnResult({ isPreserve = false } = {}) {

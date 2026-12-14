@@ -1099,19 +1099,48 @@ test('Phase 1: Distributor Client Proposal View completely strips LG buy cost & 
   });
   assert.match(binder, /SUBMITTAL GAP AUDIT BINDER/);
   assert.match(binder, /Missing → BSR Verification Required/);
+
+  // Reconcile line-item extended totals to exact Proposal Subtotal when confirmed_total_usd differs from reference
+  const confDistProj = {
+    ...project,
+    project_name: 'Irvine Spectrum Model Suite & Rollout'
+  };
+  const confDistRev = {
+    delivery_tier: 'standard',
+    reference_subtotal_usd: 151449.00,
+    confirmed_total_usd: 140847.57,
+    tax_usd: 0,
+    line_items: [
+      { sku: 'LRFLC2716S', name: '27 Cu. Ft. Smart Fridge', qty: 30, unit_msrp_usd: 3199 },
+      { sku: 'LSIL6336F', name: '30" Smart Induction Range', qty: 30, unit_msrp_usd: 2399 }
+    ],
+    accessories: []
+  };
+  const reconciled = compileDistributorProposal({ project: confDistProj, revision: confDistRev, mode: 'client_proposal', markupPct: 12, partnerAccount });
+  const extMatches = [...reconciled.html.matchAll(/font-weight:700;">\$([0-9,]+\.\d{2})<\/td><\/tr>/g)].map((m) => Number(m[1].replace(/,/g, '')));
+  const sumLines = Math.round(extMatches.reduce((a, b) => a + b, 0) * 100) / 100;
+  assert.equal(sumLines, 157749.28);
+  assert.equal(reconciled.clientTotalUsd, 157749.28);
 });
 
 test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards workspace_context, and preserves ADVISORY', async () => {
-  const [shellSrc, cssSrc] = await Promise.all([
+  const [shellSrc, cssSrc, catSrc, demoSrc] = await Promise.all([
     readFile(new URL('../public/uc7-partner-shell.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8')
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
   ]);
   assert.equal(/\bfetch\s*\(/.test(shellSrc), false, 'uc7-partner-shell.mjs must never call raw fetch()');
   assert.match(cssSrc, /#view-uc7 \.uc7-partner-header[\s\S]*max-height:\s*80px/);
   assert.match(cssSrc, /#view-uc7 \.uc7-canvas-stage\[hidden\]/);
   assert.match(cssSrc, /#view-uc7 \.uc7-stream-banner\[hidden\]/);
+  assert.match(cssSrc, /#view-uc7 \.uc7-ph-btn\.is-accent:hover:not\(:disabled\)[\s\S]*color:\s*#FFFFFF/);
+  assert.match(catSrc, /\.day\.selected:hover:not\(:disabled\)[\s\S]*color:\s*#FFFFFF/);
   assert.match(cssSrc, /@media \(max-width:\s*1360px\)[\s\S]*#view-uc7\.is-inspector-open \.uc7-inspector-drawer[\s\S]*position:\s*absolute/);
   assert.match(shellSrc, /Demo BSR Review/);
+  assert.match(shellSrc, /uc7-pp-loading-overlay/);
+  assert.match(shellSrc, /withLoading/);
+  assert.match(demoSrc, /dom\.chatInput\.value\.trim\(\) === String\(message\)\.trim\(\)[\s\S]*dom\.chatInput\.value = ''/);
 
   const turnedPayloads = [];
   const liveClient = createUc7LiveClient({

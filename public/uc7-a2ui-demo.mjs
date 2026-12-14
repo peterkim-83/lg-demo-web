@@ -1118,6 +1118,10 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       setPipelinePhase('done');
       state.busy = false;
       if (dom.sendBtn) dom.sendBtn.disabled = false;
+      if (dom.chatInput && message && dom.chatInput.value.trim() === String(message).trim()) {
+        dom.chatInput.value = '';
+        autoResizeChatInput();
+      }
     }
   }
 

@@ -181,6 +181,7 @@ const SHARED_STYLES = litCss`
   .btn:hover {
     background: #EFECE6;
     border-color: #B9B6AE;
+    color: #141619;
   }
   .btn.primary {
     background: #A50034;
@@ -190,6 +191,7 @@ const SHARED_STYLES = litCss`
   .btn.primary:hover {
     background: #820029;
     border-color: #820029;
+    color: #FFFFFF;
   }
   .btn.ghost {
     border: 1px solid #E5E3DC;
@@ -2239,6 +2241,10 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
         background: #141619;
         color: #FFFFFF;
       }
+      .seg-pill.active:hover {
+        background: #262A31;
+        color: #FFFFFF;
+      }
       .acc-all-btn {
         height: 28px;
         padding: 0 10px;
@@ -3240,9 +3246,15 @@ class LgRfpSubstitutionBoard extends A2uiLitElement {
       }
       .lock-btn:hover {
         background: #EFECE6;
+        color: #141619;
       }
       .lock-btn.locked {
         background: #EDF7F3;
+        border-color: #0D6E52;
+        color: #0D6E52;
+      }
+      .lock-btn.locked:hover {
+        background: #DCF2EA;
         border-color: #0D6E52;
         color: #0D6E52;
       }
@@ -3525,10 +3537,15 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
         font-weight: 600;
         cursor: pointer;
       }
-      .axis-pill:hover { border-color: #B9B6AE; background: #EFECE6; }
+      .axis-pill:hover { border-color: #B9B6AE; background: #EFECE6; color: #141619; }
       .axis-pill.active {
         background: #141619;
         border-color: #141619;
+        color: #FFFFFF;
+      }
+      .axis-pill.active:hover {
+        background: #262A31;
+        border-color: #262A31;
         color: #FFFFFF;
       }
       .legend {
@@ -4101,10 +4118,15 @@ class LgSuiteElevationBoard extends A2uiLitElement {
         font-weight: 600;
         cursor: pointer;
       }
-      .sw-btn:hover { background: #EFECE6; border-color: #B9B6AE; }
+      .sw-btn:hover { background: #EFECE6; border-color: #B9B6AE; color: #141619; }
       .sw-btn.active {
         border-color: #A50034;
         background: #FDF2F4;
+        color: #141619;
+      }
+      .sw-btn.active:hover {
+        border-color: #A50034;
+        background: #FAE3E8;
         color: #141619;
       }
       .sw-dot {
@@ -4660,6 +4682,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
       }
       .day:hover:not(:disabled) {
         background: #EFECE6;
+        color: #141619;
       }
       .day.today {
         border-color: #B9B6AE;
@@ -4670,6 +4693,11 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         border-color: #A50034;
         color: #FFFFFF;
         font-weight: 700;
+      }
+      .day.selected:hover:not(:disabled) {
+        background: #820029;
+        border-color: #820029;
+        color: #FFFFFF;
       }
       .day:disabled {
         color: #B9B6AE;
@@ -4701,6 +4729,10 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
       }
       .foot-btn.accent {
         color: #A50034;
+      }
+      .foot-btn.accent:hover {
+        background: #FDF2F4;
+        color: #820029;
       }
       .err-list {
         font-size: 12px;

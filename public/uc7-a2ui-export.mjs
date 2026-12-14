@@ -806,21 +806,42 @@ export function compileDistributorProposal({
   const shipToLabel = `${shipTo.siteName || project.project_name || 'Jobsite'} (ZIP ${shipTo.zip || project.jobsite_zip || 'N/A'})`;
 
   if (isClientView) {
-    const clientRows = lineItems.map((it) => {
+    const baseSub = Number(revision.confirmed_total_usd || revision.reference_subtotal_usd || 0);
+    const clientSubtotal = Math.round(baseSub * factor * 100) / 100;
+    const rawRows = lineItems.map((it) => {
       const qty = Math.max(1, Number(it.qty || 1));
       const baseNetUnit = Number(it.unit_msrp_usd || 0) * effectiveMultiplier;
-      const clientUnit = Math.round(baseNetUnit * factor * 100) / 100;
-      const clientLineTotal = Math.round(clientUnit * qty * 100) / 100;
+      const rawUnit = baseNetUnit * factor;
       return {
         sku: String(it.sku || ''),
         name: String(it.name || ''),
         qty,
+        rawUnit,
+        rawLineTotal: rawUnit * qty,
+      };
+    });
+    const rawSum = rawRows.reduce((acc, r) => acc + r.rawLineTotal, 0);
+    const scale = rawSum > 0 && clientSubtotal > 0 ? clientSubtotal / rawSum : 1;
+    const clientRows = rawRows.map((r) => {
+      const clientUnit = Math.round(r.rawUnit * scale * 100) / 100;
+      const clientLineTotal = Math.round(clientUnit * r.qty * 100) / 100;
+      return {
+        sku: r.sku,
+        name: r.name,
+        qty: r.qty,
         clientUnit,
         clientLineTotal,
       };
     });
-    const baseSub = Number(revision.confirmed_total_usd || revision.reference_subtotal_usd || 0);
-    const clientSubtotal = Math.round(baseSub * factor * 100) / 100;
+    if (clientRows.length && clientSubtotal > 0) {
+      const currentSum = clientRows.reduce((acc, r) => acc + r.clientLineTotal, 0);
+      const residual = Math.round((clientSubtotal - currentSum) * 100) / 100;
+      if (residual !== 0) {
+        const last = clientRows[clientRows.length - 1];
+        last.clientLineTotal = Math.round((last.clientLineTotal + residual) * 100) / 100;
+        last.clientUnit = Math.round((last.clientLineTotal / last.qty) * 100) / 100;
+      }
+    }
     const taxVal = Number(revision.tax_usd || 0);
     const clientTotal = Math.round((clientSubtotal + taxVal) * 100) / 100;
 
