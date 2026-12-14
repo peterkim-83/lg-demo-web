@@ -5119,6 +5119,152 @@ class LgDeferredTextField extends A2uiLitElement {
   }
 }
 
+class LgSubmittalReadinessBoard extends A2uiLitElement {
+  static tagName = 'lg-a2ui-submittal-readiness';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card { background: #FFFFFF; border: 1px solid #D6D4CE; border-radius: 8px; overflow: hidden; }
+      .hdr { padding: 14px 18px; border-bottom: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+      .hdr h3 { margin: 0; font-size: 15px; font-weight: 600; color: #141619; }
+      .meta { font-size: 12px; color: #5C626E; margin-top: 2px; }
+      .kpi-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 18px; background: #F6F5F2; border-bottom: 1px solid #E5E3DC; font-size: 12px; font-variant-numeric: tabular-nums; }
+      .sku-list { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; }
+      .sku-box { border: 1px solid #E5E3DC; border-radius: 6px; padding: 10px 12px; background: #FAF9F6; }
+      .sku-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .sku-code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; font-weight: 700; color: #141619; }
+      .chk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px; }
+      .chk-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #FFFFFF; border: 1px solid #E5E3DC; border-radius: 5px; padding: 6px 8px; font-size: 11.5px; }
+      .chk-ok { color: #0D6E52; font-weight: 600; }
+      .chk-miss { color: #B45309; font-weight: 600; }
+      .foot { padding: 12px 18px; border-top: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+      .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+    const items = Array.isArray(p.items) ? p.items : [];
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+    return litHtml`
+      <div class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || 'Submittal Package Readiness'}</h3>
+            <div class="meta">Project ${p.projectId || 'ACTIVE'} · Grounded in skulytics.db specs &amp; documents</div>
+          </div>
+          <span class="badge ${Number(p.overallReadinessPct || 0) >= 75 ? 'emerald' : 'warning'}">${Number(p.overallReadinessPct || 0)}% Attached</span>
+        </div>
+        <div class="kpi-row">
+          <span>Attached: <strong>${Number(p.attachedCount || 0)}</strong></span>
+          <span>·</span>
+          <span>Missing → BSR Verification Required: <strong>${Number(p.missingCount || 0)}</strong></span>
+        </div>
+        <div class="sku-list">
+          ${items.map((item) => litHtml`
+            <div class="sku-box">
+              <div class="sku-head">
+                <div>
+                  <span class="sku-code">${item.sku || ''}</span>
+                  <span class="meta"> · ${item.name || ''}</span>
+                </div>
+                ${item.docUrl ? litHtml`<a class="badge" href=${item.docUrl} target="_blank" rel="noopener noreferrer">Spec PDF ↗</a>` : ''}
+              </div>
+              <div class="chk-grid">
+                ${(Array.isArray(item.checks) ? item.checks : []).map((chk) => litHtml`
+                  <div class="chk-item">
+                    <span>${chk.label || ''}</span>
+                    <span class=${chk.attached ? 'chk-ok' : 'chk-miss'}>${chk.status || (chk.attached ? 'Attached' : 'Missing → BSR Verification Required')}</span>
+                  </div>
+                `)}
+              </div>
+            </div>
+          `)}
+        </div>
+        ${actions.length ? litHtml`
+          <div class="foot">
+            <span class="meta">Missing ADA, 208V derating, or BABA origin docs route to [UC7-TECH] BSR sign-off.</span>
+            <div class="btn-row">
+              ${actions.map((act) => litHtml`
+                <button type="button" class="btn ${act.variant === 'primary' ? 'primary' : ''}"
+                  @click=${() => dispatchCustomAction(this, act)}>${act.label || 'Action'}</button>
+              `)}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+}
+
+class LgBsrCollabRequestComposer extends A2uiLitElement {
+  static tagName = 'lg-a2ui-bsr-collab-composer';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card { background: #FFFFFF; border: 1px solid #D6D4CE; border-radius: 8px; overflow: hidden; }
+      .hdr { padding: 14px 18px; border-bottom: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+      .hdr h3 { margin: 0; font-size: 15px; font-weight: 600; color: #141619; }
+      .meta { font-size: 12px; color: #5C626E; margin-top: 2px; }
+      .pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 18px; background: #F6F5F2; border-bottom: 1px solid #E5E3DC; }
+      .pill { padding: 4px 10px; border-radius: 999px; border: 1px solid #D6D4CE; background: #FFFFFF; font-size: 11.5px; font-weight: 600; color: #3E434D; }
+      .pill.active { background: #A50034; border-color: #A50034; color: #FFFFFF; }
+      .body { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+      .line-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border: 1px solid #E5E3DC; border-radius: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+      .note-box { padding: 8px 10px; border-radius: 6px; background: #FEF6EC; border: 1px solid #F6CCA3; font-size: 12px; color: #7C2D12; }
+      .diff-box { padding: 10px 12px; border-radius: 6px; background: #EDF7F3; border: 1px solid #9CD7C3; font-size: 12.5px; color: #0D6E52; }
+      .foot { padding: 12px 18px; border-top: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+      .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+    const types = ['SPA', 'EOL', 'TECH', 'COI', 'DISP'];
+    const selectedType = String(p.selectedRequestType || 'SPA').toUpperCase();
+    const lines = Array.isArray(p.lineItems) ? p.lineItems : [];
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+    return litHtml`
+      <div class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || 'Structured BSR Collaboration Request'}</h3>
+            <div class="meta">Project ${p.projectId || ''} · Revision ${p.quoteRevisionId || 'REV-1'} · Delivery: ${p.deliveryTier || 'standard'}</div>
+          </div>
+          <span class="badge indigo">${p.pricingBadge || 'Reference Budget Estimate (Non-Binding)'}</span>
+        </div>
+        <div class="pills">
+          ${types.map((t) => litHtml`<span class="pill ${t === selectedType ? 'active' : ''}">[UC7-${t}]</span>`)}
+        </div>
+        <div class="body">
+          ${p.summaryDraft ? litHtml`<div class="meta"><strong>Draft Summary:</strong> ${p.summaryDraft}</div>` : ''}
+          ${lines.map((it) => litHtml`
+            <div class="line-row">
+              <span><strong>${it.sku || ''}</strong> · ${it.name || ''}</span>
+              <span>${Number(it.qty || 1)} units · $${Number(it.unitMsrpUsd || 0).toLocaleString('en-US')} List</span>
+            </div>
+          `)}
+          ${p.accessoriesNote ? litHtml`<div class="note-box">${p.accessoriesNote}</div>` : ''}
+          ${p.confirmedDiff ? litHtml`<div class="diff-box">${p.confirmedDiff}</div>` : ''}
+        </div>
+        ${actions.length ? litHtml`
+          <div class="foot">
+            <span class="meta">Submitting freezes ${p.quoteRevisionId || 'revision'} and routes to assigned LG BSR.</span>
+            <div class="btn-row">
+              ${actions.map((act) => litHtml`
+                <button type="button" class="btn ${act.variant === 'primary' ? 'primary' : ''}"
+                  @click=${() => dispatchCustomAction(this, act)}>${act.label || 'Submit'}</button>
+              `)}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+}
+
 const CUSTOM_COMPONENT_DEFS = [
   {
     name: 'SectionHeader',
@@ -5328,6 +5474,38 @@ const CUSTOM_COMPONENT_DEFS = [
     }),
     tagName: LgSuiteElevationBoard.tagName,
     element: LgSuiteElevationBoard
+  },
+  {
+    name: 'SubmittalReadinessBoard',
+    schema: z.object({
+      title: z.any().optional(),
+      projectId: z.any().optional(),
+      overallReadinessPct: z.any().optional(),
+      attachedCount: z.any().optional(),
+      missingCount: z.any().optional(),
+      items: z.any(),
+      actions: z.any().optional()
+    }),
+    tagName: LgSubmittalReadinessBoard.tagName,
+    element: LgSubmittalReadinessBoard
+  },
+  {
+    name: 'BsrCollabRequestComposer',
+    schema: z.object({
+      title: z.any().optional(),
+      projectId: z.any().optional(),
+      quoteRevisionId: z.any().optional(),
+      selectedRequestType: z.any().optional(),
+      pricingBadge: z.any().optional(),
+      deliveryTier: z.any().optional(),
+      accessoriesNote: z.any().optional(),
+      lineItems: z.any(),
+      summaryDraft: z.any().optional(),
+      confirmedDiff: z.any().optional(),
+      actions: z.any().optional()
+    }),
+    tagName: LgBsrCollabRequestComposer.tagName,
+    element: LgBsrCollabRequestComposer
   }
 ];
 

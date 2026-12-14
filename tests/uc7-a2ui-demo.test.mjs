@@ -17,9 +17,12 @@ import {
 } from '../public/uc7-a2ui-presets.mjs';
 import {
   buildStandaloneQuickPageHtml,
+  buildSubmittalBinderHtml,
   compileA2uiSurfaceToEmailHtml,
-  compileA2uiSurfaceToPlainText
+  compileA2uiSurfaceToPlainText,
+  compileDistributorProposal
 } from '../public/uc7-a2ui-export.mjs';
+import { createUc7PartnerShell } from '../public/uc7-partner-shell.mjs';
 
 function installMinimalDomShim() {
   if (!globalThis.HTMLElement) {
@@ -989,4 +992,180 @@ test('UC7 Pre-UI ADVISORY preserve contract and <=3 bridge chips in WebApp demo'
   assert.match(cssSrc, /#view-uc7 \.uc7-bridge-chip/);
   assert.match(cssSrc, /white-space:\s*pre-line/);
   assert.equal(/[가-힣]/.test(demoSrc), false);
+});
+
+test('Phase 1: 2 new A2UI components (SubmittalReadinessBoard, BsrCollabRequestComposer) pass STRICT_VALIDATION', async () => {
+  const { MessageProcessor, basicCatalog, lgB2bCatalog, STRICT_VALIDATION } = await loadRealA2uiVendor();
+  assert.ok(lgB2bCatalog.components.get('SubmittalReadinessBoard'));
+  assert.ok(lgB2bCatalog.components.get('BsrCollabRequestComposer'));
+
+  const submittalMsgs = [
+    { version: '1.0', createSurface: { surfaceId: UC7_SURFACE_ID, catalogId: UC7_B2B_CATALOG_ID } },
+    {
+      version: '1.0',
+      updateComponents: {
+        surfaceId: UC7_SURFACE_ID,
+        components: [
+          { id: 'root', component: 'Column', children: ['subBoard', 'collabComp'] },
+          {
+            id: 'subBoard',
+            component: 'SubmittalReadinessBoard',
+            title: 'GC Submittal Gap Audit',
+            projectId: 'PRJ-DEMO-BLD-DRAFT',
+            overallReadinessPct: 75,
+            attachedCount: 3,
+            missingCount: 1,
+            items: [
+              {
+                sku: 'LRFLC2716S',
+                name: '27 Cu. Ft. Counter-Depth MAX',
+                docUrl: 'https://www.lg.com/us/support/product/lg-LRFLC2716S',
+                checks: [
+                  { key: 'spec_sheet_doc', label: 'Spec Sheet', attached: true, status: 'Attached' },
+                  { key: 'baba_origin', label: 'BABA Origin', attached: false, status: 'Missing → BSR Verification Required' }
+                ]
+              }
+            ]
+          },
+          {
+            id: 'collabComp',
+            component: 'BsrCollabRequestComposer',
+            title: 'BSR Collaboration Composer',
+            projectId: 'PRJ-DEMO-BLD-DRAFT',
+            quoteRevisionId: 'REV-PRJ-DEMO-BLD-DRAFT-1',
+            selectedRequestType: 'SPA',
+            pricingBadge: 'Reference Budget Estimate (Non-Binding)',
+            deliveryTier: 'standard',
+            accessoriesNote: 'Install kits $0 / TBD (BSR Quote Verification Required)',
+            lineItems: [{ sku: 'LRFLC2716S', name: '27 Cu. Ft. Counter-Depth MAX', qty: 40, unitMsrpUsd: 2699 }]
+          }
+        ]
+      }
+    }
+  ];
+  assertValidWithRealProcessor(MessageProcessor, [lgB2bCatalog, basicCatalog], STRICT_VALIDATION, submittalMsgs, 'phase1-partner-components');
+
+  const comps = submittalMsgs[1].updateComponents.components;
+  const htmlOut = compileA2uiSurfaceToEmailHtml({ components: comps, dataModel: {}, stage: 'discover', title: 'Partner Collab' });
+  const plainOut = compileA2uiSurfaceToPlainText({ components: comps, dataModel: {}, stage: 'discover', title: 'Partner Collab' });
+  assert.match(htmlOut, /Submittal Gap Audit/);
+  assert.match(plainOut, /UC7-SPA/);
+});
+
+test('Phase 1: Distributor Client Proposal View completely strips LG buy cost & discount from HTML and Plain Text', () => {
+  const project = {
+    project_id: 'PRJ-DIST-1',
+    project_name: 'SoCal Bayfront Tower',
+    jobsite_zip: '92101',
+    bill_to: { company: 'Pacific Crest Contract Supply' },
+    ship_to: { siteName: 'Bayfront GC Jobsite', zip: '92101' }
+  };
+  const revision = {
+    delivery_tier: 'standard',
+    reference_subtotal_usd: 10000,
+    tax_usd: 0,
+    reference_total_usd: 10000,
+    line_items: [{ sku: 'LRFLC2716S', name: 'LG 27 Cu. Ft. Refrigerator', qty: 10, unit_msrp_usd: 2000 }],
+    accessories: [{ name: 'Braided Water Line', qty: 10, price_label: '$0 / TBD (BSR Quote Verification Required)' }]
+  };
+  const partnerAccount = {
+    company_name: 'Pacific Crest Contract Supply',
+    reference_discount_band: 'Distributor Net (14-18%)',
+    reference_discount_pct: 0.15
+  };
+
+  const internal = compileDistributorProposal({ project, revision, mode: 'internal_cost', markupPct: 20, partnerAccount });
+  assert.match(internal.html, /INTERNAL COST VIEW/);
+  assert.match(internal.plainText, /15% off list/);
+
+  const client = compileDistributorProposal({ project, revision, mode: 'client_proposal', markupPct: 20, partnerAccount });
+  // Zero leakage check on BOTH HTML and Plain Text
+  for (const out of [client.html, client.plainText]) {
+    assert.match(out, /Pacific Crest Contract Supply/);
+    assert.match(out, /Bayfront GC Jobsite/);
+    assert.match(out, /12,000\.00/);
+    assert.equal(/INTERNAL COST|LG Net|LG List|Reference Budget|15% off|Distributor Net/i.test(out), false);
+    assert.equal(/display\s*:\s*none/i.test(out), false);
+  }
+
+  const binder = buildSubmittalBinderHtml({
+    project,
+    audit: {
+      overall_readiness_pct: 50,
+      missing_count: 1,
+      items: [{ sku: 'LRFLC2716S', name: 'LG Fridge', qty: 10, checks: [{ label: 'BABA', attached: false, status: 'Missing → BSR Verification Required', detail: 'Verify with BSR' }] }]
+    },
+    partnerAccount
+  });
+  assert.match(binder, /SUBMITTAL GAP AUDIT BINDER/);
+  assert.match(binder, /Missing → BSR Verification Required/);
+});
+
+test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards workspace_context, and preserves ADVISORY', async () => {
+  const [shellSrc, cssSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-partner-shell.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8')
+  ]);
+  assert.equal(/\bfetch\s*\(/.test(shellSrc), false, 'uc7-partner-shell.mjs must never call raw fetch()');
+  assert.match(cssSrc, /#view-uc7 \.uc7-partner-header[\s\S]*max-height:\s*80px/);
+  assert.match(cssSrc, /@media \(max-width:\s*1360px\)[\s\S]*#view-uc7\.is-inspector-open \.uc7-inspector-drawer[\s\S]*position:\s*absolute/);
+
+  const turnedPayloads = [];
+  const liveClient = createUc7LiveClient({
+    apiBaseUrl: 'https://api.example.org',
+    getIdToken: async () => 'tok',
+    fetchImpl: async (_url, init) => {
+      turnedPayloads.push(JSON.parse(init.body));
+      return new Response(JSON.stringify({ session_id: 's1', reply: 'ok', a2ui_messages: [] }), {
+        status: 200,
+        headers: { 'Content-Type': 'application/json' }
+      });
+    }
+  });
+  await liveClient.sendTurn({
+    message: 'Check submittals',
+    workspaceContext: { active_tab: 'submittals', active_project_id: 'PRJ-1', quote_revision_id: 'REV-1', portal_role: 'buyer' }
+  });
+  assert.deepEqual(turnedPayloads[0].workspace_context, {
+    active_tab: 'submittals',
+    active_project_id: 'PRJ-1',
+    quote_revision_id: 'REV-1',
+    portal_role: 'buyer'
+  });
+
+  // Verify PartnerShell preserves static tab on ADVISORY (isPreserve=true) and auto-switches on A2UI turn
+  const fakeHeader = { hidden: true, innerHTML: '', querySelector: () => null, querySelectorAll: () => [], replaceChildren: () => {} };
+  const fakePane = { hidden: true, innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
+  const fakeCanvas = { hidden: false };
+  const fakeTransport = {
+    kind: 'firebase',
+    async request(_m, path) {
+      if (path === '/me') return { portalRole: 'buyer', partnerAccount: { company_name: 'Demo Co' }, availablePersonas: [], counts: { openRequests: 0 } };
+      if (path === '/projects') return { projects: [{ project_id: 'PRJ-1', project_name: 'Proj', status: 'DRAFT', active_revision: { quote_revision_id: 'REV-1', line_items: [] } }] };
+      if (path === '/requests') return { requests: [] };
+      if (path === '/projects/PRJ-1') return { project_id: 'PRJ-1', project_name: 'Proj', status: 'DRAFT', active_revision: { quote_revision_id: 'REV-1', line_items: [] } };
+      return {};
+    }
+  };
+  const shell = createUc7PartnerShell({
+    headerEl: fakeHeader,
+    paneEl: fakePane,
+    canvasStageEl: fakeCanvas,
+    transport: fakeTransport,
+    portalRole: 'buyer'
+  });
+  await shell.activate();
+  assert.equal(shell.getActiveTab(), 'my_desk');
+  assert.equal(fakePane.hidden, false);
+  assert.equal(fakeCanvas.hidden, true);
+
+  shell.onA2uiTurnResult({ isPreserve: true });
+  assert.equal(shell.getActiveTab(), 'my_desk');
+  assert.equal(fakePane.hidden, false);
+
+  shell.onA2uiTurnResult({ isPreserve: false });
+  assert.equal(shell.getActiveTab(), 'a2ui_canvas');
+  assert.equal(fakePane.hidden, true);
+  assert.equal(fakeCanvas.hidden, false);
+  shell.deactivate();
 });

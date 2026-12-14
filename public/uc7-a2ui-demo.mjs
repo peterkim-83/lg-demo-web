@@ -20,6 +20,8 @@ import {
   compileA2uiSurfaceToEmailHtml,
   compileA2uiSurfaceToPlainText
 } from './uc7-a2ui-export.mjs';
+import { createFirebasePartnerTransport } from './uc7-partner-transport.mjs';
+import { createUc7PartnerShell } from './uc7-partner-shell.mjs';
 
 const A2UI_MARKDOWN_CONTEXT = Symbol.for('A2UIMarkdown');
 
@@ -247,6 +249,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     streamText: section.querySelector('#uc7-streamText'),
     streamMeta: section.querySelector('#uc7-streamMeta'),
     streamToggleMiniBtn: section.querySelector('#uc7-streamToggleMiniBtn'),
+    partnerHeader: section.querySelector('#uc7-partnerHeader'),
+    partnerPane: section.querySelector('#uc7-partnerPane'),
     canvasStage: section.querySelector('#uc7-canvasStage'),
     surfaceHost: section.querySelector('#uc7-surfaceHost'),
     copyEmailBtn: section.querySelector('#uc7-copyEmailBtn'),
@@ -292,6 +296,62 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     }
   });
 
+  function extractTier1PromoteIntent() {
+    const skus = [];
+    const seen = new Set();
+    for (const comp of state.latestComponentsMap.values()) {
+      const sku = String(comp?.sku || '').trim().toUpperCase();
+      if (sku && !seen.has(sku)) {
+        seen.add(sku);
+        skus.push({ sku, qty: 10 });
+      }
+      if (Array.isArray(comp?.models)) {
+        for (const m of comp.models) {
+          const ms = String(m?.sku || '').trim().toUpperCase();
+          if (ms && !seen.has(ms)) {
+            seen.add(ms);
+            skus.push({ sku: ms, qty: 10 });
+          }
+        }
+      }
+    }
+    if (!skus.length) return null;
+    return {
+      project_name: `Tier 1 Workspace (${skus.length} Models)`,
+      selected_skus: skus,
+      delivery_tier: 'standard'
+    };
+  }
+
+  const partnerTransport = createFirebasePartnerTransport({
+    baseUrl: apiBaseUrl,
+    getAuthToken: async () => {
+      if (!state.user) return '';
+      return state.user.getIdToken();
+    }
+  });
+
+  const partnerShell = createUc7PartnerShell({
+    headerEl: dom.partnerHeader,
+    paneEl: dom.partnerPane,
+    canvasStageEl: dom.canvasStage,
+    transport: partnerTransport,
+    portalRole: 'buyer',
+    onStatus: (msg, isErr) => setStatus(msg, isErr),
+    onAskCopilot: (promptText) => handleTurn({ message: promptText, userEcho: promptText }),
+    getTier1PromoteIntent: extractTier1PromoteIntent
+  });
+
+  function syncPartnerShellState() {
+    if (state.mode === 'live' && state.user) {
+      partnerShell.activate().catch((err) => {
+        setStatus(`Partner Portal sync warning: ${err?.message || err}`, true);
+      });
+    } else {
+      partnerShell.deactivate();
+    }
+  }
+
   // Provide @a2ui/lit MarkdownRenderer via Lit Context BEFORE mounting surfaceEl
   dom.surfaceHost.addEventListener('context-request', (ev) => {
     if (ev.context === A2UI_MARKDOWN_CONTEXT && typeof ev.callback === 'function') {
@@ -310,6 +370,18 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     if (state.actionLogs.length > 25) state.actionLogs.pop();
     renderInspector();
 
+    if (detail.name === 'export_submittal_binder' && partnerShell.isActive()) {
+      await partnerShell.switchTab('submittals');
+      return;
+    }
+    if ((detail.name === 'draft_tech_request' || detail.name === 'submit_bsr_request') && partnerShell.isActive()) {
+      await partnerShell.switchTab('bsr_requests');
+      return;
+    }
+    if (detail.name === 'open_eol_substitutes' && partnerShell.isActive()) {
+      await partnerShell.switchTab('projects_bom');
+      return;
+    }
     if (detail.prompt) {
       await handleTurn({ message: detail.prompt, userEcho: detail.prompt });
       return;
@@ -781,6 +853,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       if (toggleWrap) toggleWrap.hidden = !isLive;
     }
     updateAuthUi();
+    syncPartnerShellState();
   }
 
   function updateAuthUi() {
@@ -818,8 +891,10 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       client.authMod.onAuthStateChanged(client.auth, (user) => {
         state.user = user || null;
         updateAuthUi();
+        syncPartnerShellState();
       });
       updateAuthUi();
+      syncPartnerShellState();
       return client;
     } catch (err) {
       setStatus(`Firebase Auth unavailable: ${err?.message || err}`, true);
@@ -887,6 +962,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
           allowLiveSkulytics: allowLive,
           reasoningEffort,
           preferredTemplate,
+          workspaceContext: partnerShell.isActive() ? partnerShell.getWorkspaceContext() : null,
           onEvent: (ev) => {
             if (ev.event === 'status' && ev.data?.message) {
               setStatus(ev.data.message);
@@ -950,6 +1026,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               const isPreserve = ev.data?.ui_action === 'preserve';
               if (isPreserve) {
                 dom.surfaceHost?.classList.remove('is-pending-hydration');
+                partnerShell.onA2uiTurnResult({ isPreserve: true });
               } else if (ev.data?.stage || ev.data?.surfaceType) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
@@ -966,6 +1043,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
               dom.surfaceHost?.classList.remove('is-pending-hydration');
               state.lastTurnMessages.push(ev.data);
               applyA2uiMessages([ev.data]);
+              partnerShell.onA2uiTurnResult({ isPreserve: false });
               showStreamBanner(
                 `Streaming ${state.surfaceType}...`,
                 `${state.latestComponentsMap.size} blocks`,

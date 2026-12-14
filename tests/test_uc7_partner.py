@@ -1,0 +1,556 @@
+import asyncio
+import importlib
+import json
+import sqlite3
+import subprocess
+import sys
+import types
+from pathlib import Path
+
+import pytest
+
+
+def _install_stubs():
+    """Minimal FastAPI / Firebase / fetchdoc stubs matching test_uc7_a2ui.py."""
+    repo_root = Path(__file__).resolve().parent.parent
+    if str(repo_root) not in sys.path:
+        sys.path.insert(0, str(repo_root))
+    import tests.test_uc7_a2ui as base_tests
+    base_tests._install_stubs()
+    import fastapi
+    if not hasattr(fastapi.APIRouter, "patch"):
+        fastapi.APIRouter.patch = lambda self, _path: (lambda fn: fn)
+
+
+def _load_modules():
+    _install_stubs()
+    uc7_a2ui = importlib.reload(importlib.import_module("server.uc7_a2ui"))
+    partner_db = importlib.reload(importlib.import_module("server.uc7_partner.partner_db"))
+    pricing_provider = importlib.reload(importlib.import_module("server.uc7_partner.pricing_provider"))
+    submittal_audit = importlib.reload(importlib.import_module("server.uc7_partner.submittal_audit"))
+    collab_service = importlib.reload(importlib.import_module("server.uc7_partner.collab_service"))
+    partner_router = importlib.reload(importlib.import_module("server.uc7_partner.partner_router"))
+    return uc7_a2ui, partner_db, pricing_provider, submittal_audit, collab_service, partner_router
+
+
+class _DummyReq:
+    def __init__(self, headers=None, query_params=None):
+        self.headers = headers or {}
+        self.query_params = query_params or {}
+
+
+def _setup_env(tmp_path, monkeypatch, enable_sim=False):
+    uc7_a2ui, partner_db, pricing_provider, submittal_audit, collab_service, partner_router = _load_modules()
+    sync_mod = importlib.import_module("scripts.sync_skulytics_sqlite")
+    sk_db = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(sk_db)
+    partner_db_path = tmp_path / "partner_ops.db"
+    cfg_path = tmp_path / "uc7.json"
+    cfg_path.write_text(
+        json.dumps(
+            {
+                "sqlitePath": str(sk_db),
+                "partnerSqlitePath": str(partner_db_path),
+                "serviceApiKey": "sf-service-secret-xyz",
+                "streamTokenSecret": "stream-secret-abc",
+                "demoPartnerEmails": ["demo@lge.com"],
+                "demoAdminEmails": ["admin@lge.com"],
+                "enableDemoBsrSimulator": enable_sim,
+            }
+        ),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+    return uc7_a2ui, partner_db, pricing_provider, submittal_audit, collab_service, partner_router, sk_db, partner_db_path
+
+
+def test_partner_db_wal_seeding_and_skulytics_isolation(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, _, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+
+    sk_conn = sqlite3.connect(str(sk_db))
+    before_lg = sk_conn.execute("SELECT COUNT(*) FROM lg_products").fetchone()[0]
+    sk_conn.close()
+
+    summary = partner_db.seed_demo_data(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        force_reset=True,
+    )
+    assert summary["seeded"] is True
+    assert summary["accounts"] == 3
+    assert summary["projects"] == 9
+    assert summary["requests"] == 6
+
+    conn = partner_db.connect_partner_db(partner_db_path)
+    try:
+        mode = conn.execute("PRAGMA journal_mode;").fetchone()[0]
+        timeout = conn.execute("PRAGMA busy_timeout;").fetchone()[0]
+        assert str(mode).lower() == "wal"
+        assert int(timeout) == 5000
+
+        rev_cols = {r[1] for r in conn.execute("PRAGMA table_info(project_quote_revisions)").fetchall()}
+        req_cols = {r[1] for r in conn.execute("PRAGMA table_info(bsr_collab_requests)").fetchall()}
+        assert "frozen_at" in rev_cols
+        assert "create_idempotency_key" in req_cols
+        assert "confirm_idempotency_key" in req_cols
+        assert "idempotency_key" not in req_cols
+    finally:
+        conn.close()
+
+    sk_conn = sqlite3.connect(str(sk_db))
+    after_lg = sk_conn.execute("SELECT COUNT(*) FROM lg_products").fetchone()[0]
+    sk_conn.close()
+    assert after_lg == before_lg
+
+
+def test_authoritative_partner_resolution_and_persona_allowlist(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, _, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    cfg = uc7_a2ui.load_uc7_config()
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+
+    # Allowlisted demo email can switch persona
+    acct_dist, can_switch, personas = partner_db.resolve_partner_account(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        {"auth_type": "firebase", "uid": "u_demo", "email": "demo@lge.com"},
+        cfg,
+        demo_persona_key="contract_dist",
+    )
+    assert can_switch is True
+    assert len(personas) == 3
+    assert acct_dist["partner_type"] == "Contract Distributor"
+    assert acct_dist["resale_cert_verified"] == 1
+
+    # Non-allowlisted regular buyer cannot spoof demo_persona_key or resale_cert_verified
+    acct_reg, can_switch_reg, personas_reg = partner_db.resolve_partner_account(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        {"auth_type": "firebase", "uid": "u_outside_99", "email": "outside@builder.com"},
+        cfg,
+        demo_persona_key="contract_dist",
+    )
+    assert can_switch_reg is False
+    assert personas_reg == []
+    assert acct_reg["owner_uid"] == "u_outside_99"
+    assert acct_reg["resale_cert_verified"] == 0
+    assert acct_reg["demo_persona_key"] is None
+
+
+def test_promote_regrounds_from_skulytics_and_ignores_client_prices(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    cfg = uc7_a2ui.load_uc7_config()
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    real_fridge = repo.get_lg_by_sku("LRFLC2716S")
+    assert real_fridge is not None
+    expected_msrp = float(real_fridge.get("effective_price_usd") or real_fridge.get("msrp_usd"))
+
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        {"auth_type": "firebase", "uid": "u_demo", "email": "demo@lge.com"},
+        cfg,
+        demo_persona_key="contract_dist",
+    )
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+
+    # Client sends fake price ($1.00) and fake tax/discount; server MUST ignore and re-ground from skulytics.db
+    promoted = svc.create_or_promote_project(
+        acct,
+        {
+            "project_name": "Promoted Austin Suite",
+            "jobsite_zip": "78702",
+            "delivery_tier": "white_glove",
+            "selected_skus": [{"sku": "LRFLC2716S", "qty": 10, "unit_msrp_usd": 1.0}],
+            "reference_total_usd": 10.0,
+            "tax_usd": 9999.0,
+        },
+        actor_id="demo@lge.com",
+        is_promote=True,
+    )
+    rev = promoted["active_revision"]
+    assert rev["line_items"][0]["unit_msrp_usd"] == round(expected_msrp, 2)
+    assert rev["tax_usd"] == 0.0  # contract_dist has resale_cert_verified=1
+    assert rev["reference_total_usd"] > 10000.0
+    assert rev["accessories"][0]["unit_price_usd"] is None
+    assert "$0 / TBD" in rev["accessories"][0]["price_label"]
+    assert rev["accessories"][0]["bsr_verification_required"] is True
+
+
+def test_immutable_revision_idempotency_confirm_reconcile_and_expiry(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    cfg = uc7_a2ui.load_uc7_config()
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        {"auth_type": "firebase", "uid": "u_demo", "email": "demo@lge.com"},
+        cfg,
+        demo_persona_key="builder_vp",
+    )
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+
+    proj = svc.create_or_promote_project(
+        acct,
+        {
+            "project_name": "Oakwood Tower",
+            "jobsite_zip": "75201",
+            "selected_skus": [{"sku": "LDT5678SS", "qty": 20}],
+            "delivery_tier": "standard",
+        },
+        actor_id="demo@lge.com",
+    )
+    rev1_id = proj["active_revision"]["quote_revision_id"]
+    orig_line_items = json.dumps(proj["active_revision"]["line_items"])
+
+    # Create request freezes rev1 and is idempotent on create_idempotency_key
+    req1 = svc.create_collab_request(
+        acct,
+        {
+            "project_id": proj["project_id"],
+            "quote_revision_id": rev1_id,
+            "request_type": "EOL",
+            "summary": "Check EOL substitute & Price Lock",
+            "create_idempotency_key": "create-idem-001",
+        },
+        actor_id="demo@lge.com",
+    )
+    assert req1["subject"].startswith(f"[{req1['request_id']}][UC7-EOL]")
+    assert req1["sync_status"] == "PENDING_SF"
+    assert req1["idempotent_replay"] is False
+
+    req1_replay = svc.create_collab_request(
+        acct,
+        {
+            "project_id": proj["project_id"],
+            "quote_revision_id": rev1_id,
+            "request_type": "EOL",
+            "summary": "Duplicate click",
+            "create_idempotency_key": "create-idem-001",
+        },
+        actor_id="demo@lge.com",
+    )
+    assert req1_replay["request_id"] == req1["request_id"]
+    assert req1_replay["idempotent_replay"] is True
+
+    # Confirm with EOL substitute SKU preserves frozen line_items_json and sets sync_status = RECONCILE_NEEDED
+    conf = svc.confirm_collab_request(
+        req1["request_id"],
+        {
+            "decision": "CONFIRMED",
+            "confirm_idempotency_key": "conf-idem-001",
+            "quote_revision_id": rev1_id,
+            "confirmed_total_usd": 19500.0,
+            "price_lock_expires_at": "2020-01-01",  # intentionally expired to test read-time derivation
+            "confirmed_delivery_eta": "2027-02-15",
+            "eol_substitute_sku": "LDP6810SS",
+            "replaced_sku": "LDT5678SS",
+            "bsr_comment": "Substituted with quiet active model LDP6810SS.",
+        },
+        actor_id="marcus.vance@lge-b2b.example.com",
+    )
+    assert conf["status"] == "CONFIRMED"
+    assert conf["sync_status"] == "RECONCILE_NEEDED"
+    assert conf["bsr_response"]["eol_substitution"]["substitute_sku"] == "LDP6810SS"
+    assert conf["bsr_response"]["immutable_line_items_preserved"] is True
+
+    # Idempotent replay on confirm
+    conf_replay = svc.confirm_collab_request(
+        req1["request_id"],
+        {"confirm_idempotency_key": "conf-idem-001", "quote_revision_id": rev1_id},
+        actor_id="marcus.vance@lge-b2b.example.com",
+    )
+    assert conf_replay["idempotent_replay"] is True
+
+    # Mismatched quote_revision_id must raise 409 Conflict without mutating frozen revision
+    with pytest.raises(collab_service.PartnerServiceError) as exc_mismatch:
+        svc.confirm_collab_request(
+            req1["request_id"],
+            {"quote_revision_id": "REV-WRONG-999", "confirmed_total_usd": 100.0},
+            actor_id="marcus.vance@lge-b2b.example.com",
+        )
+    assert exc_mismatch.value.status_code == 409
+
+    # Queue should include RECONCILE_NEEDED request even though status=CONFIRMED
+    queue = svc.list_requests(acct, is_bsr_caller=True, sync_scope="queue")
+    assert any(r["request_id"] == req1["request_id"] for r in queue)
+
+    # Link SF transitions sync_status to SYNCED and removes closed synced item from queue
+    linked = svc.link_salesforce_ids(
+        req1["request_id"],
+        {"sf_opportunity_id": "006NEWOPP001", "sf_request_id": "00TNEWTASK001"},
+        actor_id="salesforce",
+    )
+    assert linked["sync_status"] == "SYNCED"
+    queue_after = svc.list_requests(acct, is_bsr_caller=True, sync_scope="queue")
+    assert all(r["request_id"] != req1["request_id"] for r in queue_after)
+
+    # Frozen rev1 line_items remain immutable, and read-time derivation detects PRICE_LOCK_EXPIRED
+    detail = svc.get_project_detail(acct, proj["project_id"])
+    assert json.dumps(detail["active_revision"]["line_items"]) == orig_line_items
+    assert detail["active_revision"]["is_frozen"] is True
+    assert detail["active_revision"]["effective_pricing_status"] == "PRICE_LOCK_EXPIRED"
+    assert detail["effective_status"] == "PRICE_LOCK_EXPIRED"
+
+    # Creating a new revision produces rev 2 without mutating rev 1
+    rev2 = svc.create_revision(
+        acct,
+        proj["project_id"],
+        {"line_items": [{"sku": "LDP6810SS", "qty": 20}], "delivery_tier": "white_glove"},
+        actor_id="demo@lge.com",
+    )
+    assert rev2["revision_no"] == 2
+    assert rev2["is_frozen"] is False
+
+
+def test_submittal_audit_and_strict_eol_width_rule(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+
+    target_fridge = repo.get_lg_by_sku("LRBWS2404S")
+    assert target_fridge is not None
+    eol = svc.find_eol_substitutes({"sku": "LRBWS2404S"})
+    assert eol["constraints"]["max_width_in"] == float(target_fridge["width_in"])
+    for cand in eol["candidates"]:
+        assert float(cand["width_in"]) <= float(target_fridge["width_in"])
+    assert all(c["sku"] != "LRFLC2716S" for c in eol["candidates"])
+
+    eol_wide = svc.find_eol_substitutes({"sku": "LRFLC2716S"})
+    assert len(eol_wide["candidates"]) >= 1
+    assert all(float(c["width_in"]) <= float(eol_wide["constraints"]["max_width_in"]) for c in eol_wide["candidates"])
+
+    # Submittal audit checks real catalog records and flags missing BABA/208V as Missing -> BSR Verification Required
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        {"auth_type": "salesforce_service_key", "caller": "sf"},
+        uc7_a2ui.load_uc7_config(),
+        demo_persona_key="builder_vp",
+    )
+    audit = svc.get_submittal_audit(acct, "PRJ-DEMO-BLD-DRAFT", is_bsr_caller=True)
+    assert audit["total_checks"] > 0
+    assert audit["missing_count"] > 0
+    assert audit["recommended_tech_request_payload"]["request_type"] == "TECH"
+
+
+def test_partner_router_authn_authz_boundaries_and_workspace_ctx(tmp_path, monkeypatch):
+    uc7_a2ui, _, _, _, _, partner_router, _, _ = _setup_env(tmp_path, monkeypatch, enable_sim=False)
+    HTTPException = sys.modules["fastapi"].HTTPException
+
+    # 1. Stream token uc7sf.* must be rejected (403) on /uc7/partner/*
+    cfg = uc7_a2ui.load_uc7_config()
+    st = uc7_a2ui.mint_uc7_stream_token(cfg, "sfuser", "00DORG")
+    with pytest.raises(HTTPException) as exc_st:
+        partner_router.verify_partner_caller(_DummyReq(headers={"Authorization": f"Bearer {st['token']}"}))
+    assert exc_st.value.status_code == 403
+
+    # 2. Normal Firebase buyer must be rejected (403) on /confirm when simulator is off
+    monkeypatch.setattr(uc7_a2ui, "verify_uc3_liam_user", lambda tok: {"auth_type": "firebase", "uid": "u1", "email": "buyer@co.com"})
+    with pytest.raises(HTTPException) as exc_confirm:
+        asyncio.run(
+            partner_router.partner_confirm_request(
+                "REQ-2026-1001",
+                {"quote_revision_id": "REV-PRJ-DEMO-BLD-PENDING-1"},
+                _DummyReq(),
+                _caller={"auth_type": "firebase", "uid": "u1", "email": "buyer@co.com"},
+            )
+        )
+    assert exc_confirm.value.status_code == 403
+
+    # 3. X-UC7-Service-Key caller succeeds on /confirm and /link-sf
+    resp_conf = asyncio.run(
+        partner_router.partner_confirm_request(
+            "REQ-2026-1001",
+            {
+                "decision": "COUNTER_OFFERED",
+                "quote_revision_id": "REV-PRJ-DEMO-BLD-PENDING-1",
+                "confirmed_total_usd": 175000.0,
+                "bsr_comment": "Counter-offer valid through Q1.",
+            },
+            _DummyReq(headers={"X-UC7-Service-Key": "sf-service-secret-xyz"}),
+            _caller={"auth_type": "salesforce_service_key", "caller": "marcus.vance"},
+        )
+    )
+    assert resp_conf.status_code == 200
+    assert resp_conf.body["status"] == "COUNTER_OFFERED"
+    assert resp_conf.body["sync_status"] == "RECONCILE_NEEDED"
+
+    # 4. Workspace context sanitization strips pricing/tax overrides
+    sanitized = uc7_a2ui._sanitize_workspace_context(
+        {"active_tab": "submittals", "active_project_id": "PRJ-1", "tax_usd": 0, "discount": 99}
+    )
+    assert sanitized == {"active_tab": "submittals", "active_project_id": "PRJ-1"}
+
+    # 5. Demo Admin BSR Simulator succeeds ONLY when enableDemoBsrSimulator=True AND email in demoAdminEmails
+    _setup_env(tmp_path, monkeypatch, enable_sim=True)
+    with pytest.raises(HTTPException) as exc_non_admin:
+        asyncio.run(
+            partner_router.partner_confirm_request(
+                "REQ-2026-2001",
+                {"quote_revision_id": "REV-PRJ-DEMO-PM-PENDING-1"},
+                _DummyReq(),
+                _caller={"auth_type": "firebase", "uid": "u_buyer", "email": "buyer@co.com"},
+            )
+        )
+    assert exc_non_admin.value.status_code == 403
+
+    resp_sim = asyncio.run(
+        partner_router.partner_confirm_request(
+            "REQ-2026-2001",
+            {
+                "decision": "CONFIRMED",
+                "quote_revision_id": "REV-PRJ-DEMO-PM-PENDING-1",
+                "confirmed_total_usd": 45000.0,
+                "price_lock_expires_at": "2027-06-01",
+                "bsr_comment": "Demo Admin simulator confirmation.",
+            },
+            _DummyReq(),
+            _caller={"auth_type": "firebase", "uid": "u_admin", "email": "admin@lge.com"},
+        )
+    )
+    assert resp_sim.status_code == 200
+    assert resp_sim.body["status"] == "CONFIRMED"
+
+    # 6. Regular Firebase buyer must ALSO be rejected (403) on /link-sf
+    with pytest.raises(HTTPException) as exc_link:
+        asyncio.run(
+            partner_router.partner_link_sf(
+                "REQ-2026-1001",
+                {"sf_opportunity_id": "006OPP", "sf_request_id": "00TTASK"},
+                _DummyReq(),
+                _caller={"auth_type": "firebase", "uid": "u_admin", "email": "admin@lge.com"},
+            )
+        )
+    assert exc_link.value.status_code == 403
+
+
+def test_oci_import_resilience_eol_wider_exclusion_and_2stage_domain_gate(tmp_path, monkeypatch):
+    uc7_a2ui, _, _, _, collab_service, partner_router, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+
+    # 1. Verify _a2ui_module and _mount_partner_router resolve cleanly without ModuleNotFoundError
+    resolved_mod = partner_router._a2ui_module()
+    assert resolved_mod is uc7_a2ui
+    uc7_a2ui._mount_partner_router()
+
+    # 2. Insert a synthetic +0.5in wider refrigerator into skulytics.db and verify EOL search strictly excludes it
+    conn = sqlite3.connect(str(sk_db))
+    try:
+        conn.execute(
+            """
+            INSERT INTO lg_products (
+                sku, brand_name, name, status, category, width_in, depth_in, height_in,
+                msrp_usd, effective_price_usd, synced_at
+            ) VALUES (?, 'LG', ?, 'Active', 'Refrigeration', ?, 30.0, 70.0, 1999.0, 1999.0, '2026-12-14T00:00:00Z')
+            """,
+            ("LRBWS2499W", "Too-Wide 24.13in Fridge", 24.13),
+        )
+        conn.commit()
+    finally:
+        conn.close()
+
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+    eol = svc.find_eol_substitutes({"sku": "LRBWS2404S"})
+    assert all(c["sku"] != "LRBWS2499W" for c in eol["candidates"])
+
+    # 3. Verify 2-stage domain gate routes Submittals / BSR Requests workspace_context to COLLAB_REQUEST & validates A2UI v1.0
+    gate_sub, sub_intent = uc7_a2ui._resolve_workspace_domain_gate(
+        {"active_tab": "submittals", "active_project_id": "PRJ-1"},
+        "Check readiness for these models",
+        {},
+        "DISCOVER",
+    )
+    assert (gate_sub, sub_intent) == ("COLLAB_REQUEST", "submittal")
+
+    gate_adv, _ = uc7_a2ui._resolve_workspace_domain_gate(
+        {"active_tab": "bsr_requests", "active_project_id": "PRJ-1"},
+        "Explain NYC LL154 electrical requirements",
+        {},
+        "ADVISORY",
+    )
+    assert gate_adv == "ADVISORY"
+
+    assert "SubmittalReadinessBoard" in uc7_a2ui.LG_CUSTOM_COMPONENT_NAMES
+    assert "BsrCollabRequestComposer" in uc7_a2ui.LG_CUSTOM_COMPONENT_NAMES
+    assert len(uc7_a2ui.LG_CUSTOM_COMPONENT_NAMES) == 17
+
+    items, _ = repo.search_lg_products({}, limit=3)
+    sub_msgs = uc7_a2ui.build_submittal_readiness_surface(items, {"active_project_id": "PRJ-1"})
+    ok_sub, err_sub = uc7_a2ui.validate_a2ui_v1_messages(sub_msgs)
+    assert ok_sub, err_sub
+
+    comp_msgs = uc7_a2ui.build_bsr_collab_composer_surface(items, {"active_project_id": "PRJ-1", "quote_revision_id": "REV-1"}, "Need COI and Price Lock")
+    ok_comp, err_comp = uc7_a2ui.validate_a2ui_v1_messages(comp_msgs)
+    assert ok_comp, err_comp
+
+
+def test_partner_db_four_worker_concurrent_boot(tmp_path):
+    """Simulate Gunicorn 4-worker simultaneous cold startup hitting a brand-new partner_ops.db."""
+    repo_root = Path(__file__).resolve().parent.parent
+    sync_mod = importlib.import_module("scripts.sync_skulytics_sqlite")
+    sk_db = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(sk_db)
+    partner_db_path = tmp_path / "partner_ops.db"
+
+    worker_script = f"""
+import sys
+sys.path.insert(0, {str(repo_root)!r})
+import tests.test_uc7_a2ui as base_tests
+base_tests._install_stubs()
+import server.uc7_a2ui as uc7_a2ui
+from server.uc7_partner import partner_db, pricing_provider
+
+repo = uc7_a2ui.CatalogRepository({str(sk_db)!r})
+partner_db.init_partner_db({str(partner_db_path)!r})
+res = partner_db.seed_demo_data(
+    {str(partner_db_path)!r},
+    repo,
+    pricing_provider.ReferenceBandPricingProvider(),
+    pricing_provider.build_mandatory_accessories,
+    force_reset=False,
+)
+assert res["accounts"] == 3, res
+"""
+    procs = [
+        subprocess.Popen(
+            [sys.executable, "-c", worker_script],
+            cwd=str(repo_root),
+            stdout=subprocess.PIPE,
+            stderr=subprocess.PIPE,
+            text=True,
+        )
+        for _ in range(4)
+    ]
+
+    outputs = [p.communicate(timeout=30) for p in procs]
+    for idx, (proc, (out, err)) in enumerate(zip(procs, outputs)):
+        assert proc.returncode == 0, f"Worker {idx} failed rc={proc.returncode}\nstdout={out}\nstderr={err}"
+
+    conn = sqlite3.connect(str(partner_db_path))
+    try:
+        counts = {
+            tbl: conn.execute(f"SELECT COUNT(*) FROM {tbl}").fetchone()[0]
+            for tbl in ("partner_accounts", "partner_projects", "project_quote_revisions", "bsr_collab_requests")
+        }
+    finally:
+        conn.close()
+
+    assert counts == {
+        "partner_accounts": 3,
+        "partner_projects": 9,
+        "project_quote_revisions": 9,
+        "bsr_collab_requests": 6,
+    }

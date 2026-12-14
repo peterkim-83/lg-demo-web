@@ -87,6 +87,7 @@ LG_CUSTOM_COMPONENT_NAMES = frozenset({
     "ProductCard", "ComparisonMatrix", "InteractivePromptGrid",
     "CrosswalkSplitCard", "ClearanceFitDiagram", "TcoBarChart", "ComplianceCallout",
     "UnitMixSuiteMatrix", "RfpSubstitutionBoard", "TradeoffParetoExplorer", "SuiteElevationBoard",
+    "SubmittalReadinessBoard", "BsrCollabRequestComposer",
 })
 
 ALL_COMPONENT_NAMES = BASIC_COMPONENT_NAMES | LG_CUSTOM_COMPONENT_NAMES
@@ -708,6 +709,33 @@ def load_uc7_config() -> dict[str, Any]:
     else:
         persist_live = True
 
+    partner_sqlite_path = _clean_str(
+        os.environ.get("UC7_PARTNER_SQLITE_PATH") or raw_cfg.get("partnerSqlitePath")
+    ) or str(Path(sqlite_path).parent / "partner_ops.db")
+
+    def _parse_email_list(env_key: str, cfg_key: str) -> list[str]:
+        raw_env = _clean_str(os.environ.get(env_key))
+        if raw_env:
+            raw_list = [p for p in raw_env.split(",")]
+        elif isinstance(raw_cfg.get(cfg_key), list):
+            raw_list = list(raw_cfg[cfg_key])
+        else:
+            raw_list = []
+        return [_clean_str(item).lower() for item in raw_list if _clean_str(item)]
+
+    demo_partner_emails = _parse_email_list("UC7_DEMO_PARTNER_EMAILS", "demoPartnerEmails")
+    demo_admin_emails = _parse_email_list("UC7_DEMO_ADMIN_EMAILS", "demoAdminEmails")
+
+    env_sim = _clean_str(os.environ.get("UC7_ENABLE_DEMO_BSR_SIMULATOR")).lower()
+    if env_sim in ("1", "true", "yes"):
+        enable_demo_bsr_sim = True
+    elif env_sim in ("0", "false", "no"):
+        enable_demo_bsr_sim = False
+    elif raw_cfg.get("enableDemoBsrSimulator") is not None:
+        enable_demo_bsr_sim = bool(raw_cfg["enableDemoBsrSimulator"])
+    else:
+        enable_demo_bsr_sim = False
+
     return {
         "llm": {
             "provider": _clean_str(llm_raw.get("provider")) or "azure_openai_responses",
@@ -731,6 +759,10 @@ def load_uc7_config() -> dict[str, Any]:
             "persistLiveLookups": persist_live,
         },
         "sqlitePath": sqlite_path,
+        "partnerSqlitePath": partner_sqlite_path,
+        "demoPartnerEmails": demo_partner_emails,
+        "demoAdminEmails": demo_admin_emails,
+        "enableDemoBsrSimulator": enable_demo_bsr_sim,
         "serviceApiKey": service_api_key,
         "streamTokenSecret": stream_token_secret,
         "streamTokenTtlSeconds": stream_token_ttl,
@@ -7031,6 +7063,7 @@ async def call_decision_systemone(
                 "active_counts_by_category": facets.get("by_category") or {},
             },
             "session_stage": session_state.get("stage", "discover"),
+            "workspace_context": session_state.get("workspaceContext") or {},
             "active_slots": session_state.get("activeSlots") or {},
             "candidate_skus": (session_state.get("candidateSkus") or [])[:5],
             "recent_turns": recent_turns,
@@ -9086,6 +9119,7 @@ class Uc7TurnRequest(BaseModel):
     reasoning_effort: str = Field(default="low", max_length=24)
     stream: bool = True
     crm_context: dict[str, Any] | None = None
+    workspace_context: dict[str, Any] | None = None
     preferred_template: str | None = Field(default=None, max_length=48)
 
 
@@ -9868,6 +9902,8 @@ async def _prepare_nl_context(
         criteria, diag, competitor, decision_trace, slot_patch,
         user_message=user_message, preferred_template=pref_tpl,
     )
+    ws_ctx = session_state.get("workspaceContext") if isinstance(session_state.get("workspaceContext"), dict) else {}
+    domain_gate, collab_sub_intent = _resolve_workspace_domain_gate(ws_ctx, user_message, criteria, turn_mode)
     clarifying_question = (slot_patch or {}).get("clarifying_question") or ""
     blueprint = _resolve_ui_blueprint(
         criteria, diag, competitor, decision_trace, user_message,
@@ -9960,6 +9996,9 @@ async def _prepare_nl_context(
         "diag": diag,
         "category_pool": category_pool,
         "turn_mode": turn_mode,
+        "domain_gate": domain_gate,
+        "collab_sub_intent": collab_sub_intent,
+        "workspace_context": ws_ctx,
         "next_axis": next_axis,
         "blueprint": blueprint,
         "timings_ms": timings_ms,
@@ -9967,6 +10006,173 @@ async def _prepare_nl_context(
         "clarifying_question": clarifying_question,
         "requested_sku_verified": requested_sku_verified,
     }
+
+
+_SUBMITTAL_GATE_RE = re.compile(
+    r"\b(?:submittals?|gap\s+audit|spec\s*binder|baba\s+attestation|cut\s*sheet\s+packet)\b",
+    re.IGNORECASE,
+)
+_BSR_COLLAB_GATE_RE = re.compile(
+    r"\b(?:bsr\s+(?:request|review|sign[- ]?off|confirm)|price\s+lock|spa\s+request|coi\b|certificate\s+of\s+insurance|display\s+allowance|punch[- ]?list|eol\s+succession)\b",
+    re.IGNORECASE,
+)
+
+
+def _resolve_workspace_domain_gate(
+    workspace_context: dict[str, str],
+    user_message: str,
+    criteria: dict[str, Any],
+    turn_mode: str,
+) -> tuple[str, str]:
+    """2-stage domain routing gate preventing Decision-1 confusion between Spec/Quote and Partner Collab."""
+    if turn_mode == "ADVISORY":
+        return "ADVISORY", "advisory"
+    active_tab = _clean_str((workspace_context or {}).get("active_tab")).lower()
+    if active_tab == "submittals" or _SUBMITTAL_GATE_RE.search(user_message or ""):
+        return "COLLAB_REQUEST", "submittal"
+    if active_tab == "bsr_requests" or _BSR_COLLAB_GATE_RE.search(user_message or ""):
+        return "COLLAB_REQUEST", "bsr_request"
+    return "SPEC_QUOTE", ""
+
+
+def build_submittal_readiness_surface(
+    products: list[dict[str, Any]],
+    workspace_context: dict[str, str] | None = None,
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Deterministic A2UI v1.0 surface for SubmittalReadinessBoard grounded in skulytics.db."""
+    top = products[:5]
+    audited_items: list[dict[str, Any]] = []
+    attached = 0
+    total = 0
+    for p in top:
+        docs = p.get("documents") if isinstance(p.get("documents"), list) else []
+        certs = p.get("certifications") if isinstance(p.get("certifications"), list) else []
+        cert_txt = " ".join(str(c.get("name") if isinstance(c, dict) else c) for c in certs).lower()
+        has_doc = any(isinstance(d, dict) and d.get("url") for d in docs)
+        has_clr = bool(p.get("clearance_text") or (p.get("width_in") and p.get("depth_in")))
+        has_ada = bool(p.get("ada_compliant")) or ("ada" in cert_txt)
+        has_baba = "baba" in cert_txt or "buy america" in cert_txt
+        checks = [
+            {"key": "spec_sheet_doc", "label": "Spec Sheet / Manual", "attached": has_doc, "status": "Attached" if has_doc else "Missing → BSR Verification Required"},
+            {"key": "clearance_dimensions", "label": "Clearance & Cutout", "attached": has_clr, "status": "Attached" if has_clr else "Missing → BSR Verification Required"},
+            {"key": "ada_compliance", "label": "ADA Compliance", "attached": has_ada, "status": "Attached" if has_ada else "Missing → BSR Verification Required"},
+            {"key": "baba_origin", "label": "BABA Origin", "attached": has_baba, "status": "Attached" if has_baba else "Missing → BSR Verification Required"},
+        ]
+        for chk in checks:
+            total += 1
+            if chk["attached"]:
+                attached += 1
+        audited_items.append({
+            "sku": p.get("sku"),
+            "name": p.get("name"),
+            "category": p.get("category"),
+            "docUrl": docs[0].get("url") if has_doc else "",
+            "checks": checks,
+        })
+    readiness = round((attached / total) * 100.0, 1) if total else 0.0
+    proj_id = _clean_str((workspace_context or {}).get("active_project_id")) or "ACTIVE-PROJECT"
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdrBlock", "submittalBoard"]},
+                    {
+                        "id": "hdrBlock",
+                        "component": "SectionHeader",
+                        "eyebrow": "PARTNER SUBMITTAL GAP AUDIT · SKULYTICS.DB",
+                        "title": f"Submittal Readiness Audit ({len(audited_items)} SKUs)",
+                        "subtitle": f"Project {proj_id} · Grounded specs, clearance diagrams, and BSR verification gaps.",
+                        "badge": f"{readiness}% Attached",
+                        "badgeTone": "emerald" if readiness >= 75 else "amber",
+                    },
+                    {
+                        "id": "submittalBoard",
+                        "component": "SubmittalReadinessBoard",
+                        "title": "GC / Architect Submittal Package Readiness",
+                        "projectId": proj_id,
+                        "overallReadinessPct": readiness,
+                        "attachedCount": attached,
+                        "missingCount": max(0, total - attached),
+                        "items": audited_items,
+                        "actions": [
+                            {"label": "Export Submittal Binder", "variant": "primary", "actionName": "export_submittal_binder", "context": {"projectId": proj_id}},
+                            {"label": "Request BSR Tech Sign-Off", "variant": "default", "actionName": "draft_tech_request", "context": {"projectId": proj_id, "requestType": "TECH"}},
+                        ],
+                    },
+                ],
+            },
+        },
+    ]
+
+
+def build_bsr_collab_composer_surface(
+    products: list[dict[str, Any]],
+    workspace_context: dict[str, str] | None = None,
+    user_message: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Deterministic A2UI v1.0 surface for BsrCollabRequestComposer."""
+    msg_lower = (user_message or "").lower()
+    req_type = (
+        "COI" if "coi" in msg_lower or "insurance" in msg_lower
+        else "DISP" if "display" in msg_lower or "model suite" in msg_lower or "punch" in msg_lower
+        else "EOL" if "eol" in msg_lower or "substitute" in msg_lower or "eta" in msg_lower
+        else "TECH" if "208v" in msg_lower or "ada" in msg_lower or "baba" in msg_lower
+        else "SPA"
+    )
+    proj_id = _clean_str((workspace_context or {}).get("active_project_id")) or "ACTIVE-PROJECT"
+    rev_id = _clean_str((workspace_context or {}).get("quote_revision_id")) or "REV-DRAFT-1"
+    line_items = [
+        {
+            "sku": p.get("sku"),
+            "name": p.get("name"),
+            "qty": 10,
+            "unitMsrpUsd": round(float(p.get("effective_price_usd") or p.get("msrp_usd") or 0.0), 2),
+        }
+        for p in products[:4]
+    ]
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": surface_id,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdrBlock", "collabComposer"]},
+                    {
+                        "id": "hdrBlock",
+                        "component": "SectionHeader",
+                        "eyebrow": "HUMAN-IN-THE-LOOP · BSR COLLABORATION",
+                        "title": f"BSR Collaboration Request Composer ([UC7-{req_type}])",
+                        "subtitle": f"Project {proj_id} · Freeze revision {rev_id} and route to assigned LG BSR.",
+                        "badge": f"UC7-{req_type}",
+                        "badgeTone": "indigo",
+                    },
+                    {
+                        "id": "collabComposer",
+                        "component": "BsrCollabRequestComposer",
+                        "title": "Structured BSR Collaboration Request",
+                        "projectId": proj_id,
+                        "quoteRevisionId": rev_id,
+                        "selectedRequestType": req_type,
+                        "pricingBadge": "Reference Budget Estimate (Non-Binding)",
+                        "deliveryTier": "standard",
+                        "accessoriesNote": "Mandatory install kits listed at $0 / TBD (BSR Quote Verification Required)",
+                        "lineItems": line_items,
+                        "summaryDraft": (user_message or f"{req_type} review request for {len(line_items)} LG models")[:160],
+                        "actions": [
+                            {"label": "Open BSR Requests Tab", "variant": "primary", "actionName": "submit_bsr_request", "context": {"projectId": proj_id, "requestType": req_type}},
+                            {"label": "Find EOL Substitutes", "variant": "default", "actionName": "open_eol_substitutes", "context": {"sku": line_items[0]["sku"] if line_items else ""}},
+                        ],
+                    },
+                ],
+            },
+        },
+    ]
 
 
 def _record_history(session_state: dict[str, Any], user_message: str, stage: str, reply: str) -> None:
@@ -10038,6 +10244,33 @@ def _finalize_nl_turn(
     decision_trace = nl_ctx.get("decision_trace")
     clarifying_question = nl_ctx.get("clarifying_question") or ""
     user_message = nl_ctx["user_message"]
+
+    if nl_ctx.get("domain_gate") == "COLLAB_REQUEST":
+        sub_intent = nl_ctx.get("collab_sub_intent") or "bsr_request"
+        ws_ctx = nl_ctx.get("workspace_context") or {}
+        if sub_intent == "submittal":
+            reply_txt = "Generated Submittal Readiness Gap Audit grounded in skulytics.db. Missing items can be routed directly as a [UC7-TECH] BSR sign-off request."
+            msgs = build_submittal_readiness_surface(items, workspace_context=ws_ctx)
+            surface_type = "Submittal Audit"
+        else:
+            reply_txt = "Prepared structured BSR collaboration composer with frozen revision reference and $0 / TBD installation kit checklist."
+            msgs = build_bsr_collab_composer_surface(items, workspace_context=ws_ctx, user_message=user_message)
+            surface_type = "BSR Collaboration"
+        session_state["stage"] = "discover"
+        _record_history(session_state, user_message, "discover", reply_txt)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": surface_type,
+            "domain_gate": "COLLAB_REQUEST",
+            "workspace_context": ws_ctx,
+            "data_source": "SQLite Partner Collab Engine",
+            "fast_path": True,
+            "decision_trace": decision_trace,
+            "reply": reply_txt,
+            "a2ui_messages": msgs,
+        }
 
     if turn_mode == "OUT_OF_SCOPE":
         reply_txt = (
@@ -10300,17 +10533,40 @@ def _sanitize_crm_context(raw: Any) -> dict[str, str]:
     return cleaned
 
 
+def _sanitize_workspace_context(raw: Any) -> dict[str, str]:
+    """Keep only navigation/workspace context from client; never accept pricing/tax/credit fields."""
+    if not isinstance(raw, dict):
+        return {}
+    allowed_keys = (
+        "active_tab",
+        "active_project_id",
+        "quote_revision_id",
+        "portal_role",
+    )
+    cleaned: dict[str, str] = {}
+    for key in allowed_keys:
+        val = _clean_str(raw.get(key))
+        if val:
+            cleaned[key] = val[:64]
+    return cleaned
+
+
 def _load_or_init_session(req: Uc7TurnRequest, sqlite_path: str) -> tuple[str, dict[str, Any]]:
     session_id = _clean_str(req.session_id) or f"uc7_{uuid.uuid4().hex[:12]}"
     session_state = _SESSION_STORE.get(session_id, sqlite_path=sqlite_path) or _new_session_state()
     crm_ctx = _sanitize_crm_context(req.crm_context)
     if crm_ctx:
         session_state["crmContext"] = crm_ctx
+    ws_ctx = _sanitize_workspace_context(req.workspace_context)
+    if ws_ctx:
+        session_state["workspaceContext"] = ws_ctx
     return session_id, session_state
 
 
 def _is_deterministic_turn(nl_ctx: dict[str, Any]) -> bool:
     """Return True when the turn belongs to a deterministic workflow surface (skipping gpt-6-luna)."""
+    if nl_ctx.get("domain_gate") == "COLLAB_REQUEST":
+        return True
     if nl_ctx.get("turn_mode") in ("OUT_OF_SCOPE", "AMBIGUOUS", "RELAXED_TRADEOFF"):
         return True
     if not nl_ctx.get("requested_sku_verified", True):
@@ -10820,12 +11076,14 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
 
         if _is_deterministic_turn(nl_ctx) or nl_ctx.get("turn_mode") == "NARROW_WITH_PREVIEW":
             result = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
-            surface_type = STAGE_SURFACE_TYPES.get(result["stage"], "Workspace")
+            surface_type = _clean_str(result.get("surfaceType")) or STAGE_SURFACE_TYPES.get(result["stage"], "Workspace")
             yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": f"Source: {result['data_source']}"})
             yield _sse_event("reply", {
                 "session_id": result["session_id"],
                 "stage": result["stage"],
                 "surfaceType": surface_type,
+                "domain_gate": result.get("domain_gate") or nl_ctx.get("domain_gate") or "SPEC_QUOTE",
+                "workspace_context": nl_ctx.get("workspace_context") or {},
                 "data_source": result["data_source"],
                 "fast_path": result.get("fast_path", True),
                 "decision_trace": result.get("decision_trace"),
@@ -11094,3 +11352,27 @@ async def uc7_delete_session(session_id: str, _user: dict = Depends(verify_uc7_c
     cfg = load_uc7_config()
     deleted = _SESSION_STORE.delete(_clean_str(session_id), sqlite_path=cfg["sqlitePath"])
     return JSONResponse({"deleted": deleted, "session_id": session_id}, status_code=200, headers=_NO_STORE_HEADERS)
+
+
+def _mount_partner_router() -> None:
+    partner_router_obj = None
+    if __package__:
+        try:
+            mod = __import__(f"{__package__}.uc7_partner.partner_router", fromlist=["partner_router"])
+            partner_router_obj = getattr(mod, "partner_router", None)
+        except ImportError:
+            partner_router_obj = None
+    if partner_router_obj is None:
+        for mod_path in ("server.uc7_partner.partner_router", "uc7.uc7_partner.partner_router", "uc7_partner.partner_router"):
+            try:
+                mod = __import__(mod_path, fromlist=["partner_router"])
+                partner_router_obj = getattr(mod, "partner_router", None)
+                if partner_router_obj is not None:
+                    break
+            except ImportError:
+                continue
+    if partner_router_obj is not None and hasattr(router, "include_router"):
+        router.include_router(partner_router_obj)
+
+
+_mount_partner_router()
