@@ -1151,13 +1151,15 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
       return {};
     }
   };
+  let tier1Stub = null;
   const shell = createUc7PartnerShell({
     headerEl: fakeHeader,
     paneEl: fakePane,
     canvasStageEl: fakeCanvas,
     streamBannerEl: fakeBanner,
     transport: fakeTransport,
-    portalRole: 'buyer'
+    portalRole: 'buyer',
+    getTier1PromoteIntent: () => tier1Stub
   });
   await shell.activate();
   assert.equal(shell.getActiveTab(), 'my_desk');
@@ -1175,6 +1177,12 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   assert.equal(fakePane.hidden, true);
   assert.equal(fakeCanvas.hidden, false);
   assert.equal(fakeBanner.hidden, false);
+
+  // When already on a2ui_canvas and Tier 1 SKUs arrive mid-stream, Save Tier 1 button must appear immediately
+  tier1Stub = { selected_skus: [{ sku: 'LRFLC2706S', qty: 10 }, { sku: 'LRFLC2716S', qty: 10 }] };
+  shell.onA2uiTurnResult({ isPreserve: false });
+  assert.match(fakeHeader.innerHTML, /Save Tier 1 \(2 SKUs\) → Project/);
+
   shell.deactivate();
   assert.equal(fakeBanner.hidden, false);
 });

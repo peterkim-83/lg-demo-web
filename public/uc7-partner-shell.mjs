@@ -731,10 +731,10 @@ export function createUc7PartnerShell({
     if (activeTab !== 'a2ui_canvas') {
       lastViewBeforeA2ui = activeTab;
       activeTab = 'a2ui_canvas';
-      renderHeader();
       showStaticPane(false);
       startPollingIfNeeded();
     }
+    renderHeader();
   }
 
   async function activate() {

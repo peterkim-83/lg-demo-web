@@ -299,19 +299,46 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   function extractTier1PromoteIntent() {
     const skus = [];
     const seen = new Set();
+    const addSku = (rawSku, qty = 10) => {
+      const sku = String(rawSku || '').trim().toUpperCase();
+      if (!sku || sku === 'MULTI-SUITE-BOM' || seen.has(sku)) return;
+      seen.add(sku);
+      const parsedQty = Math.max(1, Math.min(2000, Number(qty) || 10));
+      skus.push({ sku, qty: parsedQty });
+    };
     for (const comp of state.latestComponentsMap.values()) {
-      const sku = String(comp?.sku || '').trim().toUpperCase();
-      if (sku && !seen.has(sku)) {
-        seen.add(sku);
-        skus.push({ sku, qty: 10 });
-      }
+      addSku(comp?.sku, comp?.qty || comp?.units || 10);
+      addSku(comp?.product?.sku, comp?.product?.qty || 10);
+      addSku(comp?.selectedProduct?.sku, comp?.selectedProduct?.qty || 10);
       if (Array.isArray(comp?.models)) {
         for (const m of comp.models) {
-          const ms = String(m?.sku || '').trim().toUpperCase();
-          if (ms && !seen.has(ms)) {
-            seen.add(ms);
-            skus.push({ sku: ms, qty: 10 });
+          addSku(m?.sku, m?.qty || 10);
+        }
+      }
+      if (Array.isArray(comp?.typologies)) {
+        for (const t of comp.typologies) {
+          const tUnits = Number(t?.units) || 10;
+          if (Array.isArray(t?.slots)) {
+            for (const s of t.slots) {
+              addSku(s?.sku || s?.product?.sku, tUnits);
+            }
           }
+        }
+      }
+      if (Array.isArray(comp?.rows)) {
+        const projUnits = Number(comp?.projectUnits) || 10;
+        for (const r of comp.rows) {
+          addSku(r?.lgMatch?.sku || r?.lgSku, r?.qty || projUnits);
+        }
+      }
+      if (Array.isArray(comp?.appliances)) {
+        for (const a of comp.appliances) {
+          addSku(a?.sku || a?.product?.sku, a?.qty || 10);
+        }
+      }
+      if (Array.isArray(comp?.points)) {
+        for (const p of comp.points.slice(0, 6)) {
+          addSku(p?.sku, 10);
         }
       }
     }
