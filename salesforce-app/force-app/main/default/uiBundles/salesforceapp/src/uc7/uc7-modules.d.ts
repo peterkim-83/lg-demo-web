@@ -54,7 +54,7 @@ declare module '@/uc7/uc7-a2ui-presets.mjs' {
   }
   export const UC7_SURFACE_ID: string;
   export const UC7_PRESET_PROMPTS: Uc7PresetPrompt[];
-  export function buildUc7ConciergeSurface(surfaceId?: string): Record<string, unknown>[];
+  export function buildUc7ConciergeSurface(surfaceId?: string, stats?: Record<string, unknown> | null): Record<string, unknown>[];
   export function createUc7LocalEngine(): Uc7LocalEngine;
   export function parseUc7SseBuffer(buffer: string, onEvent: (ev: Uc7SseEvent) => void): string;
   export function createUc7LiveClient(opts: {

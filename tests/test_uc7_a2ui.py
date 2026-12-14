@@ -3516,4 +3516,19 @@ def test_luxury_rfp_ve_flagship_sorting_tier_matching_and_spa_discount(tmp_path)
         assert row["lgMatch"]["netPriceUsd"] == row["lgMatch"]["listPriceUsd"]
         assert any("0% Auto / Sales Rep SPA" in v["text"] for v in row["verdicts"])
 
+    # 4. summary_counts returns enriched live catalog metadata without stale hardcoded numbers
+    counts = repo.summary_counts()
+    assert counts["lg_products"] >= 2
+    assert counts["lg_active"] >= 2
+    assert counts["competitor_refs"] >= 5
+    assert counts["competitor_brands"] >= 3
+    assert isinstance(counts["by_category"], dict)
+    facets = repo.probe_facets(repo._connect(), {})
+    concierge_json = json.dumps(uc7.build_concierge_surface(facets, counts=counts))
+    assert "332" not in concierge_json and "195" not in concierge_json
+    assert f'{counts["competitor_brands"]} Brands' in concierge_json
+    oos_json = json.dumps(uc7.build_out_of_scope_surface("TV signage", facets, counts=counts))
+    assert "139 SKUs" not in oos_json
+    assert f'{counts["competitor_refs"]} SKUs' in oos_json
+
 

@@ -2027,17 +2027,83 @@ class CatalogRepository:
             pool = [dict(x) for x in self._builtin_lg]
         return self._score_relaxed_candidates(pool, criteria)[:limit]
 
-    def summary_counts(self) -> dict[str, int]:
+    def summary_counts(self) -> dict[str, Any]:
         conn = self._connect()
         if conn is not None:
             try:
-                lg_cnt = conn.execute("SELECT COUNT(*) FROM lg_products").fetchone()[0]
-                comp_cnt = conn.execute("SELECT COUNT(*) FROM competitor_refs").fetchone()[0]
+                lg_cnt = int(conn.execute("SELECT COUNT(*) FROM lg_products").fetchone()[0])
+                comp_cnt = int(conn.execute("SELECT COUNT(*) FROM competitor_refs").fetchone()[0])
                 if lg_cnt > 0:
-                    return {"lg_products": int(lg_cnt), "competitor_refs": int(comp_cnt)}
+                    cols = self._table_columns(conn, "lg_products")
+                    role_sql = "COALESCE(item_role, 'APPLIANCE') = 'APPLIANCE'" if "item_role" in cols else "1=1"
+                    lg_active = int(
+                        conn.execute(
+                            f"SELECT COUNT(*) FROM lg_products WHERE LOWER(COALESCE(status, 'Active')) = 'active' AND {role_sql}"
+                        ).fetchone()[0]
+                    )
+                    comp_brands = int(
+                        conn.execute(
+                            "SELECT COUNT(DISTINCT brand_name) FROM competitor_refs WHERE brand_name IS NOT NULL AND TRIM(brand_name) != ''"
+                        ).fetchone()[0]
+                    )
+                    by_cat_rows = conn.execute(
+                        f"SELECT category, COUNT(*) FROM lg_products WHERE LOWER(COALESCE(status, 'Active')) = 'active' AND {role_sql} AND category IS NOT NULL GROUP BY category"
+                    ).fetchall()
+                    by_category = {str(r[0]): int(r[1]) for r in by_cat_rows}
+                    ventless_cnt = 0
+                    induction_cnt = 0
+                    quiet_42_cnt = 0
+                    if "venting_type" in cols:
+                        ventless_cnt = int(
+                            conn.execute(
+                                f"SELECT COUNT(*) FROM lg_products WHERE LOWER(COALESCE(status, 'Active')) = 'active' AND {role_sql} AND LOWER(COALESCE(venting_type, '')) LIKE '%ventless%'"
+                            ).fetchone()[0]
+                        )
+                    if "fuel_type" in cols:
+                        induction_cnt = int(
+                            conn.execute(
+                                f"SELECT COUNT(*) FROM lg_products WHERE LOWER(COALESCE(status, 'Active')) = 'active' AND {role_sql} AND LOWER(COALESCE(fuel_type, '')) LIKE '%induction%'"
+                            ).fetchone()[0]
+                        )
+                    if "noise_dba" in cols:
+                        quiet_42_cnt = int(
+                            conn.execute(
+                                f"SELECT COUNT(*) FROM lg_products WHERE LOWER(COALESCE(status, 'Active')) = 'active' AND {role_sql} AND noise_dba IS NOT NULL AND noise_dba <= 42.0"
+                            ).fetchone()[0]
+                        )
+                    return {
+                        "lg_products": lg_cnt,
+                        "lg_active": lg_active,
+                        "competitor_refs": comp_cnt,
+                        "competitor_brands": comp_brands,
+                        "by_category": by_category,
+                        "ventless_count": ventless_cnt,
+                        "induction_count": induction_cnt,
+                        "quiet_42_count": quiet_42_cnt,
+                    }
             finally:
                 conn.close()
-        return {"lg_products": len(self._builtin_lg), "competitor_refs": len(self._builtin_comp)}
+        active_builtin = [p for p in self._builtin_lg if str(p.get("status") or "Active").lower() == "active"]
+        by_cat: dict[str, int] = {}
+        for p in active_builtin:
+            c = str(p.get("category") or "")
+            if c:
+                by_cat[c] = by_cat.get(c, 0) + 1
+        comp_brands_builtin = {
+            str(c.get("brand_name") or "").strip()
+            for c in self._builtin_comp.values()
+            if isinstance(c, dict) and c.get("brand_name")
+        }
+        return {
+            "lg_products": len(self._builtin_lg),
+            "lg_active": len(active_builtin),
+            "competitor_refs": len(self._builtin_comp),
+            "competitor_brands": len(comp_brands_builtin),
+            "by_category": by_cat,
+            "ventless_count": sum(1 for p in active_builtin if "ventless" in str(p.get("venting_type") or "").lower()),
+            "induction_count": sum(1 for p in active_builtin if "induction" in str(p.get("fuel_type") or "").lower()),
+            "quiet_42_count": sum(1 for p in active_builtin if p.get("noise_dba") is not None and float(p["noise_dba"]) <= 42.0),
+        }
 
 
 def _parse_budget_usd(text: str, units: int, units_explicit: bool) -> float | None:
@@ -4419,11 +4485,19 @@ def build_tradeoff_surface(
 def build_out_of_scope_surface(
     user_message: str,
     facets: dict[str, Any],
+    counts: dict[str, Any] | None = None,
     surface_id: str = DEFAULT_SURFACE_ID,
 ) -> list[dict[str, Any]]:
     """Build honest Catalog Scope recovery surface when buyer asks for unsupported product lines (TV, HVAC, etc.)."""
     by_cat = facets.get("by_category") or {}
-    total_cat = int(facets.get("total_catalog") or 0)
+    total_cat = int(facets.get("total_catalog") or (counts or {}).get("lg_active") or 0)
+    comp_total = int((counts or {}).get("competitor_refs") or 0)
+    comp_brands = int((counts or {}).get("competitor_brands") or 0)
+    comp_caption = (
+        "GE · Bosch · Whirlpool · Thermador · Sub-Zero · Miele · Wolf"
+        if comp_brands > 7
+        else "GE · Samsung · Bosch · Whirlpool · KitchenAid"
+    )
     components = [
         {"id": "root", "component": "Column", "children": ["oosHdr", "oosKpis", "oosTiles"]},
         {
@@ -4440,7 +4514,12 @@ def build_out_of_scope_surface(
             "component": "KpiStrip",
             "items": [
                 {"label": "Verified Active LG", "value": f"{total_cat}", "delta": "4 Categories", "tone": "positive", "caption": "Cooking · Laundry · Fridge · Dish"},
-                {"label": "Competitor Crosswalk", "value": "139 SKUs", "delta": "7 Brands", "caption": "GE · Samsung · Bosch · Whirlpool · KitchenAid"},
+                {
+                    "label": "Competitor Crosswalk",
+                    "value": f"{comp_total} SKUs" if comp_total > 0 else "Verified Refs",
+                    "delta": f"{comp_brands} Brands" if comp_brands > 0 else "Multi-Brand",
+                    "caption": comp_caption,
+                },
                 {"label": "Not Covered Here", "value": "TV / HVAC", "caption": "Displays, PTAC/VRF, small countertop excluded"},
             ],
         },
@@ -4485,17 +4564,23 @@ def build_out_of_scope_surface(
 
 def build_concierge_surface(
     facets: dict[str, Any],
-    counts: dict[str, int] | None = None,
+    counts: dict[str, Any] | None = None,
     surface_id: str = DEFAULT_SURFACE_ID,
 ) -> list[dict[str, Any]]:
     """Build live SQLite-backed Concierge landing surface (initial & Reset Workspace target)."""
-    by_cat = facets.get("by_category") or {}
+    by_cat = facets.get("by_category") or (counts or {}).get("by_category") or {}
     total_lg = int((counts or {}).get("lg_products") or facets.get("total_catalog") or 0)
-    total_active = int(facets.get("total_catalog") or total_lg)
+    total_active = int((counts or {}).get("lg_active") or facets.get("total_catalog") or total_lg)
     total_comp = int((counts or {}).get("competitor_refs") or 0)
-    ventless_cnt = int(facets.get("ventless_count") or 0)
-    ind_cnt = int(facets.get("induction_count") or 0)
-    quiet_cnt = int(facets.get("quiet_42_count") or 0)
+    comp_brands = int((counts or {}).get("competitor_brands") or 0)
+    comp_caption = (
+        "GE · Bosch · Whirlpool · Thermador · Sub-Zero · Miele · Wolf"
+        if comp_brands > 7
+        else "GE · Samsung · Bosch · Whirlpool · KitchenAid"
+    )
+    ventless_cnt = int(facets.get("ventless_count") or (counts or {}).get("ventless_count") or 0)
+    ind_cnt = int(facets.get("induction_count") or (counts or {}).get("induction_count") or 0)
+    quiet_cnt = int(facets.get("quiet_42_count") or (counts or {}).get("quiet_42_count") or 0)
 
     components: list[dict[str, Any]] = [
         {"id": "root", "component": "Column", "children": ["concHdr", "concKpi", "concPrompts"]},
@@ -4522,9 +4607,9 @@ def build_concierge_surface(
                 {
                     "label": "Competitor Crosswalk",
                     "value": f"{total_comp} SKUs",
-                    "delta": "7 Brands",
+                    "delta": f"{comp_brands} Brands" if comp_brands > 0 else "Multi-Brand",
                     "tone": "positive",
-                    "caption": "GE · Samsung · Bosch · Whirlpool · KitchenAid",
+                    "caption": comp_caption,
                 },
                 {
                     "label": "MEP & Acoustic Specs",
@@ -6363,7 +6448,7 @@ def build_blueprint_scaffold_surface(
             "items": [
                 {"label": "Blueprint", "value": surface_type, "delta": "Decision-1", "tone": "accent", "caption": "Locked in Phase 1A"},
                 {"label": "Target Line", "value": category or "Multi-Category", "delta": "Scoped", "tone": "neutral", "caption": "Slot extraction active"},
-                {"label": "Visual Module", "value": widget_labels.get(widget, widget), "delta": "Hydrating", "tone": "positive", "caption": "332 LG + 195 Comp SKUs"},
+                {"label": "Visual Module", "value": widget_labels.get(widget, widget), "delta": "Hydrating", "tone": "positive", "caption": "Verified LG & Competitor Catalog"},
             ],
         },
     ]
@@ -8605,9 +8690,10 @@ def _build_fallback_advisory_response(
             mep.append("ada_type_a")
 
     if not notes:
-        total_lg = sum(int(v or 0) for v in by_cat.values()) or 332
+        total_lg = sum(int(v or 0) for v in by_cat.values())
+        catalog_phrase = f"LG's {total_lg} verified active commercial models" if total_lg > 0 else "LG's verified North America commercial catalog"
         notes.append(
-            f"Across LG's {total_lg} verified North America commercial models (Refrigeration, Cooking, Laundry, Dishwashers), we can align your spec to regional electrification codes, 208/240V MEP risers, and fleet discounts up to 20%."
+            f"Across {catalog_phrase} (Refrigeration, Cooking, Laundry, Dishwashers), we can align your spec to regional electrification codes, 208/240V MEP risers, and fleet discounts up to 20%."
         )
 
     if has_suite:
@@ -10840,7 +10926,7 @@ def _finalize_nl_turn(
             "fast_path": True,
             "decision_trace": decision_trace,
             "reply": reply_txt,
-            "a2ui_messages": build_out_of_scope_surface(user_message, facets),
+            "a2ui_messages": build_out_of_scope_surface(user_message, facets, counts=CatalogRepository(sqlite_path).summary_counts()),
         }
 
     if llm_messages is not None:

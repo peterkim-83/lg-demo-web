@@ -13,7 +13,13 @@ export interface Uc7ProxyHealth {
   slotModel?: string;
   counts?: {
     lg_products?: number;
+    lg_active?: number;
     competitor_refs?: number;
+    competitor_brands?: number;
+    by_category?: Record<string, number>;
+    ventless_count?: number;
+    induction_count?: number;
+    quiet_42_count?: number;
   };
   salesforceUser?: string;
   namedCredential?: string;

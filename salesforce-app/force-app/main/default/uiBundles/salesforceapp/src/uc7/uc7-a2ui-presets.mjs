@@ -1558,7 +1558,31 @@ function buildActiveSlotBadges(slots = {}) {
   return badges;
 }
 
-export function buildUc7ConciergeSurface(surfaceId = UC7_SURFACE_ID) {
+export function buildUc7ConciergeSurface(surfaceId = UC7_SURFACE_ID, stats = null) {
+  const facets = probeLocalFacets({});
+  const byCat = (stats?.by_category && typeof stats.by_category === 'object') ? stats.by_category : (facets.byCategory || {});
+  const compList = Object.values(UC7_COMPETITOR_REFS);
+  const localBrandSet = new Set(compList.map((c) => String(c.brand_name || '').trim()).filter(Boolean));
+  const localBrandList = Array.from(localBrandSet);
+
+  const isLiveStats = Boolean(stats && stats.mode === 'live' && Number(stats.lg_products) > 0);
+  const lgTotal = isLiveStats ? Number(stats.lg_products) : facets.totalCatalog;
+  const lgActive = isLiveStats ? Number(stats.lg_active || lgTotal) : facets.totalActive;
+  const compTotal = isLiveStats && Number(stats.competitor_refs) >= 0 ? Number(stats.competitor_refs) : compList.length;
+  const compBrands = isLiveStats && Number(stats.competitor_brands) > 0 ? Number(stats.competitor_brands) : localBrandList.length;
+  const ventlessCnt = isLiveStats && stats.ventless_count != null ? Number(stats.ventless_count) : facets.ventlessCount;
+  const indCnt = isLiveStats && stats.induction_count != null ? Number(stats.induction_count) : facets.inductionCount;
+  const quietCnt = isLiveStats && stats.quiet_42_count != null ? Number(stats.quiet_42_count) : facets.quiet42Count;
+
+  const badgeText = isLiveStats
+    ? `${lgTotal} LG · ${compTotal} Comp SKUs`
+    : `Offline Preview · ${lgTotal} LG · ${compTotal} Comp`;
+  const lgLabel = isLiveStats ? 'Verified LG Catalog' : 'Curated Offline Preview';
+  const lgDelta = isLiveStats ? `${lgActive} Active` : 'Local Preset';
+  const compCaption = isLiveStats && compBrands > 7
+    ? 'GE · Bosch · Whirlpool · Thermador · Sub-Zero · Miele · Wolf'
+    : localBrandList.slice(0, 5).join(' · ');
+
   const components = [
     { id: 'root', component: 'Column', children: ['concHdr', 'concKpi', 'concPrompts'] },
     {
@@ -1567,16 +1591,16 @@ export function buildUc7ConciergeSurface(surfaceId = UC7_SURFACE_ID) {
       eyebrow: 'LG North America Commercial Desk',
       title: 'Adaptive B2B Product & Engineering Workspace',
       subtitle: 'Start with a broad project scenario, an installation constraint, a competitor brand, or any natural-language request — the workspace guides and narrows dynamically.',
-      badge: '332 LG · 195 Comp SKUs',
-      badgeTone: 'indigo'
+      badge: badgeText,
+      badgeTone: isLiveStats ? 'indigo' : 'neutral'
     },
     {
       id: 'concKpi',
       component: 'KpiStrip',
       items: [
-        { label: 'Verified LG Catalog', value: '332 SKUs', delta: '261 Active', tone: 'neutral', caption: 'Cooking 86 · Laundry 99 · Fridge 55 · Dish 21' },
-        { label: 'Competitor Crosswalk', value: '195 SKUs', delta: '7 Brands', tone: 'positive', caption: 'GE · Samsung · Bosch · Whirlpool · KitchenAid' },
-        { label: 'MEP & Acoustic Specs', value: '17 Ventless', delta: '8 Ind · 6 <=42dBA', tone: 'accent', caption: 'Derived dBA, fuel, venting & 2026 ThinQ rebate' },
+        { label: lgLabel, value: `${lgTotal} SKUs`, delta: lgDelta, tone: 'neutral', caption: `Cooking ${byCat.Cooking || 0} · Laundry ${byCat['Washers & Dryers'] || 0} · Fridge ${byCat.Refrigeration || 0} · Dish ${byCat.Dishwashers || 0}` },
+        { label: 'Competitor Crosswalk', value: `${compTotal} SKUs`, delta: `${compBrands} Brands`, tone: 'positive', caption: compCaption },
+        { label: 'MEP & Acoustic Specs', value: `${ventlessCnt} Ventless`, delta: `${indCnt} Ind · ${quietCnt} <=42dBA`, tone: 'accent', caption: 'Derived dBA, fuel, venting & 2026 ThinQ rebate' },
         { label: 'Volume + Suite Tier', value: 'Up to 20%', delta: '18% Tier + 2% Suite', tone: 'positive', caption: 'Cross-category fleet BOM, freight & kWh/yr TCO' }
       ]
     },
@@ -1816,6 +1840,8 @@ export function buildUc7TradeoffSurface(products, slots = {}, relaxedFields = []
 
 export function buildUc7OutOfScopeSurface(userMessage = '', facets = probeLocalFacets(), surfaceId = UC7_SURFACE_ID) {
   const byCat = facets.byCategory || {};
+  const compList = Object.values(UC7_COMPETITOR_REFS);
+  const localBrandList = Array.from(new Set(compList.map((c) => String(c.brand_name || '').trim()).filter(Boolean)));
   const components = [
     { id: 'root', component: 'Column', children: ['oosHdr', 'oosKpis', 'oosTiles'] },
     {
@@ -1831,8 +1857,8 @@ export function buildUc7OutOfScopeSurface(userMessage = '', facets = probeLocalF
       id: 'oosKpis',
       component: 'KpiStrip',
       items: [
-        { label: 'Verified LG Catalog', value: `${facets.totalCatalog} SKUs`, delta: '4 Categories', tone: 'positive', caption: 'Cooking · Laundry · Fridge · Dish' },
-        { label: 'Competitor Crosswalk', value: '7 Brands', delta: '195 Refs', caption: 'GE · Samsung · Bosch · Whirlpool · KitchenAid' },
+        { label: 'Curated Offline Preview', value: `${facets.totalCatalog} SKUs`, delta: '4 Categories', tone: 'positive', caption: 'Cooking · Laundry · Fridge · Dish' },
+        { label: 'Competitor Crosswalk', value: `${localBrandList.length} Brands`, delta: `${compList.length} Refs`, caption: localBrandList.slice(0, 5).join(' · ') },
         { label: 'Not Covered Here', value: 'TV / HVAC', caption: 'Displays, PTAC/VRF, small countertop excluded' }
       ]
     },

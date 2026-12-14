@@ -306,8 +306,26 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     activeSurface: null,
     chatPinnedToBottom: true,
     turnValidationError: '',
-    suppressDeleteClear: false
+    suppressDeleteClear: false,
+    liveHealthCounts: null
   };
+
+  async function refreshLiveHealthCounts() {
+    try {
+      const resp = await fetch(`${String(apiBaseUrl || '').replace(/\/$/, '')}/uc7/a2ui/health`, {
+        method: 'GET',
+        headers: { Accept: 'application/json' },
+        cache: 'no-store'
+      });
+      if (!resp.ok) return null;
+      const payload = await resp.json();
+      if (payload && typeof payload.counts === 'object' && payload.counts) {
+        state.liveHealthCounts = payload.counts;
+        return payload.counts;
+      }
+    } catch (_) {}
+    return null;
+  }
 
   const localEngine = createUc7LocalEngine();
   const liveClient = createUc7LiveClient({
@@ -395,6 +413,14 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
 
   function syncPartnerShellState() {
     if (state.mode === 'live' && state.user) {
+      refreshLiveHealthCounts().then((counts) => {
+        if (state.mode === 'live' && counts && state.stage === 'concierge') {
+          renderConciergeHome({
+            clearChat: false,
+            statusText: `Connected to LG Partner Portal (${counts.lg_products} LG / ${counts.competitor_refs} Comp SKUs).`
+          });
+        }
+      });
       partnerShell.activate().catch((err) => {
         setStatus(`Partner Portal sync warning: ${err?.message || err}`, true);
       });
@@ -1213,14 +1239,26 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   dom.modePresetBtn?.addEventListener('click', () => {
     state.mode = 'preset';
     syncModeUi();
-    setStatus('Switched to Local Preset mode (no login required).');
+    if (state.stage === 'concierge') {
+      renderConciergeHome({ clearChat: false, statusText: 'Switched to Local Preset mode (no login required).' });
+    } else {
+      setStatus('Switched to Local Preset mode (no login required).');
+    }
   });
 
   dom.modeLiveBtn?.addEventListener('click', async () => {
     state.mode = 'live';
     syncModeUi();
     await ensureAuthClient();
-    setStatus('Connected to LG Partner Portal (Live Catalog).');
+    const counts = state.liveHealthCounts || await refreshLiveHealthCounts();
+    const liveStatus = counts && Number(counts.lg_products) > 0
+      ? `Connected to LG Partner Portal (${counts.lg_products} LG / ${counts.competitor_refs} Comp SKUs).`
+      : 'Connected to LG Partner Portal (Live Catalog).';
+    if (state.stage === 'concierge' && counts) {
+      renderConciergeHome({ clearChat: false, statusText: liveStatus });
+    } else {
+      setStatus(liveStatus);
+    }
   });
 
   dom.authBtn?.addEventListener('click', async () => {
@@ -1288,7 +1326,10 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       );
       renderEmptyChatStarters();
     }
-    const conciergeMsgs = buildUc7ConciergeSurface();
+    const conciergeStats = (state.mode === 'live' && state.liveHealthCounts)
+      ? { mode: 'live', ...state.liveHealthCounts }
+      : { mode: 'preset' };
+    const conciergeMsgs = buildUc7ConciergeSurface(UC7_SURFACE_ID, conciergeStats);
     updateTurnType('concierge', 'Concierge');
     applyA2uiMessages(conciergeMsgs);
     finishStreamBanner('Verified LG commercial workspace ready', `${state.latestComponentsMap.size} blocks`);

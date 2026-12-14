@@ -1228,3 +1228,30 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   shell.deactivate();
   assert.equal(fakeBanner.hidden, false);
 });
+
+test('UC7 Concierge & OOS surfaces dynamically bind counts in Preset & Live modes with zero stale 332/195 literals', async () => {
+  const { buildUc7ConciergeSurface, buildUc7OutOfScopeSurface } = await import('../public/uc7-a2ui-presets.mjs');
+  const presetJson = JSON.stringify(buildUc7ConciergeSurface());
+  assert.doesNotMatch(presetJson, /332 SKUs|332 LG|195 SKUs|195 Comp|261 Active/);
+  assert.match(presetJson, /Offline Preview/);
+  assert.match(presetJson, /Curated Offline Preview/);
+
+  const oosJson = JSON.stringify(buildUc7OutOfScopeSurface('Commercial TV'));
+  assert.doesNotMatch(oosJson, /195 Refs|7 Brands/);
+
+  const liveSurface = buildUc7ConciergeSurface(undefined, {
+    mode: 'live',
+    lg_products: 444,
+    lg_active: 359,
+    competitor_refs: 781,
+    competitor_brands: 14,
+    by_category: { Cooking: 88, 'Washers & Dryers': 102, Refrigeration: 56, Dishwashers: 28 },
+    ventless_count: 19,
+    induction_count: 12,
+    quiet_42_count: 8
+  });
+  const liveJson = JSON.stringify(liveSurface);
+  assert.match(liveJson, /444 LG · 781 Comp SKUs/);
+  assert.match(liveJson, /14 Brands/);
+  assert.match(liveJson, /359 Active/);
+});

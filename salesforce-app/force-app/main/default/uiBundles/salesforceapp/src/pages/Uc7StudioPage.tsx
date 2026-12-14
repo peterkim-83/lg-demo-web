@@ -309,6 +309,7 @@ export default function Uc7StudioPage() {
   const activeSurfaceRef = useRef<A2uiSurfaceModel | null>(null);
   const localEngineRef = useRef<Uc7LocalEngine>(createUc7LocalEngine());
   const liveSessionIdRef = useRef<string>('');
+  const liveCatalogStatsRef = useRef<Record<string, unknown> | null>(null);
   const latestComponentsRef = useRef<Map<string, Record<string, unknown>>>(new Map());
   const lastTurnMessagesRef = useRef<Record<string, unknown>[]>([]);
   const busyRef = useRef(false);
@@ -417,7 +418,7 @@ export default function Uc7StudioPage() {
     setChatItems([WELCOME_MSG]);
     setStage('concierge');
     setSurfaceType('Concierge');
-    const conciergeMsgs = buildUc7ConciergeSurface();
+    const conciergeMsgs = buildUc7ConciergeSurface(UC7_SURFACE_ID, liveCatalogStatsRef.current);
     lastTurnMessagesRef.current = [...conciergeMsgs];
     applyA2uiMessages(conciergeMsgs);
     setPendingHydration(false);
@@ -433,22 +434,33 @@ export default function Uc7StudioPage() {
       const health = await checkUc7ProxyHealth().catch(() => null);
       if (health) {
         setProxyHealth(health);
+        if (health.counts && Number(health.counts.lg_products) > 0) {
+          liveCatalogStatsRef.current = { mode: 'live', ...health.counts };
+        }
         if (autoSwitchLive && health.status === 'ok' && health.serviceAuthConfigured) {
           setEngineMode('live');
-          const lgCount = health.counts?.lg_products ?? 332;
-          const compCount = health.counts?.competitor_refs ?? 195;
-          setStatusIsError(false);
-          setStatusLine(
-            health.streamTokenSupported
-              ? `Live Catalog Sync Ready (${lgCount} LG / ${compCount} Comp SKUs)`
-              : `LG Commercial Live (${lgCount} LG / ${compCount} Comp SKUs)`
-          );
+          const lgCount = health.counts?.lg_products;
+          const compCount = health.counts?.competitor_refs;
+          const statusMsg = health.streamTokenSupported
+            ? (lgCount != null && compCount != null
+                ? `Live Catalog Sync Ready (${lgCount} LG / ${compCount} Comp SKUs)`
+                : 'Live Catalog Sync Ready')
+            : (lgCount != null && compCount != null
+                ? `LG Commercial Live (${lgCount} LG / ${compCount} Comp SKUs)`
+                : 'LG Commercial Live');
+          const dmStage = (activeSurfaceRef.current?.dataModel?.get('/') as { stage?: string } | undefined)?.stage;
+          if (!dmStage || dmStage === 'concierge') {
+            renderConciergeHome(statusMsg);
+          } else {
+            setStatusIsError(false);
+            setStatusLine(statusMsg);
+          }
         }
       }
     } catch {
       // Local fallback remains active when Apex REST endpoints are unreachable
     }
-  }, []);
+  }, [renderConciergeHome]);
 
   const handleTurn = useCallback(async ({
     message = null,
