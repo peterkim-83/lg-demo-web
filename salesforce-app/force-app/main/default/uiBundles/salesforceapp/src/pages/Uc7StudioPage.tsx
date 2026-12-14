@@ -1,14 +1,12 @@
 import { useCallback, useEffect, useMemo, useRef, useState, type FormEvent, type KeyboardEvent } from 'react';
-import { ArrowRight, Briefcase, Building2, CheckCircle2, Cloud, Download, Mail } from 'lucide-react';
+import { ArrowRight, Cloud, Download, Mail } from 'lucide-react';
+import { createUc7PartnerShell, type Uc7PartnerShell } from '@/uc7/uc7-partner-shell.mjs';
 import {
   checkUc7ProxyHealth,
   clearUc7StreamTokenCache,
-  createUc7Opportunity,
   deleteUc7ProxySession,
   executeUc7LiveTurn,
-  fetchUc7CrmContext,
-  type SfAccountSummary,
-  type SfOpportunitySummary,
+  getUc7SalesforcePartnerTransport,
   type Uc7AdvisoryBridge,
   type Uc7LiveTransportMode,
   type Uc7ProxyHealth,
@@ -249,20 +247,27 @@ function splitA2uiMessagesIntoWaves(messages: Record<string, unknown>[]): Record
   return waves;
 }
 
-function parseUsdEstimateFromSummary(plainText: string): string {
-  const priorityPatterns = [
-    /Locked Total:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i,
-    /LG Package Net:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i,
-    /Grand Total:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i,
-    /Net Total:\s*\$([0-9,]+(?:\.[0-9]{1,2})?)/i
-  ];
-  for (const re of priorityPatterns) {
-    const m = plainText.match(re);
-    if (m?.[1]) return m[1].replace(/,/g, '');
+function formatUserFacingSource(raw: unknown): string {
+  const txt = String(raw || '').trim();
+  if (!txt) return 'LG Commercial Catalog';
+  if (/local/i.test(txt)) return 'Curated LG Commercial Catalog';
+  return 'LG Commercial Catalog · Verified Specs';
+}
+
+function sanitizeUserStatusText(raw: unknown): string {
+  const txt = String(raw || '').trim();
+  if (!txt) return '';
+  if (/decision-1|sqlite|phase\s*1[ab]|slot_ms/i.test(txt)) {
+    if (/stream|compos|generat/i.test(txt)) return 'Preparing interactive LG commercial workspace...';
+    if (/match|query|resolv/i.test(txt)) return 'Matching verified LG commercial catalog specifications...';
+    return 'Analyzing commercial appliance requirements...';
   }
-  const match = plainText.match(/\$\s?([0-9][0-9,]*(?:\.[0-9]{1,2})?)/);
-  if (!match) return '';
-  return match[1].replace(/,/g, '');
+  return txt
+    .replace(/OCI Live FastAPI/gi, 'LG Commercial Live')
+    .replace(/OCI FastAPI/gi, 'LG Commercial Service')
+    .replace(/OCI Live/gi, 'LG Commercial Live')
+    .replace(/SQLite\s*LG\s*Master/gi, 'LG Commercial Catalog')
+    .replace(/SQLite/gi, 'LG Commercial Catalog');
 }
 
 function formatDecisionTraceLine(trace: Record<string, unknown>): string {
@@ -289,11 +294,16 @@ let stylesInjectedOnce = false;
 
 export default function Uc7StudioPage() {
   const rootRef = useRef<HTMLElement | null>(null);
+  const partnerHeaderRef = useRef<HTMLDivElement | null>(null);
+  const partnerPaneRef = useRef<HTMLDivElement | null>(null);
+  const streamBannerRef = useRef<HTMLDivElement | null>(null);
+  const canvasStageRef = useRef<HTMLDivElement | null>(null);
   const surfaceHostRef = useRef<HTMLDivElement | null>(null);
   const chatScrollRef = useRef<HTMLDivElement | null>(null);
   const chatInputRef = useRef<HTMLTextAreaElement | null>(null);
   const promptsDetailsRef = useRef<HTMLDetailsElement | null>(null);
 
+  const partnerShellRef = useRef<Uc7PartnerShell | null>(null);
   const processorRef = useRef<MessageProcessor | null>(null);
   const surfaceElRef = useRef<(HTMLElement & { surface?: A2uiSurfaceModel }) | null>(null);
   const activeSurfaceRef = useRef<A2uiSurfaceModel | null>(null);
@@ -310,20 +320,8 @@ export default function Uc7StudioPage() {
   const [pendingHydration, setPendingHydration] = useState(false);
   const [resetConfirmPending, setResetConfirmPending] = useState(false);
   const [undoAvailable, setUndoAvailable] = useState(false);
-  const [engineMode, setEngineMode] = useState<'live' | 'local'>('local');
+  const [engineMode, setEngineMode] = useState<'live' | 'local'>('live');
   const [proxyHealth, setProxyHealth] = useState<Uc7ProxyHealth | null>(null);
-  const [crmAccounts, setCrmAccounts] = useState<SfAccountSummary[]>([]);
-  const [crmOpportunities, setCrmOpportunities] = useState<SfOpportunitySummary[]>([]);
-  const [selectedAccountId, setSelectedAccountId] = useState<string>('');
-  const [oppModalOpen, setOppModalOpen] = useState(false);
-  const [oppName, setOppName] = useState('');
-  const [oppAmount, setOppAmount] = useState('');
-  const [oppStage, setOppStage] = useState('Proposal/Price Quote');
-  const [oppCloseDate, setOppCloseDate] = useState('');
-  const [oppDescription, setOppDescription] = useState('');
-  const [oppSaving, setOppSaving] = useState(false);
-  const [oppResult, setOppResult] = useState<{ id: string; name: string; url: string } | null>(null);
-  const [oppError, setOppError] = useState('');
 
   const [stage, setStage] = useState('concierge');
   const [surfaceType, setSurfaceType] = useState('Concierge');
@@ -430,40 +428,22 @@ export default function Uc7StudioPage() {
     setStatusLine(statusText);
   }, [applyA2uiMessages]);
 
-  const selectedAccount = useMemo(
-    () => crmAccounts.find((a) => a.id === selectedAccountId) || null,
-    [crmAccounts, selectedAccountId]
-  );
-
-  const accountOppCount = useMemo(
-    () => (selectedAccountId ? crmOpportunities.filter((o) => o.accountId === selectedAccountId).length : crmOpportunities.length),
-    [crmOpportunities, selectedAccountId]
-  );
-
   const refreshStage2Context = useCallback(async (autoSwitchLive: boolean) => {
     try {
-      const [health, crm] = await Promise.all([
-        checkUc7ProxyHealth().catch(() => null),
-        fetchUc7CrmContext().catch(() => null)
-      ]);
+      const health = await checkUc7ProxyHealth().catch(() => null);
       if (health) {
         setProxyHealth(health);
         if (autoSwitchLive && health.status === 'ok' && health.serviceAuthConfigured) {
           setEngineMode('live');
           const lgCount = health.counts?.lg_products ?? 332;
           const compCount = health.counts?.competitor_refs ?? 195;
-          const decModel = health.decisionModel || 'Decision-1';
           setStatusIsError(false);
           setStatusLine(
             health.streamTokenSupported
-              ? `Direct SSE Ready (${lgCount} LG / ${compCount} Comp · ${decModel})`
-              : `Apex Proxy · OCI Live (${lgCount} LG / ${compCount} Comp · ${decModel})`
+              ? `Live Catalog Sync Ready (${lgCount} LG / ${compCount} Comp SKUs)`
+              : `LG Commercial Live (${lgCount} LG / ${compCount} Comp SKUs)`
           );
         }
-      }
-      if (crm) {
-        setCrmAccounts(Array.isArray(crm.accounts) ? crm.accounts : []);
-        setCrmOpportunities(Array.isArray(crm.opportunities) ? crm.opportunities : []);
       }
     } catch {
       // Local fallback remains active when Apex REST endpoints are unreachable
@@ -500,16 +480,6 @@ export default function Uc7StudioPage() {
     let liveTransport: Uc7LiveTransportMode = 'apex-sync';
 
     try {
-      const crmPayload = selectedAccount
-        ? {
-            accountId: selectedAccount.id,
-            accountName: selectedAccount.name,
-            industry: selectedAccount.industry || '',
-            billingCity: selectedAccount.billingCity || '',
-            billingState: selectedAccount.billingState || ''
-          }
-        : undefined;
-
       let res: {
         stage: string;
         surfaceType?: string;
@@ -536,13 +506,14 @@ export default function Uc7StudioPage() {
             reasoning_effort: 'none',
             stream: false,
             preferred_template: preferredTemplate || undefined,
-            crm_context: crmPayload
+            workspace_context: partnerShellRef.current?.isActive() ? partnerShellRef.current.getWorkspaceContext() : undefined
           },
           {
             onStatus: (evData) => {
               if (evData.message) {
-                setStatusLine(evData.message);
-                setStreamBannerText(evData.message);
+                const cleanMsg = sanitizeUserStatusText(evData.message);
+                setStatusLine(cleanMsg);
+                setStreamBannerText(cleanMsg);
                 setLiveStreamLines((prev) => [...prev.slice(-150), `[status] ${evData.message}`]);
               }
               if (evData.ui_action === 'preserve') {
@@ -614,7 +585,7 @@ export default function Uc7StudioPage() {
                       ? {
                           ...m,
                           text: evData.reply,
-                          badge: evData.data_source || 'OCI Live FastAPI',
+                          badge: formatUserFacingSource(evData.data_source),
                           bridges: replyBridges.length ? replyBridges : undefined,
                           isStreaming: false
                         }
@@ -636,7 +607,7 @@ export default function Uc7StudioPage() {
           surfaceType: proxyRes.surfaceType,
           uiAction: proxyRes.ui_action,
           advisoryBridges: Array.isArray(proxyRes.advisory_bridges) ? proxyRes.advisory_bridges.slice(0, 3) : undefined,
-          dataSource: proxyRes.data_source || 'OCI Live FastAPI',
+          dataSource: formatUserFacingSource(proxyRes.data_source || 'LG Commercial Live'),
           reply: proxyRes.reply || 'Updated LG B2B workspace.',
           a2ui_messages: Array.isArray(proxyRes.a2ui_messages) ? proxyRes.a2ui_messages : [],
           decisionTrace: proxyRes.decision_trace,
@@ -722,12 +693,13 @@ export default function Uc7StudioPage() {
       }
       setStatusLine(
         engineMode === 'live'
-          ? (liveTransport === 'direct-sse' ? `Direct SSE · ${res.dataSource}` : `Apex Proxy (Fallback) · ${res.dataSource}`)
-          : `Local UIBundle · ${res.dataSource}`
+          ? (liveTransport === 'direct-sse' ? `Live Catalog Sync · ${res.dataSource}` : `LG Commercial Live · ${res.dataSource}`)
+          : `Curated Catalog · ${res.dataSource}`
       );
       setStreamBannerText(isPreserve ? 'B2B Advisory · Canvas preserved' : `${nextSurfaceType} · ${res.dataSource}`);
       setStreamBannerMeta(`${latestComponentsRef.current.size} blocks`);
       setIsStreaming(false);
+      partnerShellRef.current?.onA2uiTurnResult({ isPreserve });
     } catch (err) {
       setPendingHydration(false);
       const msg = err instanceof Error ? err.message : 'Request failed';
@@ -754,7 +726,7 @@ export default function Uc7StudioPage() {
       busyRef.current = false;
       setBusy(false);
     }
-  }, [applyA2uiMessages, clearResetPending, clearUndoBackup, engineMode, selectedAccount]);
+  }, [applyA2uiMessages, clearResetPending, clearUndoBackup, engineMode]);
 
   useEffect(() => {
     const el = rootRef.current;
@@ -782,6 +754,98 @@ export default function Uc7StudioPage() {
   useEffect(() => {
     handleTurnRef.current = handleTurn;
   }, [handleTurn]);
+
+  const extractTier1PromoteIntent = useCallback((): Record<string, unknown> | null => {
+    const skus: Array<{ sku: string; qty: number }> = [];
+    const seen = new Set<string>();
+    const addSku = (rawSku: unknown, qty: unknown = 10) => {
+      const sku = String(rawSku || '').trim().toUpperCase();
+      if (!sku || sku === 'MULTI-SUITE-BOM' || seen.has(sku)) return;
+      seen.add(sku);
+      const parsedQty = Math.max(1, Math.min(2000, Number(qty) || 10));
+      skus.push({ sku, qty: parsedQty });
+    };
+    for (const comp of latestComponentsRef.current.values()) {
+      addSku(comp?.sku, comp?.qty || comp?.units || 10);
+      const prod = comp?.product as Record<string, unknown> | undefined;
+      addSku(prod?.sku, prod?.qty || 10);
+      const selProd = comp?.selectedProduct as Record<string, unknown> | undefined;
+      addSku(selProd?.sku, selProd?.qty || 10);
+      if (Array.isArray(comp?.models)) {
+        for (const m of comp.models as Array<Record<string, unknown>>) {
+          addSku(m?.sku, m?.qty || 10);
+        }
+      }
+      if (Array.isArray(comp?.typologies)) {
+        for (const t of comp.typologies as Array<Record<string, unknown>>) {
+          const tUnits = Number(t?.units) || 10;
+          if (Array.isArray(t?.slots)) {
+            for (const s of t.slots as Array<Record<string, unknown>>) {
+              const sp = s?.product as Record<string, unknown> | undefined;
+              addSku(s?.sku || sp?.sku, tUnits);
+            }
+          }
+        }
+      }
+      if (Array.isArray(comp?.rows)) {
+        const projUnits = Number(comp?.projectUnits) || 10;
+        for (const r of comp.rows as Array<Record<string, unknown>>) {
+          const lgMatch = r?.lgMatch as Record<string, unknown> | undefined;
+          addSku(lgMatch?.sku || r?.lgSku, r?.qty || projUnits);
+        }
+      }
+      if (Array.isArray(comp?.appliances)) {
+        for (const a of comp.appliances as Array<Record<string, unknown>>) {
+          const ap = a?.product as Record<string, unknown> | undefined;
+          addSku(a?.sku || ap?.sku, a?.qty || 10);
+        }
+      }
+      if (Array.isArray(comp?.points)) {
+        for (const p of (comp.points as Array<Record<string, unknown>>).slice(0, 6)) {
+          addSku(p?.sku, 10);
+        }
+      }
+    }
+    if (!skus.length) return null;
+    return {
+      project_name: `Tier 1 Workspace (${skus.length} Models)`,
+      selected_skus: skus,
+      delivery_tier: 'standard'
+    };
+  }, []);
+
+  useEffect(() => {
+    const shell = createUc7PartnerShell({
+      rootEl: rootRef.current,
+      headerEl: partnerHeaderRef.current,
+      paneEl: partnerPaneRef.current,
+      canvasStageEl: canvasStageRef.current,
+      streamBannerEl: streamBannerRef.current,
+      transport: getUc7SalesforcePartnerTransport(),
+      portalRole: 'buyer',
+      hostMode: 'salesforce',
+      onStatus: (msg, isErr) => {
+        setStatusIsError(Boolean(isErr));
+        setStatusLine(msg);
+      },
+      onAskCopilot: (promptText) => {
+        void handleTurnRef.current({ message: promptText, userEcho: promptText });
+      },
+      getTier1PromoteIntent: extractTier1PromoteIntent
+    });
+    partnerShellRef.current = shell;
+    void shell.activate().catch((err: unknown) => {
+      const msg = err instanceof Error ? err.message : String(err);
+      setStatusIsError(true);
+      setStatusLine(`Partner Portal sync warning: ${msg}`);
+    });
+    return () => {
+      shell.destroy();
+      if (partnerShellRef.current === shell) {
+        partnerShellRef.current = null;
+      }
+    };
+  }, [extractTier1PromoteIntent]);
 
   useEffect(() => {
     void refreshStage2Context(true);
@@ -817,6 +881,18 @@ export default function Uc7StudioPage() {
     const onCustomAction = (ev: Event) => {
       const detail = (ev as CustomEvent<Record<string, unknown>>).detail || {};
       setActionLogs((prev) => [{ timestamp: new Date().toISOString(), ...detail }, ...prev].slice(0, 25));
+      if (detail.name === 'export_submittal_binder' && partnerShellRef.current?.isActive()) {
+        void partnerShellRef.current.switchTab('submittals');
+        return;
+      }
+      if ((detail.name === 'draft_tech_request' || detail.name === 'submit_bsr_request') && partnerShellRef.current?.isActive()) {
+        void partnerShellRef.current.switchTab('bsr_requests');
+        return;
+      }
+      if (detail.name === 'open_eol_substitutes' && partnerShellRef.current?.isActive()) {
+        void partnerShellRef.current.switchTab('projects_bom');
+        return;
+      }
       if (typeof detail.prompt === 'string' && detail.prompt) {
         void handleTurnRef.current({ message: detail.prompt, userEcho: detail.prompt });
         return;
@@ -1111,53 +1187,6 @@ export default function Uc7StudioPage() {
     setStatusLine('Restored previous workspace.');
   };
 
-  const openSaveOpportunityModal = () => {
-    const snap = getLiveSnapshot();
-    const plain = compileA2uiSurfaceToPlainText(snap);
-    const defaultDate = new Date(Date.now() + 30 * 86400 * 1000).toISOString().slice(0, 10);
-    setOppName(
-      selectedAccount
-        ? `LG B2B Spec — ${selectedAccount.name}`
-        : `LG Commercial Appliance Spec (${STAGE_SURFACE_LABELS[stage] || 'Quote'})`
-    );
-    setOppAmount(parseUsdEstimateFromSummary(plain));
-    setOppStage('Proposal/Price Quote');
-    setOppCloseDate(defaultDate);
-    setOppDescription(plain);
-    setOppResult(null);
-    setOppError('');
-    setOppModalOpen(true);
-  };
-
-  const handleSaveOpportunitySubmit = async (e: FormEvent) => {
-    e.preventDefault();
-    if (!oppName.trim()) {
-      setOppError('Opportunity name is required.');
-      return;
-    }
-    setOppSaving(true);
-    setOppError('');
-    try {
-      const amtNum = oppAmount.trim() ? Number(oppAmount.trim()) : undefined;
-      const created = await createUc7Opportunity({
-        name: oppName.trim(),
-        accountId: selectedAccountId || undefined,
-        amount: amtNum && Number.isFinite(amtNum) && amtNum > 0 ? amtNum : undefined,
-        stageName: oppStage,
-        closeDate: oppCloseDate || undefined,
-        description: oppDescription
-      });
-      setOppResult({ id: created.id, name: created.name, url: created.url });
-      setStatusIsError(false);
-      setStatusLine(`Saved Salesforce Opportunity: ${created.name} (${created.id})`);
-      void refreshStage2Context(false);
-    } catch (err) {
-      setOppError(err instanceof Error ? err.message : 'Failed to create Opportunity.');
-    } finally {
-      setOppSaving(false);
-    }
-  };
-
   return (
     <section
       ref={rootRef}
@@ -1169,43 +1198,25 @@ export default function Uc7StudioPage() {
       <header className="uc7-admin-bar">
         <div className="uc7-header-copy">
           <span className="uc7-eyebrow">LG NORTH AMERICA B2B</span>
-          <h1>Generative UI Sales &amp; Spec Studio (A2UI v1.0)</h1>
+          <h1>Partner Portal &amp; Spec Studio (A2UI v1.0)</h1>
         </div>
         <div className="uc7-header-controls">
-          <div className="uc7-mode-switch" role="group" aria-label="Engine Mode">
-            <button
-              type="button"
-              className={`uc7-mode-btn${engineMode === 'local' ? ' is-active' : ''}`}
-              onClick={() => {
-                setEngineMode('local');
-                setStatusIsError(false);
-                setStatusLine('Local UIBundle · Curated NA LG Catalog');
-              }}
-            >
-              Local Preset
-            </button>
-            <button
-              type="button"
-              className={`uc7-mode-btn${engineMode === 'live' ? ' is-active' : ''}`}
-              onClick={() => {
-                setEngineMode('live');
-                void refreshStage2Context(true);
-              }}
-              title={
-                proxyHealth?.status === 'ok' && proxyHealth.serviceAuthConfigured
-                  ? 'Connected via Salesforce Named Credential to OCI FastAPI'
-                  : 'Named Credential UC7_OCI_FastAPI -> OCI FastAPI (sync ApiKey if pending)'
-              }
-            >
-              <Cloud size={12} />
-              <span>OCI Live</span>
-              <span
-                className={`uc7-live-dot ${
-                  proxyHealth?.status === 'ok' && proxyHealth.serviceAuthConfigured ? 'is-ok' : 'is-warn'
-                }`}
-              />
-            </button>
-          </div>
+          <span
+            className="uc7-mode-pill"
+            title={
+              proxyHealth?.status === 'ok' && proxyHealth.serviceAuthConfigured
+                ? 'Connected to LG Commercial Live service'
+                : 'Salesforce service credential pending verification'
+            }
+          >
+            <Cloud size={12} />
+            <span>LG Commercial Live</span>
+            <span
+              className={`uc7-live-dot ${
+                proxyHealth?.status === 'ok' && proxyHealth.serviceAuthConfigured ? 'is-ok' : 'is-warn'
+              }`}
+            />
+          </span>
           <button
             type="button"
             className="uc7-inspector-toggle"
@@ -1216,60 +1227,7 @@ export default function Uc7StudioPage() {
         </div>
       </header>
 
-      <div className="uc7-crm-bar" aria-label="Salesforce CRM Account Context">
-        <div className="uc7-crm-left">
-          <span className="uc7-crm-label">
-            <Building2 size={13} />
-            <span>CRM Account</span>
-          </span>
-          <select
-            className="uc7-crm-select"
-            value={selectedAccountId}
-            onChange={(e) => setSelectedAccountId(e.target.value)}
-            aria-label="Select Salesforce Account"
-          >
-            <option value="">No Account selected ({crmAccounts.length} Accounts available)</option>
-            {crmAccounts.map((acc) => {
-              const loc = [acc.billingCity, acc.billingState].filter(Boolean).join(', ');
-              return (
-                <option key={acc.id} value={acc.id}>
-                  {acc.name}
-                  {acc.industry ? ` · ${acc.industry}` : ''}
-                  {loc ? ` (${loc})` : ''}
-                </option>
-              );
-            })}
-          </select>
-          <span className="uc7-crm-chip" title="Matching Opportunities in Org">
-            {accountOppCount} Opps
-          </span>
-          {selectedAccount && (
-            <button
-              type="button"
-              className="uc7-crm-scope-btn"
-              disabled={busy}
-              onClick={() => {
-                const loc = [selectedAccount.billingCity, selectedAccount.billingState].filter(Boolean).join(', ');
-                const prompt = `We are scoping commercial LG appliances for ${selectedAccount.name} (${
-                  selectedAccount.industry || 'Commercial'
-                }${loc ? `, ${loc}` : ''}) — help narrow suitable models and quote options.`;
-                void handleTurn({ message: prompt, userEcho: prompt });
-              }}
-            >
-              Scope for Account
-            </button>
-          )}
-        </div>
-        <button
-          type="button"
-          className="uc7-crm-save-btn"
-          onClick={openSaveOpportunityModal}
-          title="Save current A2UI spec/quote as a Salesforce Opportunity"
-        >
-          <Briefcase size={13} />
-          <span>Save to Opportunity</span>
-        </button>
-      </div>
+      <div ref={partnerHeaderRef} className="uc7-partner-header" data-uc7-partner-header hidden />
 
       <div className="uc7-workspace">
         <aside className="uc7-chat-pane" aria-label="AI Procurement Assistant">
@@ -1378,7 +1336,8 @@ export default function Uc7StudioPage() {
         </aside>
 
         <div className="uc7-surface-pane">
-          <div className={`uc7-stream-banner${isStreaming ? ' is-streaming' : ''}`} aria-live="polite">
+          <div ref={partnerPaneRef} className="uc7-partner-pane" data-uc7-partner-pane hidden />
+          <div ref={streamBannerRef} data-uc7-stream-banner className={`uc7-stream-banner${isStreaming ? ' is-streaming' : ''}`} aria-live="polite">
             <div className="uc7-stream-left">
               <span className="uc7-stream-dot" aria-hidden="true" />
               <span className="uc7-turn-type-badge">{surfaceType}</span>
@@ -1397,7 +1356,7 @@ export default function Uc7StudioPage() {
             </div>
           </div>
 
-          <div className={`uc7-canvas-stage${inspectorOpen ? ' has-drawer' : ''}`}>
+          <div ref={canvasStageRef} data-uc7-canvas-stage className={`uc7-canvas-stage${inspectorOpen ? ' has-drawer' : ''}`}>
             <div className="uc7-surface-scroll">
               <div className="uc7-surface-inner">
                 <div
@@ -1406,15 +1365,6 @@ export default function Uc7StudioPage() {
                 />
 
                 <div className="uc7-output-actions" aria-label="Export Current Workspace">
-                  <button
-                    type="button"
-                    className="uc7-icon-action-btn"
-                    onClick={openSaveOpportunityModal}
-                    aria-label="Save to Salesforce Opportunity"
-                    title="Create Salesforce Opportunity from current UI"
-                  >
-                    <Briefcase size={16} />
-                  </button>
                   <button
                     type="button"
                     className="uc7-icon-action-btn"
@@ -1490,116 +1440,6 @@ export default function Uc7StudioPage() {
                 </a>
               )}
             </div>
-          </div>
-        </div>
-      )}
-      {oppModalOpen && (
-        <div
-          className="uc7-image-modal"
-          role="dialog"
-          aria-modal="true"
-          onClick={(e) => {
-            if (e.target === e.currentTarget) setOppModalOpen(false);
-          }}
-        >
-          <div className="uc7-opp-modal-card">
-            <div className="uc7-image-modal-head">
-              <span className="uc7-image-modal-title">Save Spec &amp; Quote to Salesforce Opportunity</span>
-              <button
-                type="button"
-                className="uc7-image-modal-close"
-                aria-label="Close Opportunity dialog"
-                onClick={() => setOppModalOpen(false)}
-              >
-                ×
-              </button>
-            </div>
-            <form className="uc7-opp-form" onSubmit={handleSaveOpportunitySubmit}>
-              <label className="uc7-opp-field">
-                <span>Opportunity Name *</span>
-                <input
-                  type="text"
-                  value={oppName}
-                  onChange={(e) => setOppName(e.target.value)}
-                  required
-                />
-              </label>
-              <div className="uc7-opp-row">
-                <label className="uc7-opp-field">
-                  <span>Account</span>
-                  <select value={selectedAccountId} onChange={(e) => setSelectedAccountId(e.target.value)}>
-                    <option value="">(Unassigned)</option>
-                    {crmAccounts.map((acc) => (
-                      <option key={acc.id} value={acc.id}>
-                        {acc.name}
-                      </option>
-                    ))}
-                  </select>
-                </label>
-                <label className="uc7-opp-field">
-                  <span>Amount (USD)</span>
-                  <input
-                    type="number"
-                    min="0"
-                    step="0.01"
-                    placeholder="Optional"
-                    value={oppAmount}
-                    onChange={(e) => setOppAmount(e.target.value)}
-                  />
-                </label>
-              </div>
-              <div className="uc7-opp-row">
-                <label className="uc7-opp-field">
-                  <span>Stage</span>
-                  <select value={oppStage} onChange={(e) => setOppStage(e.target.value)}>
-                    <option value="Prospecting">Prospecting</option>
-                    <option value="Qualification">Qualification</option>
-                    <option value="Needs Analysis">Needs Analysis</option>
-                    <option value="Value Proposition">Value Proposition</option>
-                    <option value="Proposal/Price Quote">Proposal/Price Quote</option>
-                    <option value="Negotiation/Review">Negotiation/Review</option>
-                  </select>
-                </label>
-                <label className="uc7-opp-field">
-                  <span>Close Date</span>
-                  <input
-                    type="date"
-                    value={oppCloseDate}
-                    onChange={(e) => setOppCloseDate(e.target.value)}
-                  />
-                </label>
-              </div>
-              <label className="uc7-opp-field">
-                <span>A2UI Spec &amp; Quote Summary (Description)</span>
-                <textarea
-                  rows={5}
-                  value={oppDescription}
-                  onChange={(e) => setOppDescription(e.target.value)}
-                />
-              </label>
-
-              {oppError && <p className="uc7-opp-error">{oppError}</p>}
-              {oppResult && (
-                <div className="uc7-opp-success">
-                  <CheckCircle2 size={16} />
-                  <span>
-                    Created Opportunity <strong>{oppResult.name}</strong> ({oppResult.id}) ·{' '}
-                    <a href={oppResult.url} target="_blank" rel="noopener noreferrer">
-                      Open in Lightning ↗
-                    </a>
-                  </span>
-                </div>
-              )}
-
-              <div className="uc7-opp-actions">
-                <button type="button" className="uc7-inspector-toggle" onClick={() => setOppModalOpen(false)}>
-                  Close
-                </button>
-                <button type="submit" className="uc7-crm-save-btn" disabled={oppSaving}>
-                  {oppSaving ? 'Saving...' : 'Create Opportunity'}
-                </button>
-              </div>
-            </form>
           </div>
         </div>
       )}

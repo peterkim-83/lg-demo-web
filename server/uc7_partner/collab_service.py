@@ -603,6 +603,17 @@ class PartnerCollabService:
                 if existing is not None:
                     res = self._hydrate_request(existing)
                     res["idempotent_replay"] = True
+                    res["project_name"] = proj["project_name"]
+                    res["jobsite_zip"] = proj["jobsite_zip"]
+                    res["target_trim_out_date"] = proj["target_trim_out_date"]
+                    res["company_name"] = partner_account.get("company_name")
+                    res["sf_account_id"] = partner_account.get("sf_account_id")
+                    replay_rev = conn.execute(
+                        "SELECT reference_total_usd FROM project_quote_revisions WHERE quote_revision_id = ?",
+                        (existing["quote_revision_id"],),
+                    ).fetchone()
+                    if replay_rev is not None:
+                        res["reference_total_usd"] = replay_rev["reference_total_usd"]
                     return res
 
             rev_id = _clean_str(payload.get("quote_revision_id")) or _clean_str(proj["active_revision_id"])
@@ -668,6 +679,12 @@ class PartnerCollabService:
             row = conn.execute("SELECT * FROM bsr_collab_requests WHERE request_id = ?", (request_id,)).fetchone()
             res = self._hydrate_request(row)
             res["idempotent_replay"] = False
+            res["project_name"] = proj["project_name"]
+            res["jobsite_zip"] = proj["jobsite_zip"]
+            res["target_trim_out_date"] = proj["target_trim_out_date"]
+            res["company_name"] = partner_account.get("company_name")
+            res["sf_account_id"] = partner_account.get("sf_account_id")
+            res["reference_total_usd"] = rev_row["reference_total_usd"]
             return res
         finally:
             conn.close()
@@ -731,27 +748,53 @@ class PartnerCollabService:
                     "replaced_sku": _clean_str(payload.get("replaced_sku")).upper() or None,
                 }
 
-            ref_total = float(rev_row["reference_total_usd"])
-            confirmed_total = (
-                round(float(payload["confirmed_total_usd"]), 2)
-                if payload.get("confirmed_total_usd") is not None
-                else ref_total
+            raw_confirmed = payload.get("confirmed_total_usd")
+            has_explicit_total = raw_confirmed is not None and _clean_str(raw_confirmed) != ""
+            is_non_pricing_req = req_row["request_type"] in ("TECH", "COI", "DISP")
+            existing_confirmed = (
+                round(float(rev_row["confirmed_total_usd"]), 2)
+                if rev_row["confirmed_total_usd"] is not None
+                else None
             )
-            price_lock_exp = _clean_str(payload.get("price_lock_expires_at")) or None
+            existing_lock_exp = rev_row["price_lock_expires_at"]
+            existing_pricing_status = rev_row["pricing_status"]
+            ref_total = float(rev_row["reference_total_usd"])
+            req_price_lock_exp = _clean_str(payload.get("price_lock_expires_at")) or None
             confirmed_eta = _clean_str(payload.get("confirmed_delivery_eta")) or None
             bsr_comment = _clean_str(payload.get("bsr_comment"))
 
+            if has_explicit_total:
+                confirmed_total = round(float(raw_confirmed), 2)
+                price_lock_exp = req_price_lock_exp
+                should_lock_pricing = decision == "CONFIRMED"
+            elif is_non_pricing_req:
+                if existing_confirmed is not None:
+                    confirmed_total = existing_confirmed
+                    price_lock_exp = existing_lock_exp
+                else:
+                    confirmed_total = None
+                    price_lock_exp = None
+                should_lock_pricing = False
+            else:
+                confirmed_total = existing_confirmed if existing_confirmed is not None else ref_total
+                price_lock_exp = req_price_lock_exp or existing_lock_exp
+                should_lock_pricing = decision == "CONFIRMED"
+
             now_iso = _utc_now_iso()
+            delta_usd = round(confirmed_total - ref_total, 2) if confirmed_total is not None else None
+            delta_pct = round(((confirmed_total - ref_total) / ref_total) * 100, 2) if (confirmed_total is not None and ref_total > 0) else None
+            effective_pricing_locked = bool(should_lock_pricing or existing_pricing_status == "BSR_CONFIRMED")
             bsr_response = {
                 "decision": decision,
                 "reference_total_usd": ref_total,
                 "confirmed_total_usd": confirmed_total,
-                "delta_usd": round(confirmed_total - ref_total, 2),
-                "delta_pct": round(((confirmed_total - ref_total) / ref_total) * 100, 2) if ref_total > 0 else 0.0,
+                "delta_usd": delta_usd,
+                "delta_pct": delta_pct,
                 "price_lock_expires_at": price_lock_exp,
                 "confirmed_delivery_eta": confirmed_eta,
                 "eol_substitution": eol_sub_info,
                 "bsr_comment": bsr_comment,
+                "pricing_locked": effective_pricing_locked,
                 "immutable_line_items_preserved": True,
             }
 
@@ -773,15 +816,15 @@ class PartnerCollabService:
                 ),
             )
 
-            # Never mutate frozen line_items_json; only update confirmed_* / pricing_status fields when CONFIRMED
-            if decision == "CONFIRMED":
+            # Never mutate frozen line_items_json; preserve existing pricing lock on non-pricing TECH/COI/DISP approvals without explicit total
+            if decision == "CONFIRMED" and should_lock_pricing:
                 conn.execute(
                     """
                     UPDATE project_quote_revisions
                     SET pricing_status = 'BSR_CONFIRMED',
                         confirmed_total_usd = ?,
                         price_lock_expires_at = ?,
-                        confirmed_delivery_eta = ?,
+                        confirmed_delivery_eta = COALESCE(?, confirmed_delivery_eta),
                         frozen_at = COALESCE(frozen_at, ?)
                     WHERE quote_revision_id = ?
                     """,
@@ -795,7 +838,25 @@ class PartnerCollabService:
                     """,
                     (now_iso, req_row["project_id"]),
                 )
+            elif decision == "CONFIRMED":
+                conn.execute(
+                    """
+                    UPDATE project_quote_revisions
+                    SET confirmed_delivery_eta = COALESCE(?, confirmed_delivery_eta),
+                        frozen_at = COALESCE(frozen_at, ?)
+                    WHERE quote_revision_id = ?
+                    """,
+                    (confirmed_eta, now_iso, req_row["quote_revision_id"]),
+                )
+                conn.execute(
+                    "UPDATE partner_projects SET sync_status = 'RECONCILE_NEEDED', updated_at = ? WHERE project_id = ?",
+                    (now_iso, req_row["project_id"]),
+                )
             else:
+                conn.execute(
+                    "UPDATE project_quote_revisions SET frozen_at = COALESCE(frozen_at, ?) WHERE quote_revision_id = ?",
+                    (now_iso, req_row["quote_revision_id"]),
+                )
                 conn.execute(
                     "UPDATE partner_projects SET sync_status = 'RECONCILE_NEEDED', updated_at = ? WHERE project_id = ?",
                     (now_iso, req_row["project_id"]),
@@ -874,27 +935,18 @@ class PartnerCollabService:
     def list_requests(
         self,
         partner_account: dict[str, Any],
-        is_bsr_caller: bool = False,
-        sync_scope: str | None = None,
         project_id: str | None = None,
     ) -> list[dict[str, Any]]:
         conn = connect_partner_db(self.db_path)
         try:
-            clauses: list[str] = []
-            params: list[Any] = []
-            if sync_scope == "queue":
-                if not is_bsr_caller:
-                    raise PartnerServiceError(403, "sync_scope=queue is restricted to BSR service callers")
-                clauses.append("(r.status IN ('OPEN', 'IN_REVIEW') OR r.sync_status != 'SYNCED')")
-            else:
-                clauses.append("p.partner_account_id = ?")
-                params.append(partner_account["partner_account_id"])
+            clauses: list[str] = ["p.partner_account_id = ?"]
+            params: list[Any] = [partner_account["partner_account_id"]]
 
             if project_id:
                 clauses.append("r.project_id = ?")
                 params.append(project_id)
 
-            where_sql = f"WHERE {' AND '.join(clauses)}" if clauses else ""
+            where_sql = f"WHERE {' AND '.join(clauses)}"
             rows = conn.execute(
                 f"""
                 SELECT r.*, p.project_name, p.jobsite_zip, p.target_trim_out_date, p.status AS project_status,

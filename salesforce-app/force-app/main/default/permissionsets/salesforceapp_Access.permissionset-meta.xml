@@ -8,6 +8,10 @@
         <apexClass>Uc7A2uiProxyRest</apexClass>
         <enabled>true</enabled>
     </classAccesses>
+    <classAccesses>
+        <apexClass>Uc7PartnerLinkQueueable</apexClass>
+        <enabled>true</enabled>
+    </classAccesses>
     <externalCredentialPrincipalAccesses>
         <enabled>true</enabled>
         <externalCredentialPrincipal>UC7_OCI_FastAPI_Cred-UC7_Service_Principal</externalCredentialPrincipal>

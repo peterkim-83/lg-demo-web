@@ -1,5 +1,9 @@
 import { createDataSDK } from '@salesforce/platform-sdk';
 import { parseUc7SseBuffer } from '@/uc7/uc7-a2ui-presets.mjs';
+import {
+  createSalesforceApexPartnerTransport,
+  type PartnerTransport
+} from '@/uc7/uc7-partner-transport.mjs';
 
 export interface Uc7ProxyHealth {
   status: string;
@@ -52,6 +56,7 @@ export interface Uc7ProxyTurnRequest {
   reasoning_effort?: string;
   stream?: boolean;
   crm_context?: Record<string, unknown>;
+  workspace_context?: Record<string, unknown>;
   preferred_template?: string | null;
 }
 
@@ -313,7 +318,7 @@ async function executeDirectSseTurn(
     surfaceType: replyMeta?.surfaceType,
     ui_action: replyMeta?.ui_action,
     advisory_bridges: Array.isArray(replyMeta?.advisory_bridges) ? replyMeta.advisory_bridges : undefined,
-    data_source: replyMeta?.data_source || 'OCI Live FastAPI',
+    data_source: replyMeta?.data_source || 'LG Commercial Live',
     fast_path: replyMeta?.fast_path,
     decision_trace: replyMeta?.decision_trace,
     timings_ms: replyMeta?.timings_ms,
@@ -379,4 +384,23 @@ export function createUc7Opportunity(payload: CreateOpportunityRequest): Promise
     method: 'POST',
     body: JSON.stringify(payload)
   });
+}
+
+async function sdkFetchImpl(input: RequestInfo | URL, init?: RequestInit): Promise<Response> {
+  const sdk = await createDataSDK();
+  const fetcher = sdk.fetch ? sdk.fetch.bind(sdk) : window.fetch.bind(window);
+  return fetcher(input, init);
+}
+
+let cachedPartnerTransport: PartnerTransport | null = null;
+
+/** Same-origin Apex REST transport shared by the repackaged UC7 Partner Portal shell inside Salesforce App. */
+export function getUc7SalesforcePartnerTransport(): PartnerTransport {
+  if (!cachedPartnerTransport) {
+    cachedPartnerTransport = createSalesforceApexPartnerTransport({
+      apexProxyBase: '/services/apexrest/uc7/a2ui',
+      fetchImpl: sdkFetchImpl
+    });
+  }
+  return cachedPartnerTransport;
 }

@@ -387,6 +387,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     streamBannerEl: dom.streamBanner,
     transport: partnerTransport,
     portalRole: 'buyer',
+    hostMode: 'web',
     onStatus: (msg, isErr) => setStatus(msg, isErr),
     onAskCopilot: (promptText) => handleTurn({ message: promptText, userEcho: promptText }),
     getTier1PromoteIntent: extractTier1PromoteIntent

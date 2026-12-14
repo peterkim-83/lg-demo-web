@@ -138,7 +138,7 @@ async def partner_me(request: Request, _caller: dict[str, Any] = Depends(verify_
     requests_list = service.list_requests(account)
     return JSONResponse(
         {
-            "portalRole": "bsr" if _caller.get("auth_type") == "salesforce_service_key" else "buyer",
+            "portalRole": "buyer",
             "partnerAccount": account,
             "demoPersonaSwitchAllowed": allow_switch,
             "availablePersonas": available_personas,
@@ -264,12 +264,15 @@ async def partner_submittal_audit(
 @_route("get", "/uc7/partner/requests")
 async def partner_list_requests(request: Request, _caller: dict[str, Any] = Depends(verify_partner_caller)):
     persona = _get_persona_param(request)
-    sync_scope = _get_query_param(request, "sync_scope") or None
     project_id = _get_query_param(request, "project_id") or None
-    cfg, _, service, account, _, _ = _build_context(_caller, persona)
-    is_bsr = _is_bsr_or_demo_admin(_caller, cfg)
+    _, _, service, account, _, _ = _build_context(_caller, persona)
     return _wrap_service_call(
-        lambda: {"requests": service.list_requests(account, is_bsr_caller=is_bsr, sync_scope=sync_scope, project_id=project_id)}
+        lambda: {
+            "requests": service.list_requests(
+                account,
+                project_id=project_id,
+            )
+        }
     )
 
 

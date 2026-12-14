@@ -281,19 +281,19 @@ def test_immutable_revision_idempotency_confirm_reconcile_and_expiry(tmp_path, m
         )
     assert exc_mismatch.value.status_code == 409
 
-    # Queue should include RECONCILE_NEEDED request even though status=CONFIRMED
-    queue = svc.list_requests(acct, is_bsr_caller=True, sync_scope="queue")
-    assert any(r["request_id"] == req1["request_id"] for r in queue)
+    # Partner account requests include newly created & confirmed request
+    reqs_before = svc.list_requests(acct, project_id=proj["project_id"])
+    assert any(r["request_id"] == req1["request_id"] and r["sync_status"] == "RECONCILE_NEEDED" for r in reqs_before)
 
-    # Link SF transitions sync_status to SYNCED and removes closed synced item from queue
+    # Link SF transitions sync_status to SYNCED
     linked = svc.link_salesforce_ids(
         req1["request_id"],
         {"sf_opportunity_id": "006NEWOPP001", "sf_request_id": "00TNEWTASK001"},
         actor_id="salesforce",
     )
     assert linked["sync_status"] == "SYNCED"
-    queue_after = svc.list_requests(acct, is_bsr_caller=True, sync_scope="queue")
-    assert all(r["request_id"] != req1["request_id"] for r in queue_after)
+    assert req1["project_name"] == proj["project_name"]
+    assert float(req1["reference_total_usd"]) > 0
 
     # Frozen rev1 line_items remain immutable, and read-time derivation detects PRICE_LOCK_EXPIRED
     detail = svc.get_project_detail(acct, proj["project_id"])
@@ -588,3 +588,137 @@ def test_firebase_liam_config_caller_extracts_jwt_claims(tmp_path, monkeypatch):
     assert me_resp.body["demoBsrSimulatorEnabled"] is True
     assert len(me_resp.body["availablePersonas"]) == 3
     assert me_resp.body["partnerAccount"]["company_name"] == "Summit Ridge Multifamily LLC"
+
+
+def test_non_pricing_confirm_preserves_unlocked_and_locked_pricing(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+    cfg = uc7_a2ui.load_uc7_config()
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path,
+        repo,
+        pricing_provider.ReferenceBandPricingProvider(),
+        pricing_provider.build_mandatory_accessories,
+        {"auth_type": "firebase", "uid": "u-non-price", "email": "buyer@co.com"},
+        cfg,
+        demo_persona_key="builder_vp",
+    )
+
+    # 1. Unlocked DRAFT project + TECH request confirmed without confirmed_total_usd must NOT price-lock
+    proj = svc.create_or_promote_project(
+        acct,
+        {"project_name": "Austin 208V Derating Check", "line_items": [{"sku": "LRFLC2716S", "qty": 10}]},
+        actor_id="buyer@co.com",
+    )
+    tech_req = svc.create_collab_request(
+        acct,
+        {
+            "project_id": proj["project_id"],
+            "quote_revision_id": proj["active_revision_id"],
+            "request_type": "TECH",
+            "summary": "Verify 208V derating clearance",
+        },
+        actor_id="buyer@co.com",
+    )
+    tech_conf = svc.confirm_collab_request(
+        tech_req["request_id"],
+        {"decision": "CONFIRMED", "bsr_comment": "208V sign-off approved"},
+        actor_id="rep@lge.com",
+    )
+    assert tech_conf["status"] == "CONFIRMED"
+    assert tech_conf["bsr_response"]["confirmed_total_usd"] is None
+    assert tech_conf["bsr_response"]["pricing_locked"] is False
+
+    after_tech = svc.get_project_detail(acct, proj["project_id"])
+    assert after_tech["active_revision"]["confirmed_total_usd"] is None
+    assert after_tech["active_revision"]["price_lock_expires_at"] is None
+    assert after_tech["active_revision"]["pricing_status"] == "REFERENCE_ESTIMATE"
+    assert after_tech["active_revision"]["is_frozen"] is True
+    assert after_tech["status"] != "BSR_CONFIRMED"
+
+    # Also test DISP without confirmed_total_usd on unlocked revision
+    disp_req = svc.create_collab_request(
+        acct,
+        {
+            "project_id": proj["project_id"],
+            "quote_revision_id": proj["active_revision_id"],
+            "request_type": "DISP",
+            "summary": "Model suite display slot request",
+        },
+        actor_id="buyer@co.com",
+    )
+    disp_conf = svc.confirm_collab_request(
+        disp_req["request_id"],
+        {"decision": "CONFIRMED", "bsr_comment": "Display unit schedule approved"},
+        actor_id="rep@lge.com",
+    )
+    assert disp_conf["bsr_response"]["confirmed_total_usd"] is None
+    after_disp = svc.get_project_detail(acct, proj["project_id"])
+    assert after_disp["active_revision"]["confirmed_total_usd"] is None
+    assert after_disp["active_revision"]["pricing_status"] == "REFERENCE_ESTIMATE"
+
+    # 2. Already BSR_CONFIRMED project + COI request confirmed without confirmed_total_usd must preserve existing lock
+    spa_req = svc.create_collab_request(
+        acct,
+        {
+            "project_id": proj["project_id"],
+            "quote_revision_id": proj["active_revision_id"],
+            "request_type": "SPA",
+            "summary": "15% builder tier lock",
+        },
+        actor_id="buyer@co.com",
+    )
+    svc.confirm_collab_request(
+        spa_req["request_id"],
+        {
+            "decision": "CONFIRMED",
+            "confirmed_total_usd": 25500.0,
+            "price_lock_expires_at": "2027-08-31",
+            "bsr_comment": "SPA locked",
+        },
+        actor_id="rep@lge.com",
+    )
+    coi_req = svc.create_collab_request(
+        acct,
+        {
+            "project_id": proj["project_id"],
+            "quote_revision_id": proj["active_revision_id"],
+            "request_type": "COI",
+            "summary": "Dock COI verification",
+        },
+        actor_id="buyer@co.com",
+    )
+    coi_conf = svc.confirm_collab_request(
+        coi_req["request_id"],
+        {"decision": "CONFIRMED", "bsr_comment": "COI certificate accepted"},
+        actor_id="rep@lge.com",
+    )
+    assert coi_conf["bsr_response"]["confirmed_total_usd"] == 25500.0
+    assert coi_conf["bsr_response"]["price_lock_expires_at"] == "2027-08-31"
+    after_coi = svc.get_project_detail(acct, proj["project_id"])
+    assert after_coi["active_revision"]["confirmed_total_usd"] == 25500.0
+    assert after_coi["active_revision"]["price_lock_expires_at"] == "2027-08-31"
+    assert after_coi["active_revision"]["pricing_status"] == "BSR_CONFIRMED"
+
+
+def test_persona_scoped_partner_requests_and_me_portal_role(tmp_path, monkeypatch):
+    _, _, _, _, _, partner_router, _, _ = _setup_env(tmp_path, monkeypatch, enable_sim=True)
+    service_caller = {"auth_type": "salesforce_service_key", "caller": "rep@lge.com"}
+
+    me_resp = asyncio.run(
+        partner_router.partner_me(_DummyReq(query_params={"persona": "contract_dist"}), _caller=service_caller)
+    )
+    assert me_resp.status_code == 200
+    assert me_resp.body["portalRole"] == "buyer"
+    assert me_resp.body["partnerAccount"]["demo_persona_key"] == "contract_dist"
+
+    list_dist = asyncio.run(
+        partner_router.partner_list_requests(
+            _DummyReq(query_params={"persona": "contract_dist"}),
+            _caller=service_caller,
+        )
+    )
+    assert list_dist.status_code == 200
+    assert len(list_dist.body["requests"]) >= 2
+    assert all(r["company_name"] == "Pacific Crest Contract Supply" for r in list_dist.body["requests"])

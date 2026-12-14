@@ -488,6 +488,34 @@ function renderEmailNode(compId, compMap, dataModel, itemCtx, visited) {
     );
   }
 
+  if (type === 'SubmittalReadinessBoard') {
+    const items = Array.isArray(comp.items) ? comp.items : [];
+    const rowsHtml = items.map((it) => {
+      const chks = (Array.isArray(it.checks) ? it.checks : []).map((c) => `${escapeHtml(c.label || '')}: <strong>${escapeHtml(c.status || '')}</strong>`).join(' · ');
+      return `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#141619;">${escapeHtml(it.sku || '')}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:11.5px;color:#3e434d;">${chks}</td></tr>`;
+    }).join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'Submittal Readiness Audit')} (${Number(comp.overallReadinessPct || 0)}% Attached)</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;">${rowsHtml}</table>` +
+      `</td></tr></table>`
+    );
+  }
+
+  if (type === 'BsrCollabRequestComposer') {
+    const items = Array.isArray(comp.lineItems) ? comp.lineItems : [];
+    const rowsHtml = items.map((it) => `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;font-weight:700;color:#141619;">${escapeHtml(it.sku || '')}</td><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-size:12px;color:#3e434d;">${Number(it.qty || 1)} units</td></tr>`).join('');
+    return (
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;margin-bottom:10px;">` +
+      `<tr><td style="padding:14px 16px;">` +
+      `<div style="font-size:14px;font-weight:600;color:#141619;">${escapeHtml(comp.title || 'Sales Rep Review Request')} ([UC7-${escapeHtml(comp.selectedRequestType || 'SPA')}])</div>` +
+      `<div style="font-size:12px;color:#5c626e;margin:3px 0 8px;">${escapeHtml(comp.summaryDraft || '')}</div>` +
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0">${rowsHtml}</table>` +
+      `</td></tr></table>`
+    );
+  }
+
   return '';
 }
 
@@ -674,6 +702,22 @@ function renderPlainNode(compId, compMap, dataModel, itemCtx, visited, lines) {
     for (const a of comp.appliances || []) {
       lines.push(`- ${a.category}: ${a.sku} (${a.widthIn || 'N/A'}"W x ${a.heightIn || 'N/A'}"H, ${a.color || ''})`);
     }
+    return;
+  }
+  if (type === 'SubmittalReadinessBoard') {
+    lines.push(`${comp.title || 'Submittal Readiness'} [${Number(comp.overallReadinessPct || 0)}% Attached]`);
+    for (const it of comp.items || []) {
+      const chks = (it.checks || []).map((c) => `${c.label}: ${c.status}`).join(' | ');
+      lines.push(`- ${it.sku}: ${chks}`);
+    }
+    return;
+  }
+  if (type === 'BsrCollabRequestComposer') {
+    lines.push(`${comp.title || 'Sales Rep Request'} ([UC7-${comp.selectedRequestType || 'SPA'}])`);
+    if (comp.summaryDraft) lines.push(comp.summaryDraft);
+    for (const it of comp.lineItems || []) {
+      lines.push(`- ${it.sku}: ${Number(it.qty || 1)} units`);
+    }
   }
 }
 
@@ -729,4 +773,217 @@ export function buildStandaloneQuickPageHtml({
   </div>
 </body>
 </html>`;
+}
+
+/**
+ * Compile Distributor Dual Proposal (Internal Cost View vs. Zero-Leakage Client Proposal View).
+ * Client Proposal View strips all LG buy cost, LG discount %, and internal budget labels at generation time.
+ */
+export function compileDistributorProposal({
+  project = {},
+  revision = {},
+  mode = 'internal_cost',
+  markupPct = 12,
+  partnerAccount = {},
+} = {}) {
+  const isClientView = mode === 'client_proposal';
+  const safeMarkup = Math.max(0, Math.min(100, Number(markupPct || 0)));
+  const factor = 1 + safeMarkup / 100;
+  const lineItems = Array.isArray(revision.line_items) ? revision.line_items : [];
+  const accessories = Array.isArray(revision.accessories) ? revision.accessories : [];
+  const billTo = project.bill_to || {};
+  const shipTo = project.ship_to || {};
+  const deliveryLabels = {
+    drop_ship: 'Dock Drop-Ship (LTL Freight)',
+    standard: 'Standard Jobsite Tailgate / Threshold',
+    white_glove: 'White-Glove In-Unit Placement & Packaging Removal',
+  };
+  const deliveryLabel = deliveryLabels[revision.delivery_tier] || 'Standard Jobsite Delivery';
+  const discountPct = Number(partnerAccount.reference_discount_pct || 0);
+  const effectiveMultiplier = Math.max(0.5, 1 - discountPct);
+
+  const billToLabel = `${billTo.company || partnerAccount.company_name || 'Distributor Partner'}`;
+  const shipToLabel = `${shipTo.siteName || project.project_name || 'Jobsite'} (ZIP ${shipTo.zip || project.jobsite_zip || 'N/A'})`;
+
+  if (isClientView) {
+    const baseSub = Number(revision.confirmed_total_usd || revision.reference_subtotal_usd || 0);
+    const clientSubtotal = Math.round(baseSub * factor * 100) / 100;
+    const rawRows = lineItems.map((it) => {
+      const qty = Math.max(1, Number(it.qty || 1));
+      const baseNetUnit = Number(it.unit_msrp_usd || 0) * effectiveMultiplier;
+      const rawUnit = baseNetUnit * factor;
+      return {
+        sku: String(it.sku || ''),
+        name: String(it.name || ''),
+        qty,
+        rawUnit,
+        rawLineTotal: rawUnit * qty,
+      };
+    });
+    const rawSum = rawRows.reduce((acc, r) => acc + r.rawLineTotal, 0);
+    const scale = rawSum > 0 && clientSubtotal > 0 ? clientSubtotal / rawSum : 1;
+    const clientRows = rawRows.map((r) => {
+      const clientUnit = Math.round(r.rawUnit * scale * 100) / 100;
+      const clientLineTotal = Math.round(clientUnit * r.qty * 100) / 100;
+      return {
+        sku: r.sku,
+        name: r.name,
+        qty: r.qty,
+        clientUnit,
+        clientLineTotal,
+      };
+    });
+    if (clientRows.length && clientSubtotal > 0) {
+      const currentSum = clientRows.reduce((acc, r) => acc + r.clientLineTotal, 0);
+      const residual = Math.round((clientSubtotal - currentSum) * 100) / 100;
+      if (residual !== 0) {
+        const last = clientRows[clientRows.length - 1];
+        last.clientLineTotal = Math.round((last.clientLineTotal + residual) * 100) / 100;
+        last.clientUnit = Math.round((last.clientLineTotal / last.qty) * 100) / 100;
+      }
+    }
+    const taxVal = Number(revision.tax_usd || 0);
+    const clientTotal = Math.round((clientSubtotal + taxVal) * 100) / 100;
+
+    const rowsHtml = clientRows
+      .map(
+        (r) =>
+          `<tr>` +
+          `<td style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;">${escapeHtml(r.sku)}</td>` +
+          `<td style="padding:8px;border-bottom:1px solid #e5e3dc;">${escapeHtml(r.name)}</td>` +
+          `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">${r.qty}</td>` +
+          `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">$${r.clientUnit.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>` +
+          `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;">$${r.clientLineTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })}</td>` +
+          `</tr>`
+      )
+      .join('');
+
+    const accHtml = accessories
+      .map(
+        (a) =>
+          `<li>${escapeHtml(a.name || '')} (Qty ${Number(a.qty || 1)}) — ${escapeHtml(a.price_label || '$0 / TBD (Verification Required)')}</li>`
+      )
+      .join('');
+
+    const html =
+      `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#141619;">` +
+      `<tr><td style="padding:18px 20px;border-bottom:2px solid #141619;">` +
+      `<div style="font-size:11px;font-weight:700;letter-spacing:0.06em;color:#5c626e;">COMMERCIAL APPLIANCE CLIENT PROPOSAL</div>` +
+      `<div style="font-size:18px;font-weight:700;margin-top:4px;">${escapeHtml(project.project_name || 'Project Proposal')}</div>` +
+      `<div style="font-size:12px;color:#3e434d;margin-top:6px;"><strong>Bill-To:</strong> ${escapeHtml(billToLabel)} &nbsp;|&nbsp; <strong>Ship-To:</strong> ${escapeHtml(shipToLabel)}</div>` +
+      `<div style="font-size:12px;color:#3e434d;margin-top:2px;"><strong>Delivery Service:</strong> ${escapeHtml(deliveryLabel)}</div>` +
+      `</td></tr>` +
+      `<tr><td style="padding:16px 20px;">` +
+      `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-size:12.5px;">` +
+      `<thead><tr style="background:#f6f5f2;"><th align="left" style="padding:8px;border-bottom:1px solid #d6d4ce;">Model</th><th align="left" style="padding:8px;border-bottom:1px solid #d6d4ce;">Description</th><th align="right" style="padding:8px;border-bottom:1px solid #d6d4ce;">Qty</th><th align="right" style="padding:8px;border-bottom:1px solid #d6d4ce;">Unit Price</th><th align="right" style="padding:8px;border-bottom:1px solid #d6d4ce;">Extended</th></tr></thead>` +
+      `<tbody>${rowsHtml}</tbody></table>` +
+      (accHtml ? `<div style="margin-top:12px;font-size:12px;"><strong>Installation Kits Checklist:</strong><ul style="margin:6px 0 0 18px;padding:0;">${accHtml}</ul></div>` : '') +
+      `<div style="margin-top:14px;padding-top:10px;border-top:1px solid #d6d4ce;text-align:right;font-size:13px;">` +
+      `<div>Proposal Subtotal (incl. ${escapeHtml(deliveryLabel)}): <strong>$${clientSubtotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</strong></div>` +
+      `<div>Tax: <strong>$${taxVal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</strong></div>` +
+      `<div style="font-size:16px;font-weight:700;margin-top:4px;">Client Proposal Total: $${clientTotal.toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 })} USD</div>` +
+      `</div></td></tr></table>`;
+
+    const fmtUsd = (n) => Number(n || 0).toLocaleString('en-US', { minimumFractionDigits: 2, maximumFractionDigits: 2 });
+    const plainText = [
+      `COMMERCIAL APPLIANCE CLIENT PROPOSAL — ${project.project_name || 'Project Proposal'}`,
+      `Bill-To: ${billToLabel}`,
+      `Ship-To: ${shipToLabel}`,
+      `Delivery Service: ${deliveryLabel}`,
+      '',
+      ...clientRows.map(
+        (r) => `- ${r.sku} (${r.name}) x ${r.qty}: $${fmtUsd(r.clientUnit)}/ea = $${fmtUsd(r.clientLineTotal)} USD`
+      ),
+      '',
+      ...accessories.map((a) => `* Kit: ${a.name} x ${a.qty} (${a.price_label || '$0 / TBD'})`),
+      `Proposal Subtotal: $${fmtUsd(clientSubtotal)} USD`,
+      `Tax: $${fmtUsd(taxVal)} USD`,
+      `Client Proposal Total: $${fmtUsd(clientTotal)} USD`,
+    ].join('\n');
+
+    return { mode: 'client_proposal', html, plainText, clientTotalUsd: clientTotal };
+  }
+
+  // Internal Cost View (shows LG list, partner discount band, BSR confirmed price)
+  const rowsHtml = lineItems
+    .map((it) => {
+      const qty = Math.max(1, Number(it.qty || 1));
+      const msrp = Number(it.unit_msrp_usd || 0);
+      const buyNet = Math.round(msrp * effectiveMultiplier * 100) / 100;
+      return (
+        `<tr>` +
+        `<td style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;">${escapeHtml(it.sku || '')}</td>` +
+        `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">${qty}</td>` +
+        `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">$${msrp.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>` +
+        `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;color:#a50034;">$${buyNet.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>` +
+        `</tr>`
+      );
+    })
+    .join('');
+  const refTotal = Number(revision.reference_total_usd || 0);
+  const confTotal = revision.confirmed_total_usd != null ? Number(revision.confirmed_total_usd) : null;
+  const html =
+    `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#141619;">` +
+    `<tr><td style="padding:18px 20px;border-bottom:2px solid #a50034;">` +
+    `<div style="font-size:11px;font-weight:700;color:#a50034;">INTERNAL COST VIEW (CONFIDENTIAL LG PARTNER COST)</div>` +
+    `<div style="font-size:18px;font-weight:700;margin-top:4px;">${escapeHtml(project.project_name || 'Project')}</div>` +
+    `<div style="font-size:12px;color:#3e434d;margin-top:4px;">Band: ${escapeHtml(partnerAccount.reference_discount_band || '')} (${Math.round(discountPct * 100)}% off list) · Bill-To: ${escapeHtml(billToLabel)} · Ship-To: ${escapeHtml(shipToLabel)}</div>` +
+    `</td></tr>` +
+    `<tr><td style="padding:16px 20px;">` +
+    `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="border-collapse:collapse;font-size:12.5px;">` +
+    `<thead><tr style="background:#f6f5f2;"><th align="left" style="padding:8px;">SKU</th><th align="right" style="padding:8px;">Qty</th><th align="right" style="padding:8px;">LG List</th><th align="right" style="padding:8px;">LG Net Cost</th></tr></thead>` +
+    `<tbody>${rowsHtml}</tbody></table>` +
+    `<div style="margin-top:12px;text-align:right;font-size:13px;">` +
+    `<div>Reference Budget Total: <strong>$${refTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</strong></div>` +
+    (confTotal != null ? `<div style="color:#0d6e52;font-weight:700;">LG Confirmed Cost: $${confTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</div>` : '') +
+    `</div></td></tr></table>`;
+
+  const plainText = [
+    `INTERNAL COST VIEW — ${project.project_name || 'Project'}`,
+    `Band: ${partnerAccount.reference_discount_band || ''} (${Math.round(discountPct * 100)}% off list)`,
+    `Bill-To: ${billToLabel} | Ship-To: ${shipToLabel}`,
+    ...lineItems.map((it) => `- ${it.sku} x ${it.qty}: LG List $${Number(it.unit_msrp_usd || 0).toFixed(2)} | LG Net $${(Number(it.unit_msrp_usd || 0) * effectiveMultiplier).toFixed(2)}`),
+    `Reference Budget Total: $${refTotal.toFixed(2)} USD`,
+    ...(confTotal != null ? [`LG Confirmed Cost: $${confTotal.toFixed(2)} USD`] : []),
+  ].join('\n');
+
+  return { mode: 'internal_cost', html, plainText };
+}
+
+/**
+ * Build standalone printable Submittal Binder HTML grounded strictly in skulytics.db audit checks.
+ */
+export function buildSubmittalBinderHtml({ project = {}, audit = {}, partnerAccount = {} } = {}) {
+  const items = Array.isArray(audit.items) ? audit.items : [];
+  const sections = items
+    .map((item) => {
+      const checksHtml = (Array.isArray(item.checks) ? item.checks : [])
+        .map(
+          (chk) =>
+            `<tr><td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;font-weight:600;">${escapeHtml(chk.label || '')}</td>` +
+            `<td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;color:${chk.attached ? '#0d6e52' : '#b45309'};font-weight:700;">${escapeHtml(chk.status || '')}</td>` +
+            `<td style="padding:6px 8px;border-bottom:1px solid #e5e3dc;color:#3e434d;">${escapeHtml(chk.detail || '')}</td></tr>`
+        )
+        .join('');
+      return (
+        `<div style="margin-bottom:14px;border:1px solid #d6d4ce;border-radius:8px;padding:12px 14px;background:#ffffff;">` +
+        `<div style="font-size:14px;font-weight:700;">${escapeHtml(item.sku || '')} — ${escapeHtml(item.name || '')} (Qty ${Number(item.qty || 1)})</div>` +
+        `<table width="100%" cellpadding="0" cellspacing="0" border="0" style="margin-top:8px;font-size:12px;">${checksHtml}</table>` +
+        `</div>`
+      );
+    })
+    .join('');
+
+  return `<!DOCTYPE html>
+<html lang="en"><head><meta charset="utf-8" /><title>Submittal Binder — ${escapeHtml(project.project_name || '')}</title></head>
+<body style="margin:0;padding:24px;background:#F6F5F2;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#141619;">
+  <div style="max-width:760px;margin:0 auto;">
+    <div style="background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;padding:16px 20px;margin-bottom:14px;">
+      <div style="font-size:11px;font-weight:700;color:#a50034;">LG NORTH AMERICA B2B · SUBMITTAL GAP AUDIT BINDER</div>
+      <h1 style="font-size:18px;margin:4px 0;">${escapeHtml(project.project_name || 'Project Submittal')}</h1>
+      <div style="font-size:12px;color:#5c626e;">Partner: ${escapeHtml(partnerAccount.company_name || '')} · Jobsite ZIP: ${escapeHtml(project.jobsite_zip || '')} · Readiness: ${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.missing_count || 0)} Missing → LG Rep Verification Required)</div>
+    </div>
+    ${sections}
+  </div>
+</body></html>`;
 }

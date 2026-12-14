@@ -1,14 +1,18 @@
-# UC7 Closed B2B Partner Portal × Salesforce BSR Loop — 상세 아키텍처 & 설계 명세서
+# UC7 Closed B2B Partner Portal × Salesforce Sales Cloud Loop — 상세 아키텍처 & 설계 명세서
 
 > **기준 시점**: `2026-12-14`  
 > **참조 문서**: [uc7-a2ui-architecture.md](./uc7-a2ui-architecture.md) · [uc7-a2ui-design-spec.md](./uc7-a2ui-design-spec.md) · [uc7_a2ui.py](../server/uc7_a2ui.py) · [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls)  
-> **핵심 아키텍처 원칙**: **ERP-Free, Human-in-the-Loop** — 확보된 `skulytics.db` 실데이터와 Salesforce Sales Cloud 영업사원(BSR) 확정 원장을 결합해, 가짜 ERP 복제 없이 북미 B2B 견적~착공 협조 업무를 완결합니다.
+> **핵심 아키텍처 원칙**: **ERP-Free, Human-in-the-Loop** — 확보된 `skulytics.db` 실데이터와 Salesforce Sales Cloud 영업사원(`Opportunity` / `Task`) 원장을 결합해, 가짜 ERP 복제 없이 북미 B2B 견적~착공 협조 업무를 완결합니다.
 
 ---
 
 ## 1. 목적 및 3-Layer 데이터 소유권 경계
 
-본 문서는 기존 공개형 프리세일즈 스튜디오(`UC7`)를 **로그인 기반 폐쇄형 B2B 파트너 포털(Track 1: Web App 코어)** 로 확장하고, 이후 **Salesforce Sales Cloud UI Bundle(Track 2: Option A Human-in-the-Loop)** 과 양면 연결하기 위한 구현 기준 명세서입니다.
+본 문서는 기존 공개형 프리세일즈 스튜디오(`UC7`)를 **로그인 기반 폐쇄형 B2B 파트너 포털(Track 1: Web App 개발·검증 샌드박스)** 로 확장하고, 이후 **Salesforce App UI Bundle(`salesforceapp`, 향후 Experience Cloud B2B Partner Portal 전환 전의 독립 호스트)에 동일 파트너 포털 UI를 리패키징 배포(Track 2)** 하여 **Sales Cloud 영업사원 표준 `Opportunity`/`Task`와 양방향 통신**하기 위한 기준 명세서입니다.
+
+> **채널 역할 구분**:
+> - **Web App (`peter-demo-3a387.web.app`)**: 자유로운 기능 검증·단독 시연용 샌드박스 환경(`hostMode: "web"`).
+> - **Salesforce App (`salesforceapp` UIBundle)**: 실제 파트너가 로그인해 사용하는 B2B Partner Portal 씬(`hostMode: "salesforce"`). 현재는 Experience Cloud 구축 전 단계로 독립 Salesforce App 내부에서 실행되며, 영업사원은 Sales Cloud 표준 `Opportunity` / `Task` 화면에서 직접 응대합니다(Web App ↔ Salesforce 간 실시간 직접 연동 씬은 불필요).
 
 ### 3-Layer 데이터 소유권 경계표
 
@@ -26,14 +30,14 @@
 - **비로그인 = Tier 1 공개 Trade Hub**: 기존 브라우저 내장 엔진([uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs))을 Tier 1 공개 쇼케이스로 **동결**합니다(폐쇄형 포털 상태 머신을 브라우저에 이중 구현하지 않음).
 - **로그인 = Tier 2 폐쇄형 Partner Portal**: **Live FastAPI 전용**으로 자동 전환됩니다. Tier 1 탐색 중(Suite BOM / RFP VE 작업 중) 로그인하면 `POST /uc7/partner/projects/promote`를 호출해 현재 작업 구성을 Tier 2 영속 프로젝트로 승격 저장합니다.
 
-### 2.2 Zero-Fork 호스트 부트 설정 (`portalRole` + Transport Adapter)
-향후 Web App 소스를 Salesforce UI Bundle로 분기 없이 배포하기 위해 **통신 계층(Transport Adapter)** 과 **UI 역할 모드(`portalRole`)** 를 호스트 부트 설정에서 주입합니다.
+### 2.2 Zero-Fork 호스트 부트 설정 (`hostMode` + Transport Adapter)
+Web App에서 검증한 **B2B 파트너 포털 5탭 UI([uc7-partner-shell.mjs](../public/uc7-partner-shell.mjs))** 를 분기 없이 Salesforce UI Bundle로 리패키징([sync-uc7-from-public.mjs](../salesforce-app/scripts/sync-uc7-from-public.mjs))하기 위해 **통신 계층(Transport Adapter)** 과 **호스트 모드(`hostMode`)**, DOM 루트(`rootEl`) + `destroy()` 라이프사이클을 주입합니다.
 
-- **Transport 어댑터 경계**: 신규 `/uc7/partner/*` REST 호출은 UI 컴포넌트 내부에서 직접 `fetch()` 호출을 금지하며, 호스트별로 교체 가능한 어댑터(`FirebaseTransport` vs. `SalesforceApexTransport`)를 통해서만 호출해 Salesforce CSP/LWS 및 CORS 제약을 해결합니다.
-- **호스트별 `portalRole: "buyer" | "bsr"` 분기**:
-  - **Firebase Web App (`portalRole: "buyer"`)**: 외부 구매 의사결정자용 4대 탭 셸(`My Desk` / `Projects & BOM` / `Submittals` / `BSR Requests`) 렌더링.
-  - **Salesforce UI Bundle (`portalRole: "bsr"`)**: 내부 LG 영업사원용 `BSR Review Queue` + AI EOL 대체 SKU 탐색 + 확정 회신 폼 중심 셸 렌더링.
-  - UI 숨김에만 의존하지 않고 서버 측 권한(`Firebase Bearer` vs. `X-UC7-Service-Key`)과 `1:1`로 강제 결합합니다.
+- **Transport 어댑터 경계**: 신규 `/uc7/partner/*` REST 호출은 UI 컴포넌트 내부에서 직접 `fetch()` 호출을 금지하며, 호스트별로 교체 가능한 어댑터(`FirebasePartnerTransport` vs. `SalesforceApexPartnerTransport`)를 통해서만 호출해 Salesforce CSP/LWS 및 CORS 제약을 해결합니다.
+- **호스트별 `hostMode: "web" | "salesforce"` 분기 (공통 `portalRole: "buyer"` 파트너 포털)**:
+  - **Firebase Web App (`hostMode: "web"`)**: 개발·시연용 샌드박스. 5탭 파트너 포털과 Web 단독 시연용 `Demo Rep Simulator`를 포함합니다.
+  - **Salesforce App UI Bundle (`hostMode: "salesforce"`)**: 동일 5탭 파트너 포털을 렌더링하되 Web 전용 UI(Google 로그인·Local Preset 토글·Web `Demo Rep Simulator`)를 숨기고, 영업사원이 작업할 Sales Cloud `Opportunity` / `Task` 참조 링크와 live Sales Cloud 업데이트 내역을 표시합니다.
+  - 관리자/데모 환경에서의 페르소나 전환은 `X-UC7-Service-Key` 프록시 + `?persona=`(`demo_persona_key`) 기반으로 단순하게 유지합니다.
 
 ### 2.3 서버 권위적 파트너 프로필 & 3대 데모 페르소나
 - **권위적 로딩**: 클라이언트는 계약 단가·여신·면세 여부를 절대 전송하지 않으며(허용 데모 계정에서만 `demo_persona_key` 전달), 서버가 `partner_ops.db`에서 `partner_type`, `sf_account_id`, `resale_cert_verified`, `reference_discount_band`, 조회 스코프를 권위적으로 로드합니다.
@@ -53,8 +57,8 @@
 | 엔드포인트 그룹 | 허용 인증 (`verify_uc7_caller` / `verify_partner_caller`) | 차단 및 격리 규칙 |
 |---|---|---|
 | `POST /uc7/a2ui/turn` | Firebase Bearer, `X-UC7-Service-Key`, `uc7sf.*` Stream Token | `uc7sf.*`는 Direct SSE 턴 스트리밍 전용 유지 |
-| `/uc7/partner/me`, `/projects*`, `/requests` (조회·제출), `/eol-substitutes`, `/demo/reset` | Firebase Bearer (`buyer`) 또는 `X-UC7-Service-Key` (`bsr`) | `uc7sf.*` Stream Token 접근 차단 (`403`); 바이어는 자신의 `partner_account_id` 범위만 접근 |
-| `POST /uc7/partner/requests/{id}/confirm`, `POST /uc7/partner/requests/{id}/link-sf` | **`X-UC7-Service-Key` 전용** | 일반 Firebase 바이어 토큰 자가 승인 원천 차단 (`403`); Track 1 단독 시연용 BSR 시뮬레이터는 서버 측 `enableDemoBsrSimulator` 플래그 + 허용 Admin 이메일 목록으로 격리(Track 2 연결 시 비활성화 가능) |
+| `/uc7/partner/me`, `/projects*`, `/requests` (조회·제출), `/eol-substitutes`, `/demo/reset` | Firebase Bearer 또는 `X-UC7-Service-Key` (+ `?persona=`) | `uc7sf.*` Stream Token 접근 차단 (`403`); 파트너 계정(`partner_account_id` 또는 `?persona=` 지정 데모 페르소나) 스코프 조회·수정 |
+| `POST /uc7/partner/requests/{id}/confirm`, `POST /uc7/partner/requests/{id}/link-sf` | **`X-UC7-Service-Key` 전용** *(Web 단독 시연용 `/confirm`은 격리 Admin 플래그)* | 일반 Firebase 바이어 토큰 차단 (`403`); Salesforce App에서는 `Uc7PartnerLinkQueueable`이 `/link-sf`만 호출해 Sales Cloud `Opportunity`/`Task` ID를 역기록하고, 영업사원은 Sales Cloud 표준 화면에서 응대 |
 
 ---
 
@@ -70,7 +74,7 @@
 - **자동 컨텍스트 동기화**: 매 채팅 턴마다 우측 활성 탭(`my_desk` | `projects_bom` | `submittals` | `bsr_requests`), `active_project_id`, `quote_revision_id`를 `workspace_context`로 전달합니다.
 - **2단계 도메인 라우팅 게이트**: `Decision-1` 호출 시 `workspace_context`를 제약으로 함께 전달해 1단계 도메인 게이트(`SPEC_QUOTE` / `COLLAB_REQUEST` / `ADVISORY`)로 먼저 분기한 뒤 하위 블루프린트를 선택해 의도 충돌을 방지합니다.
 - **자동 탭 전환 규칙**: `My Desk`·목록 같은 정적 REST 뷰에서 좌측 Copilot에 작업 발화를 입력해 A2UI 표면이 반환되면 우측 캔버스를 해당 A2UI 작업 탭으로 자동 전환합니다. 단, `ADVISORY` (`ui_action: "preserve"`) 응답은 현재 뷰를 유지합니다.
-- **Dual-Tab 실시간 시연 반영**: `BSR Requests` 및 프로젝트 상세 화면이 활성화된 동안 **경량 5초 Polling**과 **수동 새로고침 버튼**을 제공해 Track 2 Salesforce BSR 확정이 Web Partner Portal에 즉시 반영되도록 합니다.
+- **탭 전환 및 수동 새로고침 기반 최신화**: `Sales Rep Requests` 탭 전환 및 헤더 `↻ Sync` 시 `GET /partner/requests`를 호출해 Sales Cloud 표준 `Task`/`Opportunity`의 최신 상태·코멘트·금액 변경사항을 즉시 병합 표시합니다(상시 5초 자동 Polling 없음).
 
 ### 3.3 A2UI v1.0 카탈로그 슬림 상한 (15종 → 17종, 총 35종)
 - 고정 탐색·목록 UI(상단 헤더, 프로젝트 목록, 요청 티켓 타임라인)는 정적 REST 뷰로 가볍게 유지하고, A2UI 캔버스는 AI 판단·시뮬레이션·비교 구간에만 집중합니다.
@@ -239,82 +243,67 @@ CREATE TABLE IF NOT EXISTS partner_audit_log (
 | `PATCH /uc7/partner/projects/{project_id}` | Firebase / Service Key | 현장명, ZIP, 공정 단계, `bill_to`/`ship_to` 메타 수정 |
 | `POST /uc7/partner/projects/{project_id}/revisions` | Firebase / Service Key | 불변 리비전(`rev N+1`) 신규 발행 (기존 동결 리비전 덮어쓰기 금지) |
 | `GET /uc7/partner/projects/{project_id}/submittal-audit` | Firebase / Service Key | `skulytics.db` 실측 기반 SKU별 문서·간극·ADA·ENERGY STAR·BABA Gap Audit 반환 |
-| `GET /uc7/partner/requests` | Firebase / Service Key | 바이어: 자기 계정 요청 목록 / BSR(`sync_scope=queue`): 미종결(`status IN ('OPEN', 'IN_REVIEW')`) 또는 `sync_status != 'SYNCED'`(`PENDING_SF`/`RECONCILE_NEEDED`) 건만 반환 |
-| `POST /uc7/partner/requests` | Firebase / Service Key | 5대 BSR 요청 생성 + 대상 `quote_revision_id` 동결(`frozen_at` 기록), `sync_status='PENDING_SF'`, `create_idempotency_key` 저장·중복 방지 |
-| `POST /uc7/partner/requests/{request_id}/confirm` | **`X-UC7-Service-Key` 전용** *(Track 1 시연용은 격리 Admin 플래그)* | `decision` (`CONFIRMED` \| `COUNTER_OFFERED` \| `DECLINED`, 기본값 `CONFIRMED`), `confirm_idempotency_key`, `quote_revision_id`, `confirmed_total_usd`, `price_lock_expires_at`, `confirmed_delivery_eta`, `eol_substitute_sku`, `bsr_comment` 검증 후 확정. **동결된 `line_items_json`은 절대 변경하지 않고** 대체 SKU·확정 변경분·Pre/Post Diff를 `bsr_response_json` 및 `confirmed_*` 컬럼에만 기록, `sync_status = 'RECONCILE_NEEDED'` 설정 |
-| `POST /uc7/partner/requests/{request_id}/link-sf` | **`X-UC7-Service-Key` 전용** | Salesforce DML 커밋 후 `sf_opportunity_id`, `sf_request_id` 역기록 및 `sync_status = 'SYNCED'` 전환 (멱등 처리) |
+| `GET /uc7/partner/requests` | Firebase / Service Key | 활성 파트너 계정(`partner_account_id` + `?project_id=`) 요청 목록 반환. Salesforce App 경유 시 Apex가 Sales Cloud 표준 `Task`/`Opportunity` 최신 상태·코멘트·금액을 실시간 병합 |
+| `POST /uc7/partner/requests` | Firebase / Service Key | 5대 Sales Rep 요청 생성 + 대상 `quote_revision_id` 동결(`frozen_at` 기록), `sync_status='PENDING_SF'`, `create_idempotency_key` 저장·중복 방지 + Salesforce Outbound용 프로젝트/계정/기준금액 메타 반환 |
+| `POST /uc7/partner/requests/{request_id}/confirm` | **`X-UC7-Service-Key` / 격리 Admin 플래그** | Web 단독 시연용 Simulator 확정. `TECH`/`COI`/`DISP` 등 비가격 요청에서 `confirmed_total_usd` 생략 시 기존 확정가/Price Lock 보존 또는 `confirmed_total_usd=None` & `REFERENCE_ESTIMATE` 유지 |
+| `POST /uc7/partner/requests/{request_id}/link-sf` | **`X-UC7-Service-Key` 전용** | Salesforce `Opportunity`/`Task` DML 커밋 후 `sf_opportunity_id`, `sf_request_id` 역기록 및 `sync_status = 'SYNCED'` 전환 (멱등 처리) |
 | `POST /uc7/partner/eol-substitutes` | Firebase / Service Key | `skulytics.db` 기반 컷아웃 폭 이하(`<= width_in`) + 동일 카테고리·연료·배기·ADA 대체 SKU 후보 반환 |
 
 ---
 
-## 6. Track 2 Salesforce Option A (`Opportunity` + `[UC7-*]` `Task`) 및 4대 엣지케이스 가드레일
+## 6. Track 2 Salesforce Option A (`Opportunity` + `[UC7-*]` `Task`) 네이티브 양방향 통신
 
 ### 6.1 Salesforce 표준 오브젝트 매핑 (Custom Object 미사용)
 
 | 도메인 엔티티 | Salesforce 표준 오브젝트 | 매핑 및 멱등성 규칙 |
 |---|---|---|
-| **파트너 법인** | `Account` | `partner_accounts.sf_account_id`와 연결 |
-| **파트너 프로젝트** | `Opportunity` | `AccountId` 연결, **`Name` 결정론적 키 필수**: `[<project_id>][UC7] <project_name>` (동일 프로젝트 복수 요청 동시 Pull-Sync 시 `Opportunity` 중복 생성 방지), `StageName`, `Amount = confirmed_total_usd ?? reference_total_usd`, `CloseDate = target_trim_out_date` |
-| **5대 BSR 협조 요청** | `Task` (`WhatId = Opportunity.Id`) | **`Subject` 결정론적 Prefix 키 필수**: `[<request_id>][UC7-<TYPE>] <ProjectName> — <Summary>` (선행 와일드카드 없는 `LIKE '[REQ-...]%'` 인덱스 친화적 SOQL 조회)<br>**`Description` 무결성**: 깨지기 쉬운 대용량 JSON 대신 사람이 읽는 요약본 + `request_id` / `quote_revision_id` 참조 메타만 기록<br>`Status`: `Open` (`Not Started`/`In Progress`) → `Completed` (단일 쓰기 경로: `BSR Review Queue` 전용) |
+| **파트너 법인** | `Account` | Bulk SOQL 3단계 실존 검증(`sf_account_id` → `Account.Name` 정확 매칭 → 미존재 시 `null` 안전 처리) |
+| **파트너 프로젝트** | `Opportunity` | `AccountId` 연결, **`Name` 결정론적 Prefix 키 필수**: `[<project_id>][UC7] <project_name>` (동일 프로젝트 복수 요청 시 `Opportunity` 중복 생성 방지), `StageName`, `Amount = reference_total_usd > 0`, `CloseDate = target_trim_out_date ?? Date.today().addDays(90)` |
+| **5대 Sales Rep 협조 요청** | `Task` (`WhatId = Opportunity.Id`) | **`Subject` 결정론적 Prefix 키 필수**: `[<request_id>][UC7-<TYPE>] <ProjectName> — <Summary>` (`LIKE '[REQ-...]%'` 인덱스 친화적 SOQL 조회)<br>**`Description` 무결성**: JSON 덤프 대신 사람이 읽는 요약 + `Request ID` / `Quote Revision ID` 참조 메타만 기록<br>`Status`: `Not Started` / `In Progress` / `Waiting on someone else` / `Completed` (영업사원이 Sales Cloud 표준 화면에서 직접 업데이트) |
 
-### 6.2 Pull-Sync 트랜잭션 분리, 멱등 Dedup 및 자가 복구(Reconcile) 시퀀스
-현행 [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls)의 SF→OCI 단방향 호출 구조 위에서 **`Uncommitted work pending` 예외와 중복 `Task` 생성을 원천 차단**합니다.
+### 6.2 Partner → Sales Cloud Outbound (`POST /partner/requests`)
+Salesforce App 내 포털에서 파트너가 협조 요청을 제출하면 **`Uncommitted work pending` 없이** Sales Cloud 영업사원 업무 레코드를 즉시 생성합니다.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant BSR as "LG BSR (Salesforce UI Bundle)"
+    participant Partner as "B2B Partner (Salesforce App UIBundle)"
     participant Apex as "Uc7A2uiProxyRest (Apex)"
-    participant SF as "Salesforce DB (Opp / Task)"
-    participant Q as "Queueable (AllowsCallouts)"
     participant OCI as "OCI /uc7/partner/*"
+    participant SF as "Sales Cloud DB (Opp / Task)"
+    participant Q as "Uc7PartnerLinkQueueable"
 
-    BSR->>Apex: "Open BSR Review Queue -> GET /uc7/a2ui/partner/queue"
-    Apex->>OCI: "1. Callout: GET /uc7/partner/requests?sync_scope=queue"
-    OCI-->>Apex: "Pending & Confirmed requests (request_id, quote_revision_id, sf_ids)"
-
-    Apex->>SF: "2. Dedup Prefix SOQL: Task WHERE Subject LIKE '[REQ-...]%' & Opp WHERE Name LIKE '[PRJ-...]%'"
-    alt "Reconcile Case: OCI == CONFIRMED && SF Task.Status != 'Completed'"
-        Apex->>SF: "3. Self-Healing DML: Close Task (Completed) + Sync Opp Amount/Stage (No OCI Callout)"
-    else "New Request: SF Task not found"
-        Apex->>SF: "4. DML Insert Opportunity ([project_id][UC7] ...) + Task ([request_id][UC7-TYPE] ...)"
-    end
-    Apex-->>BSR: "Return Queue Items (DML committed)"
-
-    opt "Unlinked SF IDs or sync_status != 'SYNCED' after DML commit"
-        Apex->>Q: "5. Enqueue separate Queueable(Database.AllowsCallouts) or Client Follow-up"
-        Q->>OCI: "6. POST /uc7/partner/requests/{id}/link-sf (sf_opportunity_id, sf_request_id -> sync_status='SYNCED')"
+    Partner->>Apex: "POST /uc7/a2ui/partner/requests (?persona=...)"
+    Apex->>OCI: "1. Callout FIRST: POST /uc7/partner/requests (X-Salesforce-User)"
+    alt "OCI 201 Created"
+        OCI-->>Apex: "Created Request + Project/Account/RefTotal Metadata"
+        Apex->>SF: "2. Dedup Prefix SOQL (Opp [PRJ-...] & Task [REQ-...]) + DML Insert"
+        Apex->>Q: "3. Enqueue Single Queueable(Database.AllowsCallouts)"
+        Q->>OCI: "4. POST /uc7/partner/requests/{id}/link-sf (sf_opportunity_id, sf_request_id -> SYNCED)"
+        Apex-->>Partner: "201 Created + Lightning Opportunity/Task URLs"
+    else "OCI 4xx / 5xx"
+        Apex-->>Partner: "Return Error (0 Salesforce DML)"
     end
 ```
 
-### 6.3 BSR Confirm (Apex Callout-before-DML) & 불일치 자가 복구 시퀀스
+### 6.3 Sales Cloud → Partner Return Path (`GET /partner/requests`)
+영업사원이 Sales Cloud 표준 `Opportunity` / `Task` 화면에서 `Task.Status`(예: `Completed`, `In Progress`, `Waiting on someone else`)나 코멘트(`Description`)·단계(`StageName`)·금액(`Amount`)을 갱신하면, 파트너가 포털에서 `Sales Rep Requests` 탭을 열거나 `↻ Sync`를 누를 때 읽기 전용으로 즉시 병합 반영됩니다.
 
 ```mermaid
 sequenceDiagram
     autonumber
-    participant BSR as "LG BSR (BSR Review Queue)"
+    participant Rep as "LG Sales Rep (Sales Cloud Opportunity/Task)"
+    participant SF as "Sales Cloud DB"
+    participant Partner as "B2B Partner (Salesforce App UIBundle)"
     participant Apex as "Uc7A2uiProxyRest (Apex)"
     participant OCI as "OCI /uc7/partner/*"
-    participant SF as "Salesforce DB (Opp / Task)"
-    participant Web as "Buyer Web Portal (5s Polling)"
 
-    BSR->>Apex: "Submit Confirmation (decision, confirmed_total, price_lock_expires_at, eta, eol_sku, comment)"
-    Apex->>OCI: "1. Callout FIRST: POST /uc7/partner/requests/{id}/confirm (confirm_idempotency_key, quote_revision_id)"
-    alt "OCI 200 OK"
-        OCI-->>Apex: "Confirmed Snapshot (status=CONFIRMED, sync_status=RECONCILE_NEEDED, pricing_status=BSR_CONFIRMED)"
-        Apex->>SF: "2. DML Update Task(Status=Completed, Summary) & Opp(Amount, StageName)"
-        alt "SF DML Succeeds"
-            Apex->>Q: "3. Queueable / Follow-up: POST /link-sf -> sync_status='SYNCED'"
-        else "SF DML Fails (Validation Rule / Required Field)"
-            Note over Apex,OCI: "OCI는 CONFIRMED + sync_status=RECONCILE_NEEDED, SF Task는 Open 상태로 잔류"
-            Note over BSR,SF: "다음 Pull-Sync(sync_scope=queue) 시 Reconcile 규칙이 OCI 재호출 없이 SF Task/Opp 닫기 복구 후 link-sf로 SYNCED 전환"
-        end
-        Apex-->>BSR: "200 OK (Confirmed)"
-    else "OCI 4xx / 5xx"
-        Apex-->>BSR: "Return Error (No SF DML executed)"
-    end
-    Web->>OCI: "Polling / Manual Refresh -> GET /uc7/partner/requests"
-    OCI-->>Web: "BSR Confirmed Snapshot + Price Lock Badge + Confirmed Diff"
+    Rep->>SF: "Update Task (Status='Completed', Description=Notes) / Opp (StageName, Amount)"
+    Partner->>Apex: "Open Sales Rep Requests or Click Sync -> GET /uc7/a2ui/partner/requests"
+    Apex->>OCI: "1. Callout: GET /uc7/partner/requests (?persona=...)"
+    OCI-->>Apex: "Partner Requests List"
+    Apex->>SF: "2. Read-Only Bulk SOQL: Task + Opportunity (0 DML)"
+    Apex-->>Partner: "3. Merged Requests + sf_sales_cloud_update + Task/Opp Lightning URLs"
 ```
 
 ---
@@ -323,6 +312,6 @@ sequenceDiagram
 
 | 단계 | 목표 | 핵심 구현 범위 & 완료 기준(Exit Gate) |
 |---|---|---|
-| **Track 1 — Phase 0** | 안전한 백엔드·DB·모듈 기반 확보 | `server/uc7_partner/` 패키지 분리 (`partner_db.py`, `pricing_provider.py`, `submittal_audit.py`, `collab_service.py`, `partner_router.py`), `partner_ops.db` WAL 분리 및 데모 리셋, `/uc7/partner/*` API 및 AuthN/AuthZ 격리, `FirebaseTransport` 어댑터 초안<br>**게이트**: 기존 `pytest tests/test_uc7_a2ui.py` 40/40 무중단 통과 + 신규 파트너 Pytest 스위트 통과 |
-| **Track 1 — Phase 1** | Web App 코어 폐쇄형 포털 완성 | `portalRole: "buyer"` 콤팩트 2단 헤더(`<= 80px`), 영속 프로젝트/리비전, Tier 1→2 승격 서버 재그라운딩, 부자재(`$0/TBD`)·배송등급 견적, EOL 폭 이하 대체 추천, `SubmittalReadinessBoard` + `BsrCollabRequestComposer`(A2UI 2종 상한), 유통사 이중 내보내기, 격리된 Demo BSR 시뮬레이터<br>**게이트**: `node --test tests/uc7-a2ui-demo.test.mjs` (`STRICT_VALIDATION` 동기화 포함) + `uc7-design-audit` (1920/1440/1280) 0건 위반 |
-| **Track 2 — Phase 2** | Salesforce UI Bundle & Option A 연동 | `SalesforceApexTransport` + `portalRole: "bsr"` (`BSR Review Queue`) 무분기 빌드, `Uc7A2uiProxyRest.cls` `/uc7/partner/*` 범용 포워딩·`Queueable` Pull-Sync(Dedup + Reconcile)·Callout-before-DML Confirm, Buyer Web Portal 5초 Polling 반영<br>**게이트**: `Uc7A2uiProxyRestTest.cls` Apex 단위 테스트 + Dual-Tab(Web Buyer ↔ SF BSR) E2E 검증 통과 |
+| **Track 1 — Phase 0** | 안전한 백엔드·DB·모듈 기반 확보 | `server/uc7_partner/` 패키지 분리 (`partner_db.py`, `pricing_provider.py`, `submittal_audit.py`, `collab_service.py`, `partner_router.py`), `partner_ops.db` WAL 분리 및 데모 리셋, `/uc7/partner/*` API, `FirebasePartnerTransport` |
+| **Track 1 — Phase 1** | Web App 검증 샌드박스 완성 | `hostMode: "web"` 콤팩트 2단 헤더(`<= 80px`), 영속 프로젝트/리비전, Tier 1→2 승격 서버 재그라운딩, 부자재(`$0/TBD`)·배송등급 견적, EOL 폭 이하 대체 추천, `SubmittalReadinessBoard` + `BsrCollabRequestComposer`(A2UI 2종 상한), 유통사 이중 내보내기, Web 단독 Demo Rep Simulator (`TECH`/`COI`/`DISP` 비가격 가드 포함)<br>**게이트**: `pytest` + `node --test` 전체 통과 |
+| **Track 2 — Phase 2** | Salesforce App 리패키징 & Sales Cloud 양방향 통신 | `uc7-partner-shell.mjs`(`rootEl` + `destroy()` + `hostMode: "salesforce"` + Polling 제거) Zero-Fork 동기화, `Uc7A2uiProxyRest.cls` 파트너 포털 프록시·`POST /partner/requests`(Callout-before-DML Opp/Task 생성 + `Uc7PartnerLinkQueueable`)·`GET /partner/requests`(Sales Cloud Return Path 병합)<br>**게이트**: `Uc7A2uiProxyRestTest.cls` + Vitest + `asset3-dev` Org 배포 및 E2E 왕복 검증 통과 |

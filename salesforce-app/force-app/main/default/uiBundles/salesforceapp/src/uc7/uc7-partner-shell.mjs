@@ -1,0 +1,934 @@
+/**
+ * UC7 Closed B2B Partner Portal Shell (portalRole: 'buyer' | 'bsr').
+ * Strictly zero direct HTTP calls: all /uc7/partner/* requests go through uc7-partner-transport.mjs.
+ */
+
+import { createPartnerApiClient } from './uc7-partner-transport.mjs';
+import {
+  buildSubmittalBinderHtml,
+  compileDistributorProposal,
+} from './uc7-a2ui-export.mjs';
+
+const PARTNER_TABS = [
+  { id: 'my_desk', label: 'My Desk' },
+  { id: 'projects_bom', label: 'Projects & BOM' },
+  { id: 'submittals', label: 'Submittals' },
+  { id: 'bsr_requests', label: 'Sales Rep Requests' },
+  { id: 'a2ui_canvas', label: 'A2UI Workspace' },
+];
+
+const DELIVERY_OPTIONS = [
+  { value: 'drop_ship', label: 'Dock Drop-Ship ($0/u)' },
+  { value: 'standard', label: 'Standard Jobsite ($145/u)' },
+  { value: 'white_glove', label: 'White-Glove In-Unit ($240/u)' },
+];
+
+const REQUEST_TYPE_OPTIONS = [
+  { value: 'SPA', label: 'SPA · Special Pricing & Price Lock' },
+  { value: 'EOL', label: 'EOL · Discontinued Model Substitute' },
+  { value: 'TECH', label: 'TECH · 208V / ADA / BABA Sign-Off' },
+  { value: 'COI', label: 'COI · Jobsite Delivery & Insurance' },
+  { value: 'DISP', label: 'DISP · Model Suite Display Allowance' },
+];
+
+function humanizeEnumFallback(rawVal, defaultLabel = '') {
+  const s = String(rawVal || '').trim();
+  if (!s) return defaultLabel;
+  if (!/^[A-Z0-9_]+$/.test(s)) return s;
+  return s
+    .replace(/\bBSR\b/g, 'LG')
+    .split('_')
+    .filter(Boolean)
+    .map((part) => (part === 'LG' || part === 'SF' ? part : part.charAt(0) + part.slice(1).toLowerCase()))
+    .join(' ');
+}
+
+function formatProjectStatus(rawStatus) {
+  const s = String(rawStatus || '').toUpperCase();
+  if (s === 'DRAFT') return 'Draft';
+  if (s === 'PENDING_BSR') return 'Pending LG Review';
+  if (s === 'BSR_CONFIRMED') return 'LG Confirmed';
+  if (s === 'PRICE_LOCK_EXPIRED') return 'Price Lock Expired';
+  return humanizeEnumFallback(rawStatus, 'Draft');
+}
+
+function formatPricingStatus(rawStatus) {
+  const s = String(rawStatus || '').toUpperCase();
+  if (s === 'REFERENCE_ESTIMATE') return 'Reference Estimate';
+  if (s === 'BSR_CONFIRMED') return 'LG Confirmed';
+  if (s === 'PRICE_LOCK_EXPIRED') return 'Price Lock Expired';
+  return humanizeEnumFallback(rawStatus, 'Reference Estimate');
+}
+
+function formatSyncStatus(rawSync) {
+  const s = String(rawSync || '').toUpperCase();
+  if (s === 'PENDING_SF') return 'Queued for Salesforce';
+  if (s === 'RECONCILE_NEEDED') return 'Updating Salesforce';
+  if (s === 'SYNCED') return 'Synced with Salesforce';
+  return humanizeEnumFallback(rawSync, '');
+}
+
+function formatRequestDecision(rawStatus) {
+  const s = String(rawStatus || '').toUpperCase();
+  if (s === 'OPEN') return 'Open';
+  if (s === 'IN_REVIEW') return 'In Review';
+  if (s === 'CONFIRMED') return 'Confirmed';
+  if (s === 'COUNTER_OFFERED') return 'Counter-Offered';
+  if (s === 'DECLINED') return 'Declined';
+  return humanizeEnumFallback(rawStatus, '');
+}
+
+function escapeHtml(raw) {
+  return String(raw ?? '')
+    .replace(/&/g, '&amp;')
+    .replace(/</g, '&lt;')
+    .replace(/>/g, '&gt;')
+    .replace(/"/g, '&quot;')
+    .replace(/'/g, '&#39;');
+}
+
+function downloadHtmlFile(filename, htmlText) {
+  if (typeof document === 'undefined') return;
+  const trimmed = String(htmlText || '');
+  const docHtml = /^<!doctype/i.test(trimmed.trimStart())
+    ? trimmed
+    : `<!DOCTYPE html><html lang="en"><head><meta charset="utf-8" /><meta name="viewport" content="width=device-width, initial-scale=1.0" /><title>${escapeHtml(filename)}</title></head><body style="margin:0;padding:24px;background:#F6F5F2;">${trimmed}</body></html>`;
+  const blob = new Blob([docHtml], { type: 'text/html;charset=utf-8' });
+  const url = URL.createObjectURL(blob);
+  const a = document.createElement('a');
+  a.href = url;
+  a.download = filename;
+  document.body.appendChild(a);
+  a.click();
+  a.remove();
+  setTimeout(() => URL.revokeObjectURL(url), 1000);
+}
+
+export function createUc7PartnerShell({
+  rootEl = null,
+  headerEl = null,
+  paneEl = null,
+  canvasStageEl = null,
+  streamBannerEl = null,
+  transport,
+  portalRole = 'buyer',
+  hostMode = 'web',
+  onStatus = () => {},
+  onAskCopilot = () => {},
+  getTier1PromoteIntent = () => null,
+} = {}) {
+  const normalizedHostMode = hostMode === 'salesforce' ? 'salesforce' : 'web';
+  const resolvedHeaderEl = headerEl || rootEl?.querySelector?.('[data-uc7-partner-header]') || null;
+  const resolvedPaneEl = paneEl || rootEl?.querySelector?.('[data-uc7-partner-pane]') || null;
+  const resolvedCanvasStageEl = canvasStageEl || rootEl?.querySelector?.('[data-uc7-canvas-stage]') || null;
+  const resolvedStreamBannerEl = streamBannerEl || rootEl?.querySelector?.('[data-uc7-stream-banner]') || null;
+
+  let active = false;
+  let destroyed = false;
+  let demoPersonaKey = '';
+  let activeTab = 'my_desk';
+  let meData = null;
+  let projects = [];
+  let activeProject = null;
+  let activeSubmittalAudit = null;
+  let requests = [];
+  let eolLookupResult = null;
+  let markupPct = 12;
+  let lastViewBeforeA2ui = 'my_desk';
+  let simOpenRequestId = '';
+  let actionInFlight = false;
+  let loadingCount = 0;
+  let loadingMessage = '';
+  let headerAbort = null;
+  let paneAbort = null;
+
+  const apiClient = transport
+    ? createPartnerApiClient({
+        transport,
+        portalRole,
+        getDemoPersonaKey: () => demoPersonaKey,
+      })
+    : null;
+
+  function makeSignal(prevAbort) {
+    if (prevAbort && typeof prevAbort.abort === 'function') {
+      prevAbort.abort();
+    }
+    if (typeof AbortController === 'function') {
+      return new AbortController();
+    }
+    return { signal: undefined, abort() {} };
+  }
+
+  function renderLoadingOverlay() {
+    resolvedHeaderEl?.classList?.toggle('is-loading', loadingCount > 0);
+    if (!resolvedPaneEl || typeof resolvedPaneEl.querySelector !== 'function' || typeof document === 'undefined') return;
+    const existing = resolvedPaneEl.querySelector('.uc7-pp-loading-overlay');
+    if (loadingCount <= 0) {
+      existing?.remove();
+      return;
+    }
+    if (existing) {
+      const lbl = existing.querySelector('[data-uc7-loading-label]');
+      if (lbl) lbl.textContent = loadingMessage || 'Syncing workspace...';
+      return;
+    }
+    const overlay = document.createElement('div');
+    overlay.className = 'uc7-pp-loading-overlay';
+    overlay.innerHTML = `<div class="uc7-pp-loading-pill" role="status" aria-live="polite"><span class="uc7-pp-spinner" aria-hidden="true"></span><span data-uc7-loading-label>${escapeHtml(loadingMessage || 'Syncing workspace...')}</span></div>`;
+    resolvedPaneEl.prepend(overlay);
+  }
+
+  async function withLoading(message, fn) {
+    if (destroyed) return undefined;
+    loadingCount += 1;
+    loadingMessage = message || 'Syncing workspace...';
+    renderLoadingOverlay();
+    try {
+      return await fn();
+    } finally {
+      loadingCount = Math.max(0, loadingCount - 1);
+      if (loadingCount === 0) loadingMessage = '';
+      renderLoadingOverlay();
+    }
+  }
+
+  function showStaticPane(show) {
+    if (resolvedPaneEl) resolvedPaneEl.hidden = !show;
+    if (resolvedCanvasStageEl) resolvedCanvasStageEl.hidden = Boolean(show);
+    if (resolvedStreamBannerEl) resolvedStreamBannerEl.hidden = Boolean(show);
+  }
+
+  function getActiveRevision() {
+    return activeProject?.active_revision || null;
+  }
+
+  function getWorkspaceContext() {
+    const rev = getActiveRevision();
+    return {
+      active_tab: activeTab,
+      active_project_id: activeProject?.project_id || '',
+      quote_revision_id: rev?.quote_revision_id || '',
+      portal_role: portalRole,
+      host_mode: normalizedHostMode,
+    };
+  }
+
+  async function refreshRequestsOnly() {
+    if (!apiClient || !active || destroyed) return;
+    const reqRes = await apiClient.listRequests();
+    if (destroyed || !active) return;
+    requests = Array.isArray(reqRes?.requests) ? reqRes.requests : [];
+    if (activeProject?.project_id) {
+      activeProject = await apiClient.getProject(activeProject.project_id);
+    }
+    if (destroyed || !active) return;
+    renderHeader();
+    if (activeTab !== 'a2ui_canvas') renderPane();
+  }
+
+  async function loadAll({ preserveProjectId = true } = {}) {
+    if (!apiClient || destroyed) return;
+    meData = await apiClient.getMe();
+    const projRes = await apiClient.listProjects();
+    projects = Array.isArray(projRes?.projects) ? projRes.projects : [];
+    const reqRes = await apiClient.listRequests();
+    requests = Array.isArray(reqRes?.requests) ? reqRes.requests : [];
+
+    const targetId = preserveProjectId && activeProject?.project_id
+      ? activeProject.project_id
+      : (projects[0]?.project_id || '');
+    if (targetId) {
+      try {
+        activeProject = await apiClient.getProject(targetId);
+      } catch {
+        activeProject = projects[0] || null;
+      }
+    } else {
+      activeProject = null;
+    }
+    activeSubmittalAudit = null;
+    if (destroyed || !active) return;
+    renderHeader();
+    if (activeTab === 'submittals' && activeProject?.project_id) {
+      activeSubmittalAudit = await apiClient.getSubmittalAudit(activeProject.project_id);
+    }
+    if (destroyed || !active) return;
+    if (activeTab === 'a2ui_canvas') {
+      showStaticPane(false);
+    } else {
+      showStaticPane(true);
+      renderPane();
+    }
+  }
+
+  function renderHeader() {
+    if (!resolvedHeaderEl) return;
+    if (destroyed || !active || !meData) {
+      headerAbort?.abort();
+      resolvedHeaderEl.hidden = true;
+      resolvedHeaderEl.replaceChildren();
+      return;
+    }
+    headerAbort = makeSignal(headerAbort);
+    const sigOpts = headerAbort.signal ? { signal: headerAbort.signal } : undefined;
+    resolvedHeaderEl.hidden = false;
+    const acct = meData.partnerAccount || {};
+    const personas = Array.isArray(meData.availablePersonas) ? meData.availablePersonas : [];
+    const tier1Intent = typeof getTier1PromoteIntent === 'function' ? getTier1PromoteIntent() : null;
+    const taxBadge = acct.resale_cert_verified ? 'Resale Cert · Tax $0' : 'Est. Tax 8.25%';
+
+    resolvedHeaderEl.innerHTML = `
+      <div class="uc7-ph-row1">
+        <div class="uc7-ph-identity">
+          <span class="uc7-ph-company">${escapeHtml(acct.company_name || 'Partner Account')}</span>
+          <span class="uc7-ph-chip">${escapeHtml(acct.partner_type || 'Multi-Family Builder')}</span>
+          <span class="uc7-ph-chip is-muted">${escapeHtml(taxBadge)}</span>
+          <span class="uc7-ph-bsr">Sales Rep: <strong>${escapeHtml(acct.assigned_bsr_name || 'LG Sales Rep')}</strong></span>
+        </div>
+        <div class="uc7-ph-controls">
+          ${meData.demoPersonaSwitchAllowed && personas.length ? `
+            <label class="uc7-ph-select-wrap">
+              <span>Persona</span>
+              <select class="uc7-ph-select" data-uc7-ph="persona">
+                ${personas.map((p) => `<option value="${escapeHtml(p.demo_persona_key)}" ${p.demo_persona_key === (demoPersonaKey || acct.demo_persona_key) ? 'selected' : ''}>${escapeHtml(p.partner_type)} (${escapeHtml(p.company_name)})</option>`).join('')}
+              </select>
+            </label>
+          ` : ''}
+          ${activeTab === 'a2ui_canvas' && tier1Intent?.selected_skus?.length ? `<button type="button" class="uc7-ph-btn is-accent" data-uc7-ph="promote" ${actionInFlight ? 'disabled' : ''}>Save Tier 1 (${tier1Intent.selected_skus.length} SKUs) → Project</button>` : ''}
+          ${meData.demoPersonaSwitchAllowed ? `<button type="button" class="uc7-ph-btn" data-uc7-ph="reset_demo" title="Reset partner demo workspace projects to initial seed data">Demo Reset</button>` : ''}
+        </div>
+      </div>
+      <div class="uc7-ph-row2">
+        <nav class="uc7-ph-tabs" role="tablist" aria-label="Partner Portal Sections">
+          ${PARTNER_TABS.map((t) => `
+            <button type="button" role="tab" aria-selected="${activeTab === t.id ? 'true' : 'false'}"
+              class="uc7-ph-tab ${activeTab === t.id ? 'is-active' : ''}" data-uc7-tab-btn="${t.id}">
+              ${escapeHtml(t.label)}
+              ${t.id === 'bsr_requests' ? `<span class="uc7-ph-count">${Number(meData.counts?.openRequests || 0)}</span>` : ''}
+            </button>
+          `).join('')}
+        </nav>
+        <div class="uc7-ph-right-meta">
+          ${activeProject ? `<span class="uc7-ph-proj-pill" title="${escapeHtml(activeProject.project_name)}">${escapeHtml(activeProject.project_id)} · ${escapeHtml(formatProjectStatus(activeProject.effective_status || activeProject.status))}</span>` : ''}
+          <button type="button" class="uc7-ph-btn" data-uc7-ph="refresh" title="Refresh partner workspace">↻ Sync</button>
+        </div>
+      </div>
+    `;
+
+    resolvedHeaderEl.querySelector('[data-uc7-ph="persona"]')?.addEventListener('change', async (e) => {
+      demoPersonaKey = e.target.value || '';
+      activeProject = null;
+      await withLoading('Switching partner persona...', () => loadAll({ preserveProjectId: false }));
+      onStatus(`Switched partner persona to ${meData?.partnerAccount?.company_name || demoPersonaKey}.`);
+    }, sigOpts);
+
+    resolvedHeaderEl.querySelector('[data-uc7-ph="reset_demo"]')?.addEventListener('click', async () => {
+      await withLoading('Resetting demo workspace projects...', async () => {
+        await apiClient.resetDemo();
+        activeProject = null;
+        await loadAll({ preserveProjectId: false });
+      });
+      onStatus('Demo workspace projects reset to initial state.');
+    }, sigOpts);
+
+    resolvedHeaderEl.querySelector('[data-uc7-ph="promote"]')?.addEventListener('click', async (ev) => {
+      if (actionInFlight) return;
+      const intent = getTier1PromoteIntent();
+      if (!intent) return;
+      actionInFlight = true;
+      ev.currentTarget.disabled = true;
+      try {
+        await promoteFromTier1(intent);
+      } finally {
+        actionInFlight = false;
+        renderHeader();
+      }
+    }, sigOpts);
+
+    resolvedHeaderEl.querySelector('[data-uc7-ph="refresh"]')?.addEventListener('click', async () => {
+      await withLoading('Synchronizing partner workspace...', () => loadAll({ preserveProjectId: true }));
+      onStatus('Synchronized partner workspace.');
+    }, sigOpts);
+
+    resolvedHeaderEl.querySelectorAll('[data-uc7-tab-btn]').forEach((btn) => {
+      btn.addEventListener('click', () => switchTab(btn.dataset.uc7TabBtn), sigOpts);
+    });
+  }
+
+  async function switchTab(tabId) {
+    if (destroyed || !PARTNER_TABS.some((t) => t.id === tabId)) return;
+    if (tabId !== 'a2ui_canvas') lastViewBeforeA2ui = tabId;
+    activeTab = tabId;
+    renderHeader();
+    if (tabId === 'a2ui_canvas') {
+      showStaticPane(false);
+    } else {
+      showStaticPane(true);
+      if (tabId === 'submittals' && activeProject?.project_id && !activeSubmittalAudit && apiClient) {
+        await withLoading('Running Submittal Gap Audit...', async () => {
+          activeSubmittalAudit = await apiClient.getSubmittalAudit(activeProject.project_id);
+        });
+      } else if (tabId === 'bsr_requests' && apiClient && active) {
+        await withLoading('Refreshing Sales Rep timeline...', () => refreshRequestsOnly());
+        return;
+      }
+      if (!destroyed && active) renderPane();
+    }
+  }
+
+  function renderPane() {
+    if (destroyed || !resolvedPaneEl || !active || activeTab === 'a2ui_canvas') return;
+    paneAbort = makeSignal(paneAbort);
+    const sigOpts = paneAbort.signal ? { signal: paneAbort.signal } : undefined;
+    if (activeTab === 'my_desk') renderMyDesk(sigOpts);
+    else if (activeTab === 'projects_bom') renderProjectsBom(sigOpts);
+    else if (activeTab === 'submittals') renderSubmittals(sigOpts);
+    else if (activeTab === 'bsr_requests') renderBsrRequests(sigOpts);
+    renderLoadingOverlay();
+  }
+
+  function renderMyDesk(sigOpts) {
+    const acct = meData?.partnerAccount || {};
+    const draftCount = projects.filter((p) => (p.effective_status || p.status) === 'DRAFT').length;
+    const pendCount = projects.filter((p) => (p.effective_status || p.status) === 'PENDING_BSR').length;
+    const confCount = projects.filter((p) => (p.effective_status || p.status) === 'BSR_CONFIRMED').length;
+    const expCount = projects.filter((p) => (p.effective_status || p.status) === 'PRICE_LOCK_EXPIRED').length;
+
+    resolvedPaneEl.innerHTML = `
+      <div class="uc7-pp-wrap">
+        <div class="uc7-pp-hero">
+          <div>
+            <h2>${escapeHtml(acct.company_name || 'Partner Command Center')}</h2>
+            <p>${escapeHtml(acct.partner_type || '')} · Reference Band: <strong>${escapeHtml(acct.reference_discount_band || '')}</strong> · Assigned Sales Rep: ${escapeHtml(acct.assigned_bsr_name || '')}</p>
+          </div>
+          <div class="uc7-pp-kpis">
+            <span class="uc7-pp-kpi"><strong>${draftCount}</strong> Draft</span>
+            <span class="uc7-pp-kpi is-warn"><strong>${pendCount}</strong> Pending LG Review</span>
+            <span class="uc7-pp-kpi is-ok"><strong>${confCount}</strong> LG Confirmed</span>
+            ${expCount ? `<span class="uc7-pp-kpi is-err"><strong>${expCount}</strong> Expired</span>` : ''}
+          </div>
+        </div>
+
+        <div class="uc7-pp-grid">
+          ${projects.length ? projects.map((p) => {
+            const rev = p.active_revision || {};
+            const st = p.effective_status || p.status;
+            const total = rev.confirmed_total_usd ?? rev.reference_total_usd ?? 0;
+            return `
+              <div class="uc7-pp-card" data-uc7-open-proj="${escapeHtml(p.project_id)}">
+                <div class="uc7-pp-card-top">
+                  <span class="uc7-pp-code">${escapeHtml(p.project_id)}</span>
+                  <span class="uc7-pp-status st-${escapeHtml(st.toLowerCase())}">${escapeHtml(formatProjectStatus(st))}</span>
+                </div>
+                <h3>${escapeHtml(p.project_name)}</h3>
+                <div class="uc7-pp-meta">ZIP ${escapeHtml(p.jobsite_zip)} · ${escapeHtml(p.construction_phase)} · Rev ${Number(rev.revision_no || 1)}</div>
+                <div class="uc7-pp-price">$${Number(total).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</div>
+                <div class="uc7-pp-badge">${escapeHtml(rev.pricing_badge || 'Reference Budget Estimate')}</div>
+              </div>
+            `;
+          }).join('') : `
+            <div class="uc7-pp-box">
+              <strong>No saved projects yet</strong>
+              <p class="uc7-pp-meta">Explore LG commercial models in A2UI Workspace, then click Save Tier 1 → Project.</p>
+              <button type="button" class="uc7-ph-btn is-accent" data-uc7-md="go_a2ui" style="margin-top:10px;">Explore Products in A2UI Workspace →</button>
+            </div>
+          `}
+        </div>
+      </div>
+    `;
+
+    resolvedPaneEl.querySelector('[data-uc7-md="go_a2ui"]')?.addEventListener('click', () => switchTab('a2ui_canvas'), sigOpts);
+
+    resolvedPaneEl.querySelectorAll('[data-uc7-open-proj]').forEach((card) => {
+      card.addEventListener('click', async () => {
+        await withLoading('Loading project BOM...', async () => {
+          activeProject = await apiClient.getProject(card.dataset.uc7OpenProj);
+          activeSubmittalAudit = null;
+          await switchTab('projects_bom');
+        });
+      }, sigOpts);
+    });
+  }
+
+  function renderProjectsBom(sigOpts) {
+    if (!activeProject) {
+      resolvedPaneEl.innerHTML = `<div class="uc7-pp-wrap"><p>No project selected.</p></div>`;
+      return;
+    }
+    const p = activeProject;
+    const rev = p.active_revision || {};
+    const acct = meData?.partnerAccount || {};
+    const lines = Array.isArray(rev.line_items) ? rev.line_items : [];
+    const accessories = Array.isArray(rev.accessories) ? rev.accessories : [];
+    const isDistributor = acct.partner_type === 'Contract Distributor';
+
+    resolvedPaneEl.innerHTML = `
+      <div class="uc7-pp-wrap">
+        <div class="uc7-pp-section-head">
+          <div>
+            <div class="uc7-pp-meta">${escapeHtml(p.project_id)} · Rev ${Number(rev.revision_no || 1)} ${rev.is_frozen ? '(Frozen Snapshot)' : '(Mutable Draft)'}</div>
+            <h2>${escapeHtml(p.project_name)}</h2>
+          </div>
+          <div class="uc7-pp-actions">
+            ${normalizedHostMode === 'salesforce' && p.sf_opportunity_url ? `<a class="uc7-pp-sf-link" href="${escapeHtml(p.sf_opportunity_url)}" target="_blank" rel="noopener noreferrer">Opportunity ↗</a>` : ''}
+            <span class="uc7-pp-status st-${escapeHtml((p.effective_status || p.status).toLowerCase())}">${escapeHtml(rev.pricing_badge || formatProjectStatus(p.status))}</span>
+            <button type="button" class="uc7-ph-btn" data-uc7-pb="go_submittal">Submittal Gap Audit</button>
+            <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="go_bsr">Request Sales Rep Review</button>
+          </div>
+        </div>
+
+        <div class="uc7-pp-split">
+          <div class="uc7-pp-box">
+            <strong>Bill-To / Ship-To</strong>
+            <div class="uc7-pp-meta">Bill-To: ${escapeHtml(p.bill_to?.company || acct.company_name || '')}</div>
+            <div class="uc7-pp-meta">Ship-To: ${escapeHtml(p.ship_to?.siteName || p.project_name)} (ZIP ${escapeHtml(p.jobsite_zip)})</div>
+          </div>
+          <div class="uc7-pp-box">
+            <strong>Delivery Tier &amp; New Revision</strong>
+            <div class="uc7-pp-inline">
+              <select class="uc7-ph-select" data-uc7-pb="delivery_tier">
+                ${DELIVERY_OPTIONS.map((d) => `<option value="${d.value}" ${d.value === rev.delivery_tier ? 'selected' : ''}>${escapeHtml(d.label)}</option>`).join('')}
+              </select>
+              <button type="button" class="uc7-ph-btn" data-uc7-pb="fork_rev">Create Rev ${Number(rev.revision_no || 1) + 1}</button>
+            </div>
+          </div>
+        </div>
+
+        <div class="uc7-pp-box">
+          <strong>Verified LG Appliances</strong>
+          <table class="uc7-pp-table">
+            <thead><tr><th>SKU</th><th>Model</th><th>Width</th><th>Qty</th><th>Unit List</th><th>EOL Check</th></tr></thead>
+            <tbody>
+              ${lines.map((it) => `
+                <tr>
+                  <td><code>${escapeHtml(it.sku)}</code></td>
+                  <td>${escapeHtml(it.name || '')}</td>
+                  <td>${it.width_in ? `${it.width_in}"` : 'N/A'}</td>
+                  <td>${Number(it.qty || 1)}</td>
+                  <td>$${Number(it.unit_msrp_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>
+                  <td><button type="button" class="uc7-ph-btn" data-uc7-eol="${escapeHtml(it.sku)}">EOL Subs ≤${it.width_in || ''}"</button></td>
+                </tr>
+              `).join('')}
+            </tbody>
+          </table>
+          ${eolLookupResult ? `
+            <div class="uc7-pp-eol">
+              <strong>Recommended EOL Substitutes for ${escapeHtml(eolLookupResult.target_sku || '')} (Cutout Width ≤ ${eolLookupResult.constraints?.max_width_in ?? 'N/A'}"):</strong>
+              ${(eolLookupResult.candidates || []).length
+                ? eolLookupResult.candidates.map((c) => `<div class="uc7-pp-meta">• <code>${escapeHtml(c.sku)}</code> (${c.width_in}"W, ${c.deltas?.price_delta_usd >= 0 ? '+' : ''}$${c.deltas?.price_delta_usd ?? 0}) — LG Sales Rep confirmation required</div>`).join('')
+                : '<div class="uc7-pp-meta">No active candidates within strict cutout width.</div>'}
+            </div>
+          ` : ''}
+        </div>
+
+        <div class="uc7-pp-box">
+          <strong>Mandatory Installation Kits Checklist</strong>
+          ${accessories.map((a) => `
+            <div class="uc7-pp-acc-row">
+              <span>${escapeHtml(a.name)} (Qty ${Number(a.qty || 1)})</span>
+              <span class="uc7-pp-tbd">${escapeHtml(a.price_label || '$0 / TBD (LG Sales Rep Quote Required)')}</span>
+            </div>
+          `).join('')}
+        </div>
+
+        <div class="uc7-pp-box">
+          <div class="uc7-pp-section-head">
+            <div>
+              <strong>Quote Summary &amp; ${isDistributor ? 'Distributor Dual Proposal Export' : 'Proposal Export'}</strong>
+              <div class="uc7-pp-meta">Reference Total: $${Number(rev.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD · Tax: $${Number(rev.tax_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${rev.confirmed_total_usd != null ? `· LG Confirmed: $${Number(rev.confirmed_total_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD` : ''}</div>
+            </div>
+            <div class="uc7-pp-inline">
+              <label class="uc7-ph-select-wrap"><span>Markup %</span><input type="number" min="0" max="100" step="0.5" value="${markupPct}" data-uc7-pb="markup" style="width:64px;" /></label>
+              <button type="button" class="uc7-ph-btn" data-uc7-pb="export_internal">Internal Cost View</button>
+              <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="export_client">Client Proposal View (Masked)</button>
+            </div>
+          </div>
+        </div>
+      </div>
+    `;
+
+    resolvedPaneEl.querySelector('[data-uc7-pb="go_submittal"]')?.addEventListener('click', () => switchTab('submittals'), sigOpts);
+    resolvedPaneEl.querySelector('[data-uc7-pb="go_bsr"]')?.addEventListener('click', () => switchTab('bsr_requests'), sigOpts);
+    resolvedPaneEl.querySelector('[data-uc7-pb="markup"]')?.addEventListener('change', (e) => {
+      markupPct = Math.max(0, Math.min(100, Number(e.target.value || 0)));
+    }, sigOpts);
+    resolvedPaneEl.querySelector('[data-uc7-pb="fork_rev"]')?.addEventListener('click', async () => {
+      const tier = resolvedPaneEl.querySelector('[data-uc7-pb="delivery_tier"]')?.value || rev.delivery_tier;
+      await withLoading('Creating new quote revision...', async () => {
+        await apiClient.createRevision(p.project_id, { line_items: lines, delivery_tier: tier });
+        activeProject = await apiClient.getProject(p.project_id);
+        activeSubmittalAudit = null;
+        renderHeader();
+        renderPane();
+      });
+      onStatus(`Created immutable-ready Revision ${activeProject.active_revision?.revision_no}.`);
+    }, sigOpts);
+    resolvedPaneEl.querySelectorAll('[data-uc7-eol]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        await withLoading(`Searching active LG EOL substitutes for ${btn.dataset.uc7Eol}...`, async () => {
+          eolLookupResult = await apiClient.findEolSubstitutes({ sku: btn.dataset.uc7Eol });
+          renderPane();
+        });
+      }, sigOpts);
+    });
+    resolvedPaneEl.querySelector('[data-uc7-pb="export_internal"]')?.addEventListener('click', () => {
+      const out = compileDistributorProposal({ project: p, revision: rev, mode: 'internal_cost', markupPct, partnerAccount: acct });
+      downloadHtmlFile(`${p.project_id}-internal-cost.html`, out.html);
+      onStatus('Exported Internal Cost View.');
+    }, sigOpts);
+    resolvedPaneEl.querySelector('[data-uc7-pb="export_client"]')?.addEventListener('click', () => {
+      const out = compileDistributorProposal({ project: p, revision: rev, mode: 'client_proposal', markupPct, partnerAccount: acct });
+      downloadHtmlFile(`${p.project_id}-client-proposal.html`, out.html);
+      onStatus(`Exported Client Proposal View (+${markupPct}% markup, LG cost masked).`);
+    }, sigOpts);
+  }
+
+  function renderSubmittals(sigOpts) {
+    if (!activeProject) {
+      resolvedPaneEl.innerHTML = `<div class="uc7-pp-wrap"><p>Select a project first.</p></div>`;
+      return;
+    }
+    const audit = activeSubmittalAudit;
+    if (!audit) {
+      resolvedPaneEl.innerHTML = `<div class="uc7-pp-wrap"><p>Checking submittal specifications &amp; compliance documents...</p></div>`;
+      apiClient?.getSubmittalAudit(activeProject.project_id).then((res) => {
+        if (destroyed || !active) return;
+        activeSubmittalAudit = res;
+        if (activeTab === 'submittals') renderSubmittals(sigOpts);
+      }).catch(() => {});
+      return;
+    }
+    resolvedPaneEl.innerHTML = `
+      <div class="uc7-pp-wrap">
+        <div class="uc7-pp-section-head">
+          <div>
+            <h2>Submittal Gap Audit · ${escapeHtml(activeProject.project_name)}</h2>
+            <div class="uc7-pp-meta">${Number(audit.overall_readiness_pct || 0)}% Attached (${Number(audit.attached_count || 0)} Attached / ${Number(audit.missing_count || 0)} Missing → LG Rep Verification Required)</div>
+          </div>
+          <div class="uc7-pp-actions">
+            <button type="button" class="uc7-ph-btn" data-uc7-sub="export_binder">Export Submittal Binder (.html)</button>
+            <button type="button" class="uc7-ph-btn is-accent" data-uc7-sub="send_tech">Request Technical Sign-Off</button>
+          </div>
+        </div>
+        ${(audit.items || []).map((it) => `
+          <div class="uc7-pp-box">
+            <div class="uc7-pp-section-head">
+              <strong><code>${escapeHtml(it.sku)}</code> · ${escapeHtml(it.name || '')} (Qty ${Number(it.qty || 1)})</strong>
+            </div>
+            <div class="uc7-pp-chk-grid">
+              ${(it.checks || []).map((chk) => `
+                <div class="uc7-pp-chk ${chk.attached ? 'is-ok' : 'is-miss'}">
+                  <span>${escapeHtml(chk.label)}</span>
+                  <strong>${escapeHtml(chk.status)}</strong>
+                </div>
+              `).join('')}
+            </div>
+          </div>
+        `).join('')}
+      </div>
+    `;
+
+    resolvedPaneEl.querySelector('[data-uc7-sub="export_binder"]')?.addEventListener('click', () => {
+      const html = buildSubmittalBinderHtml({ project: activeProject, audit, partnerAccount: meData?.partnerAccount || {} });
+      downloadHtmlFile(`${activeProject.project_id}-submittal-binder.html`, html);
+      onStatus('Exported Submittal Gap Audit Binder.');
+    }, sigOpts);
+
+    resolvedPaneEl.querySelector('[data-uc7-sub="send_tech"]')?.addEventListener('click', async (ev) => {
+      if (actionInFlight) return;
+      actionInFlight = true;
+      ev.currentTarget.disabled = true;
+      try {
+        await withLoading('Freezing revision & submitting [UC7-TECH] request...', async () => {
+          const payload = audit.recommended_tech_request_payload || {};
+          await apiClient.createRequest({
+            project_id: activeProject.project_id,
+            quote_revision_id: activeProject.active_revision?.quote_revision_id,
+            request_type: 'TECH',
+            summary: payload.summary || '208V / ADA / BABA submittal gap sign-off',
+            buyer_payload: payload,
+            create_idempotency_key: `tech-${activeProject.project_id}-${Date.now()}`,
+          });
+          await loadAll({ preserveProjectId: true });
+          await switchTab('bsr_requests');
+        });
+        onStatus('Submitted [UC7-TECH] request and froze revision.');
+      } finally {
+        actionInFlight = false;
+      }
+    }, sigOpts);
+  }
+
+  function renderBsrRequests(sigOpts) {
+    const rev = getActiveRevision();
+    const showSim = normalizedHostMode === 'web' && Boolean(meData?.demoBsrSimulatorEnabled);
+    const defaultTotal = Number(rev?.reference_total_usd || 0);
+    resolvedPaneEl.innerHTML = `
+      <div class="uc7-pp-wrap">
+        <div class="uc7-pp-box">
+          <h2>Submit Sales Rep Review Request</h2>
+          ${activeProject ? `
+            <div class="uc7-pp-inline" style="margin-top:8px;">
+              <select class="uc7-ph-select" data-uc7-req="type">
+                ${REQUEST_TYPE_OPTIONS.map((t) => `<option value="${t.value}">${escapeHtml(t.label)}</option>`).join('')}
+              </select>
+              <input type="text" class="uc7-pp-input" data-uc7-req="summary" placeholder="Request summary (e.g., 85-unit Price Lock, 208V sign-off, COI dock schedule)" />
+              <button type="button" class="uc7-ph-btn is-accent" data-uc7-req="submit">Lock ${escapeHtml(rev?.quote_revision_id || 'Rev')} &amp; Submit</button>
+            </div>
+          ` : '<div class="uc7-pp-meta">Select a project in My Desk first.</div>'}
+        </div>
+
+        <div class="uc7-pp-box">
+          <div class="uc7-pp-section-head">
+            <strong>Sales Rep Review Timeline</strong>
+            <button type="button" class="uc7-ph-btn" data-uc7-req="copilot_help">Draft via AI Copilot</button>
+          </div>
+          ${requests.map((r) => {
+            const resp = r.bsr_response || {};
+            const sfUpdate = r.sf_sales_cloud_update || null;
+            const isActionable = r.status === 'OPEN' || r.status === 'IN_REVIEW';
+            const isSimOpen = showSim && isActionable && simOpenRequestId === r.request_id;
+            const projMatch = projects.find((p) => p.project_id === r.project_id);
+            const refTotal = Number(resp.reference_total_usd ?? projMatch?.active_revision?.reference_total_usd ?? defaultTotal ?? 0);
+            const deltaVal = Number(resp.delta_usd ?? 0);
+            const eolSub = resp.eol_substitution;
+            const showSfLinks = Boolean(r.sf_opportunity_url || r.sf_task_url);
+            return `
+              <div class="uc7-pp-req-row" style="display:block;">
+                <div class="uc7-pp-section-head">
+                  <div>
+                    <div class="uc7-pp-code">${escapeHtml(r.subject || r.request_id)}</div>
+                    <div class="uc7-pp-meta">Revision: ${escapeHtml(r.quote_revision_id)}${r.sync_status ? ` · ${escapeHtml(formatSyncStatus(r.sync_status))}` : ''} · ${escapeHtml(formatPricingStatus(r.effective_pricing_status || r.pricing_status || ''))}</div>
+                  </div>
+                  <div class="uc7-pp-actions">
+                    ${showSfLinks ? `
+                      <span class="uc7-pp-sf-links">
+                        ${r.sf_opportunity_url ? `<a class="uc7-pp-sf-link" href="${escapeHtml(r.sf_opportunity_url)}" target="_blank" rel="noopener noreferrer">Opportunity ↗</a>` : ''}
+                        ${r.sf_task_url ? `<a class="uc7-pp-sf-link" href="${escapeHtml(r.sf_task_url)}" target="_blank" rel="noopener noreferrer">Task${r.sf_task_status ? ` (${escapeHtml(r.sf_task_status)})` : ''} ↗</a>` : ''}
+                      </span>
+                    ` : ''}
+                    <span class="uc7-pp-status st-${escapeHtml(String(r.status || '').toLowerCase())}">${escapeHtml(formatRequestDecision(r.status))}</span>
+                    ${showSim && isActionable ? `
+                      <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">${isSimOpen ? 'Close Review' : 'Demo Rep Review (Simulator)'}</button>
+                    ` : ''}
+                  </div>
+                </div>
+                ${sfUpdate ? `
+                  <div class="uc7-pp-sf-update">
+                    <div><strong>Sales Cloud Update</strong> · Task: <strong>${escapeHtml(sfUpdate.taskStatus || 'Open')}</strong>${sfUpdate.oppStage ? ` · Opp Stage: ${escapeHtml(sfUpdate.oppStage)}` : ''}${sfUpdate.oppAmount != null ? ` · Amount: $${Number(sfUpdate.oppAmount).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD` : ''}${sfUpdate.taskOwner ? ` · Sales Rep: ${escapeHtml(sfUpdate.taskOwner)}` : ''}</div>
+                    ${sfUpdate.taskDescription ? `<div class="uc7-pp-sf-note">${escapeHtml(sfUpdate.taskDescription)}</div>` : ''}
+                  </div>
+                ` : ''}
+                ${(resp.decision || resp.bsr_comment) ? `
+                  <div class="uc7-pp-diff">
+                    <div><strong>LG Sales Rep ${escapeHtml(formatRequestDecision(resp.decision || r.status))}</strong> · Confirmed: ${resp.confirmed_total_usd != null ? `$${Number(resp.confirmed_total_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD` : 'Preserved'} vs Reference $${Number(resp.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${resp.confirmed_total_usd != null ? `(${deltaVal >= 0 ? '+' : '-'}$${Math.abs(deltaVal).toLocaleString('en-US', { minimumFractionDigits: 2 })})` : ''} ${resp.price_lock_expires_at ? `· Price Lock until ${escapeHtml(resp.price_lock_expires_at)}` : ''}</div>
+                    ${eolSub?.substitute_sku ? `<div>EOL Substitute Recommended: <code>${escapeHtml(eolSub.substitute_sku)}</code> (${eolSub.width_in || 'N/A'}"W) · Original Frozen Line Items Preserved</div>` : '<div>Original Line Items Preserved (Frozen Snapshot)</div>'}
+                    ${resp.bsr_comment ? `<div>Note: ${escapeHtml(resp.bsr_comment)}</div>` : ''}
+                  </div>
+                ` : ''}
+                ${isSimOpen ? `
+                  <div class="uc7-pp-sim-panel" data-uc7-sim-panel="${escapeHtml(r.request_id)}">
+                    <strong>Demo Sales Rep Simulator · ${escapeHtml(r.request_id)}</strong>
+                    <div class="uc7-pp-sim-grid">
+                      <label class="uc7-pp-sim-field">
+                        <span>Decision</span>
+                        <select data-uc7-sim-field="decision">
+                          <option value="CONFIRMED">Confirmed</option>
+                          <option value="COUNTER_OFFERED">Counter-Offered</option>
+                          <option value="DECLINED">Declined</option>
+                        </select>
+                      </label>
+                      <label class="uc7-pp-sim-field">
+                        <span>Confirmed Total (USD)</span>
+                        <input type="number" step="0.01" data-uc7-sim-field="total" value="${refTotal ? (refTotal * 0.94).toFixed(2) : '0.00'}" />
+                      </label>
+                      <label class="uc7-pp-sim-field">
+                        <span>EOL Substitute SKU (Optional)</span>
+                        <input type="text" data-uc7-sim-field="eol" placeholder="e.g. LDP6810SS" />
+                      </label>
+                      <label class="uc7-pp-sim-field">
+                        <span>Price Lock Expires</span>
+                        <input type="text" data-uc7-sim-field="lock" value="2027-06-30" />
+                      </label>
+                    </div>
+                    <label class="uc7-pp-sim-field">
+                      <span>Sales Rep Note</span>
+                      <input type="text" data-uc7-sim-field="comment" value="Approved via Demo Sales Rep Simulator." />
+                    </label>
+                    <div class="uc7-pp-actions">
+                      <button type="button" class="uc7-ph-btn is-accent" data-uc7-sim-apply="${escapeHtml(r.request_id)}" data-uc7-sim-rev="${escapeHtml(r.quote_revision_id)}">Submit Sales Rep Decision</button>
+                      <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">Cancel</button>
+                    </div>
+                  </div>
+                ` : ''}
+              </div>
+            `;
+          }).join('')}
+        </div>
+      </div>
+    `;
+
+    resolvedPaneEl.querySelector('[data-uc7-req="submit"]')?.addEventListener('click', async (ev) => {
+      if (actionInFlight) return;
+      const summaryInput = resolvedPaneEl.querySelector('[data-uc7-req="summary"]');
+      const rType = resolvedPaneEl.querySelector('[data-uc7-req="type"]')?.value || 'SPA';
+      const summary = String(summaryInput?.value || '').trim() || `${rType} review request`;
+      actionInFlight = true;
+      ev.currentTarget.disabled = true;
+      try {
+        await withLoading(`Locking revision & submitting [${rType}] request...`, async () => {
+          await apiClient.createRequest({
+            project_id: activeProject.project_id,
+            quote_revision_id: rev?.quote_revision_id,
+            request_type: rType,
+            summary,
+            create_idempotency_key: `req-${activeProject.project_id}-${Date.now()}`,
+          });
+          if (summaryInput) summaryInput.value = '';
+          await loadAll({ preserveProjectId: true });
+        });
+        onStatus(`Submitted [${rType}] request and froze ${rev?.quote_revision_id || 'revision'}.`);
+      } finally {
+        actionInFlight = false;
+      }
+    }, sigOpts);
+
+    resolvedPaneEl.querySelector('[data-uc7-req="copilot_help"]')?.addEventListener('click', () => {
+      onAskCopilot(`Prepare a structured Sales Rep review request for project ${activeProject?.project_name || ''}`);
+    }, sigOpts);
+
+    resolvedPaneEl.querySelectorAll('[data-uc7-sim-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rid = btn.dataset.uc7SimToggle || '';
+        simOpenRequestId = simOpenRequestId === rid ? '' : rid;
+        renderPane();
+      }, sigOpts);
+    });
+
+    resolvedPaneEl.querySelectorAll('[data-uc7-sim-apply]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        if (actionInFlight) return;
+        const rid = btn.dataset.uc7SimApply;
+        const revId = btn.dataset.uc7SimRev;
+        const panel = resolvedPaneEl.querySelector(`[data-uc7-sim-panel="${rid}"]`);
+        const decision = panel?.querySelector('[data-uc7-sim-field="decision"]')?.value || 'CONFIRMED';
+        const totalRaw = panel?.querySelector('[data-uc7-sim-field="total"]')?.value;
+        const eolSku = String(panel?.querySelector('[data-uc7-sim-field="eol"]')?.value || '').trim().toUpperCase();
+        const lockDate = String(panel?.querySelector('[data-uc7-sim-field="lock"]')?.value || '').trim() || '2027-06-30';
+        const comment = String(panel?.querySelector('[data-uc7-sim-field="comment"]')?.value || '').trim() || 'Confirmed via Demo Sales Rep Simulator.';
+
+        const body = {
+          decision,
+          confirm_idempotency_key: `sim-${rid}-${Date.now()}`,
+          quote_revision_id: revId,
+          price_lock_expires_at: lockDate,
+          bsr_comment: comment,
+        };
+        if (totalRaw !== undefined && String(totalRaw).trim() !== '' && Number.isFinite(Number(totalRaw))) {
+          body.confirmed_total_usd = Number(totalRaw);
+        }
+        if (eolSku) {
+          body.eol_substitute_sku = eolSku;
+        }
+
+        actionInFlight = true;
+        btn.disabled = true;
+        try {
+          await withLoading(`Submitting Sales Rep decision (${formatRequestDecision(decision)})...`, async () => {
+            await apiClient.confirmRequest(rid, body);
+            simOpenRequestId = '';
+            await loadAll({ preserveProjectId: true });
+          });
+          onStatus(`Updated ${rid} (${formatRequestDecision(decision)}) via Demo Sales Rep Simulator.`);
+        } catch (err) {
+          onStatus(`Sales Rep Simulator error: ${err?.message || err}`, true);
+        } finally {
+          actionInFlight = false;
+        }
+      }, sigOpts);
+    });
+  }
+
+  async function promoteFromTier1(intentPayload) {
+    if (!apiClient || !active || destroyed) return null;
+    activeTab = 'projects_bom';
+    renderHeader();
+    showStaticPane(true);
+    if (resolvedPaneEl) {
+      resolvedPaneEl.innerHTML = `<div class="uc7-pp-wrap"><div class="uc7-pp-box"><div class="uc7-pp-inline"><span class="uc7-pp-spinner" aria-hidden="true"></span><strong>Saving Tier 1 selection to project &amp; verifying commercial pricing...</strong></div></div></div>`;
+    }
+    return withLoading('Saving Tier 1 selection & verifying catalog specs...', async () => {
+      const created = await apiClient.promoteTier1Project(intentPayload);
+      activeProject = created;
+      await loadAll({ preserveProjectId: true });
+      await switchTab('projects_bom');
+      onStatus(`Saved Tier 1 selection to ${created.project_id} with verified commercial pricing.`);
+      return created;
+    });
+  }
+
+  function onA2uiTurnResult({ isPreserve = false } = {}) {
+    if (!active || destroyed) return;
+    if (isPreserve) {
+      return;
+    }
+    if (activeTab !== 'a2ui_canvas') {
+      lastViewBeforeA2ui = activeTab;
+      activeTab = 'a2ui_canvas';
+      showStaticPane(false);
+    }
+    renderHeader();
+  }
+
+  async function activate() {
+    if (!apiClient || active || destroyed) return;
+    active = true;
+    await loadAll({ preserveProjectId: false });
+  }
+
+  function deactivate() {
+    active = false;
+    headerAbort?.abort();
+    paneAbort?.abort();
+    if (resolvedHeaderEl) {
+      resolvedHeaderEl.hidden = true;
+      resolvedHeaderEl.replaceChildren();
+    }
+    showStaticPane(false);
+  }
+
+  function destroy() {
+    destroyed = true;
+    active = false;
+    headerAbort?.abort();
+    paneAbort?.abort();
+    headerAbort = null;
+    paneAbort = null;
+    if (resolvedHeaderEl) {
+      resolvedHeaderEl.hidden = true;
+      resolvedHeaderEl.replaceChildren();
+    }
+    if (resolvedPaneEl) {
+      resolvedPaneEl.hidden = true;
+      resolvedPaneEl.replaceChildren();
+    }
+    showStaticPane(false);
+  }
+
+  return {
+    portalRole,
+    hostMode: normalizedHostMode,
+    isActive: () => active,
+    getActiveTab: () => activeTab,
+    getLastViewBeforeA2ui: () => lastViewBeforeA2ui,
+    getWorkspaceContext,
+    activate,
+    deactivate,
+    destroy,
+    switchTab,
+    promoteFromTier1,
+    onA2uiTurnResult,
+    refresh: () => loadAll({ preserveProjectId: true }),
+  };
+}

@@ -181,6 +181,7 @@ const SHARED_STYLES = litCss`
   .btn:hover {
     background: #EFECE6;
     border-color: #B9B6AE;
+    color: #141619;
   }
   .btn.primary {
     background: #A50034;
@@ -190,6 +191,7 @@ const SHARED_STYLES = litCss`
   .btn.primary:hover {
     background: #820029;
     border-color: #820029;
+    color: #FFFFFF;
   }
   .btn.ghost {
     border: 1px solid #E5E3DC;
@@ -1753,7 +1755,7 @@ class LgClearanceFitDiagram extends A2uiLitElement {
           <div class="grid-canvas">
             ${!hasOuterDims ? litHtml`
               <div class="placeholder-box">
-                <div class="placeholder-title">CAD Outer Dimensions Not Listed in SQLite</div>
+                <div class="placeholder-title">CAD Outer Dimensions Not Published</div>
                 <div class="placeholder-sub">${p.marginText || 'Verify standard built-in cutout and manufacturer installation PDF before millwork sign-off.'}</div>
               </div>
             ` : hasDoorSwing ? litHtml`
@@ -1805,7 +1807,7 @@ class LgClearanceFitDiagram extends A2uiLitElement {
                   <text x="340" y="148" text-anchor="middle" fill="#3E434D" font-family="JetBrains Mono, monospace" font-size="11">${cabDimTxt}</text>
                   <rect x="34" y="123" width="90" height="22" rx="4" fill=${fitStatus === 'exceed' ? '#FDF2F4' : '#EDF7F3'} stroke=${fitStatus === 'exceed' ? '#F5A8BC' : '#9CD7C3'}></rect>
                   <text x="79" y="138" text-anchor="middle" fill=${fitStatus === 'exceed' ? '#A50034' : '#0D6E52'} font-family="JetBrains Mono, monospace" font-size="10" font-weight="700">${marginTxt}</text>
-                  <text x="340" y="234" text-anchor="middle" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">DOOR-SWING CLEARANCE NOT LISTED IN SQLITE — VERIFY SPEC PDF</text>
+                  <text x="340" y="234" text-anchor="middle" fill="#5C626E" font-family="JetBrains Mono, monospace" font-size="10.5" font-weight="700">DOOR-SWING CLEARANCE NOT PUBLISHED — VERIFY SPEC PDF</text>
                   <line x1="570" y1="60" x2="570" y2="210" stroke="#1E40AF" stroke-width="1.5"></line>
                   <line x1="562" y1="60" x2="578" y2="60" stroke="#1E40AF" stroke-width="1.5"></line>
                   <line x1="562" y1="210" x2="578" y2="210" stroke="#1E40AF" stroke-width="1.5"></line>
@@ -2237,6 +2239,10 @@ class LgUnitMixSuiteMatrix extends A2uiLitElement {
       }
       .seg-pill.active {
         background: #141619;
+        color: #FFFFFF;
+      }
+      .seg-pill.active:hover {
+        background: #262A31;
         color: #FFFFFF;
       }
       .acc-all-btn {
@@ -3240,9 +3246,15 @@ class LgRfpSubstitutionBoard extends A2uiLitElement {
       }
       .lock-btn:hover {
         background: #EFECE6;
+        color: #141619;
       }
       .lock-btn.locked {
         background: #EDF7F3;
+        border-color: #0D6E52;
+        color: #0D6E52;
+      }
+      .lock-btn.locked:hover {
+        background: #DCF2EA;
         border-color: #0D6E52;
         color: #0D6E52;
       }
@@ -3525,10 +3537,15 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
         font-weight: 600;
         cursor: pointer;
       }
-      .axis-pill:hover { border-color: #B9B6AE; background: #EFECE6; }
+      .axis-pill:hover { border-color: #B9B6AE; background: #EFECE6; color: #141619; }
       .axis-pill.active {
         background: #141619;
         border-color: #141619;
+        color: #FFFFFF;
+      }
+      .axis-pill.active:hover {
+        background: #262A31;
+        border-color: #262A31;
         color: #FFFFFF;
       }
       .legend {
@@ -3927,7 +3944,7 @@ class LgTradeoffParetoExplorer extends A2uiLitElement {
               </svg>
             </div>
             ${Number(p.excludedCount || 0) > 0 ? litHtml`
-              <div class="excluded-note">${p.excludedCount} model(s) excluded from chart because ${yAxis.label} is not published in SQLite.</div>
+              <div class="excluded-note">${p.excludedCount} model(s) excluded from chart because ${yAxis.label} is not published in manufacturer specs.</div>
             ` : ''}
           </div>
 
@@ -4101,10 +4118,15 @@ class LgSuiteElevationBoard extends A2uiLitElement {
         font-weight: 600;
         cursor: pointer;
       }
-      .sw-btn:hover { background: #EFECE6; border-color: #B9B6AE; }
+      .sw-btn:hover { background: #EFECE6; border-color: #B9B6AE; color: #141619; }
       .sw-btn.active {
         border-color: #A50034;
         background: #FDF2F4;
+        color: #141619;
+      }
+      .sw-btn.active:hover {
+        border-color: #A50034;
+        background: #FAE3E8;
         color: #141619;
       }
       .sw-dot {
@@ -4660,6 +4682,7 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
       }
       .day:hover:not(:disabled) {
         background: #EFECE6;
+        color: #141619;
       }
       .day.today {
         border-color: #B9B6AE;
@@ -4670,6 +4693,11 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
         border-color: #A50034;
         color: #FFFFFF;
         font-weight: 700;
+      }
+      .day.selected:hover:not(:disabled) {
+        background: #820029;
+        border-color: #820029;
+        color: #FFFFFF;
       }
       .day:disabled {
         color: #B9B6AE;
@@ -4701,6 +4729,10 @@ class LgEnglishDateTimeInput extends A2uiLitElement {
       }
       .foot-btn.accent {
         color: #A50034;
+      }
+      .foot-btn.accent:hover {
+        background: #FDF2F4;
+        color: #820029;
       }
       .err-list {
         font-size: 12px;
@@ -5119,6 +5151,152 @@ class LgDeferredTextField extends A2uiLitElement {
   }
 }
 
+class LgSubmittalReadinessBoard extends A2uiLitElement {
+  static tagName = 'lg-a2ui-submittal-readiness';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card { background: #FFFFFF; border: 1px solid #D6D4CE; border-radius: 8px; overflow: hidden; }
+      .hdr { padding: 14px 18px; border-bottom: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+      .hdr h3 { margin: 0; font-size: 15px; font-weight: 600; color: #141619; }
+      .meta { font-size: 12px; color: #5C626E; margin-top: 2px; }
+      .kpi-row { display: flex; flex-wrap: wrap; gap: 8px; padding: 10px 18px; background: #F6F5F2; border-bottom: 1px solid #E5E3DC; font-size: 12px; font-variant-numeric: tabular-nums; }
+      .sku-list { display: flex; flex-direction: column; gap: 10px; padding: 14px 18px; }
+      .sku-box { border: 1px solid #E5E3DC; border-radius: 6px; padding: 10px 12px; background: #FAF9F6; }
+      .sku-head { display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; margin-bottom: 8px; }
+      .sku-code { font-family: 'JetBrains Mono', ui-monospace, monospace; font-size: 12.5px; font-weight: 700; color: #141619; }
+      .chk-grid { display: grid; grid-template-columns: repeat(auto-fit, minmax(210px, 1fr)); gap: 6px; }
+      .chk-item { display: flex; justify-content: space-between; align-items: center; gap: 8px; background: #FFFFFF; border: 1px solid #E5E3DC; border-radius: 5px; padding: 6px 8px; font-size: 11.5px; }
+      .chk-ok { color: #0D6E52; font-weight: 600; }
+      .chk-miss { color: #B45309; font-weight: 600; }
+      .foot { padding: 12px 18px; border-top: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+      .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+    const items = Array.isArray(p.items) ? p.items : [];
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+    return litHtml`
+      <div class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || 'Submittal Package Readiness'}</h3>
+            <div class="meta">Project ${p.projectId || 'ACTIVE'} · Verified LG commercial specs &amp; documents</div>
+          </div>
+          <span class="badge ${Number(p.overallReadinessPct || 0) >= 75 ? 'emerald' : 'warning'}">${Number(p.overallReadinessPct || 0)}% Attached</span>
+        </div>
+        <div class="kpi-row">
+          <span>Attached: <strong>${Number(p.attachedCount || 0)}</strong></span>
+          <span>·</span>
+          <span>Missing → LG Rep Verification Required: <strong>${Number(p.missingCount || 0)}</strong></span>
+        </div>
+        <div class="sku-list">
+          ${items.map((item) => litHtml`
+            <div class="sku-box">
+              <div class="sku-head">
+                <div>
+                  <span class="sku-code">${item.sku || ''}</span>
+                  <span class="meta"> · ${item.name || ''}</span>
+                </div>
+                ${item.docUrl ? litHtml`<a class="badge" href=${item.docUrl} target="_blank" rel="noopener noreferrer">Spec PDF ↗</a>` : ''}
+              </div>
+              <div class="chk-grid">
+                ${(Array.isArray(item.checks) ? item.checks : []).map((chk) => litHtml`
+                  <div class="chk-item">
+                    <span>${chk.label || ''}</span>
+                    <span class=${chk.attached ? 'chk-ok' : 'chk-miss'}>${chk.status || (chk.attached ? 'Attached' : 'Missing → LG Rep Verification Required')}</span>
+                  </div>
+                `)}
+              </div>
+            </div>
+          `)}
+        </div>
+        ${actions.length ? litHtml`
+          <div class="foot">
+            <span class="meta">Missing ADA, 208V derating, or BABA origin docs route to your LG Sales Rep for technical sign-off.</span>
+            <div class="btn-row">
+              ${actions.map((act) => litHtml`
+                <button type="button" class="btn ${act.variant === 'primary' ? 'primary' : ''}"
+                  @click=${() => dispatchCustomAction(this, act)}>${act.label || 'Action'}</button>
+              `)}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+}
+
+class LgBsrCollabRequestComposer extends A2uiLitElement {
+  static tagName = 'lg-a2ui-bsr-collab-composer';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      .card { background: #FFFFFF; border: 1px solid #D6D4CE; border-radius: 8px; overflow: hidden; }
+      .hdr { padding: 14px 18px; border-bottom: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 10px; }
+      .hdr h3 { margin: 0; font-size: 15px; font-weight: 600; color: #141619; }
+      .meta { font-size: 12px; color: #5C626E; margin-top: 2px; }
+      .pills { display: flex; flex-wrap: wrap; gap: 6px; padding: 10px 18px; background: #F6F5F2; border-bottom: 1px solid #E5E3DC; }
+      .pill { padding: 4px 10px; border-radius: 999px; border: 1px solid #D6D4CE; background: #FFFFFF; font-size: 11.5px; font-weight: 600; color: #3E434D; }
+      .pill.active { background: #A50034; border-color: #A50034; color: #FFFFFF; }
+      .body { padding: 14px 18px; display: flex; flex-direction: column; gap: 10px; }
+      .line-row { display: flex; justify-content: space-between; align-items: center; padding: 6px 10px; border: 1px solid #E5E3DC; border-radius: 6px; font-size: 12.5px; font-variant-numeric: tabular-nums; }
+      .note-box { padding: 8px 10px; border-radius: 6px; background: #FEF6EC; border: 1px solid #F6CCA3; font-size: 12px; color: #7C2D12; }
+      .diff-box { padding: 10px 12px; border-radius: 6px; background: #EDF7F3; border: 1px solid #9CD7C3; font-size: 12.5px; color: #0D6E52; }
+      .foot { padding: 12px 18px; border-top: 1px solid #D6D4CE; display: flex; flex-wrap: wrap; justify-content: space-between; align-items: center; gap: 8px; }
+      .btn-row { display: flex; flex-wrap: wrap; gap: 8px; }
+    `
+  ];
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+    const types = ['SPA', 'EOL', 'TECH', 'COI', 'DISP'];
+    const selectedType = String(p.selectedRequestType || 'SPA').toUpperCase();
+    const lines = Array.isArray(p.lineItems) ? p.lineItems : [];
+    const actions = Array.isArray(p.actions) ? p.actions : [];
+    return litHtml`
+      <div class="card">
+        <div class="hdr">
+          <div>
+            <h3>${p.title || 'Structured Sales Rep Review Request'}</h3>
+            <div class="meta">Project ${p.projectId || ''} · Revision ${p.quoteRevisionId || 'REV-1'} · Delivery: ${p.deliveryTier || 'standard'}</div>
+          </div>
+          <span class="badge indigo">${p.pricingBadge || 'Reference Budget Estimate (Non-Binding)'}</span>
+        </div>
+        <div class="pills">
+          ${types.map((t) => litHtml`<span class="pill ${t === selectedType ? 'active' : ''}">[UC7-${t}]</span>`)}
+        </div>
+        <div class="body">
+          ${p.summaryDraft ? litHtml`<div class="meta"><strong>Draft Summary:</strong> ${p.summaryDraft}</div>` : ''}
+          ${lines.map((it) => litHtml`
+            <div class="line-row">
+              <span><strong>${it.sku || ''}</strong> · ${it.name || ''}</span>
+              <span>${Number(it.qty || 1)} units · $${Number(it.unitMsrpUsd || 0).toLocaleString('en-US')} List</span>
+            </div>
+          `)}
+          ${p.accessoriesNote ? litHtml`<div class="note-box">${p.accessoriesNote}</div>` : ''}
+          ${p.confirmedDiff ? litHtml`<div class="diff-box">${p.confirmedDiff}</div>` : ''}
+        </div>
+        ${actions.length ? litHtml`
+          <div class="foot">
+            <span class="meta">Submitting freezes ${p.quoteRevisionId || 'revision'} and routes to your assigned LG Sales Rep.</span>
+            <div class="btn-row">
+              ${actions.map((act) => litHtml`
+                <button type="button" class="btn ${act.variant === 'primary' ? 'primary' : ''}"
+                  @click=${() => dispatchCustomAction(this, act)}>${act.label || 'Submit'}</button>
+              `)}
+            </div>
+          </div>
+        ` : ''}
+      </div>
+    `;
+  }
+}
+
 const CUSTOM_COMPONENT_DEFS = [
   {
     name: 'SectionHeader',
@@ -5328,6 +5506,38 @@ const CUSTOM_COMPONENT_DEFS = [
     }),
     tagName: LgSuiteElevationBoard.tagName,
     element: LgSuiteElevationBoard
+  },
+  {
+    name: 'SubmittalReadinessBoard',
+    schema: z.object({
+      title: z.any().optional(),
+      projectId: z.any().optional(),
+      overallReadinessPct: z.any().optional(),
+      attachedCount: z.any().optional(),
+      missingCount: z.any().optional(),
+      items: z.any(),
+      actions: z.any().optional()
+    }),
+    tagName: LgSubmittalReadinessBoard.tagName,
+    element: LgSubmittalReadinessBoard
+  },
+  {
+    name: 'BsrCollabRequestComposer',
+    schema: z.object({
+      title: z.any().optional(),
+      projectId: z.any().optional(),
+      quoteRevisionId: z.any().optional(),
+      selectedRequestType: z.any().optional(),
+      pricingBadge: z.any().optional(),
+      deliveryTier: z.any().optional(),
+      accessoriesNote: z.any().optional(),
+      lineItems: z.any(),
+      summaryDraft: z.any().optional(),
+      confirmedDiff: z.any().optional(),
+      actions: z.any().optional()
+    }),
+    tagName: LgBsrCollabRequestComposer.tagName,
+    element: LgBsrCollabRequestComposer
   }
 ];
 

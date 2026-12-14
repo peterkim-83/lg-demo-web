@@ -83,4 +83,73 @@ declare module '@/uc7/uc7-a2ui-export.mjs' {
   export function compileA2uiSurfaceToEmailHtml(snap: Uc7SurfaceSnapshot): string;
   export function compileA2uiSurfaceToPlainText(snap: Uc7SurfaceSnapshot): string;
   export function buildStandaloneQuickPageHtml(snap: Uc7SurfaceSnapshot): string;
+  export function compileDistributorProposal(opts?: Record<string, unknown>): Record<string, unknown>;
+  export function buildSubmittalBinderHtml(opts?: Record<string, unknown>): string;
+}
+
+declare module '@/uc7/uc7-partner-transport.mjs' {
+  export interface PartnerTransport {
+    kind: 'firebase' | 'salesforce_apex';
+    request: <T = Record<string, unknown>>(
+      method: string,
+      subPath: string,
+      opts?: { body?: unknown; query?: Record<string, unknown> }
+    ) => Promise<T>;
+  }
+
+  export function createSalesforceApexPartnerTransport(opts?: {
+    apexProxyBase?: string;
+    fetchImpl?: typeof fetch;
+    csrfHeaders?: Record<string, string>;
+  }): PartnerTransport;
+
+  export function createPartnerApiClient(opts: {
+    transport: PartnerTransport;
+    portalRole?: 'buyer' | 'bsr';
+    getDemoPersonaKey?: () => string;
+  }): {
+    portalRole: 'buyer' | 'bsr';
+    transportKind: string;
+    getMe: () => Promise<Record<string, unknown>>;
+    listProjects: () => Promise<Record<string, unknown>>;
+    getProject: (projectId: string) => Promise<Record<string, unknown>>;
+    getSubmittalAudit: (projectId: string) => Promise<Record<string, unknown>>;
+    listRequests: (opts?: { syncScope?: string; projectId?: string }) => Promise<Record<string, unknown>>;
+    confirmRequest: (requestId: string, payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
+    findEolSubstitutes: (payload: Record<string, unknown>) => Promise<Record<string, unknown>>;
+  };
+}
+
+declare module '@/uc7/uc7-partner-shell.mjs' {
+  import type { PartnerTransport } from '@/uc7/uc7-partner-transport.mjs';
+
+  export interface Uc7PartnerShell {
+    portalRole: 'buyer' | 'bsr';
+    hostMode: 'web' | 'salesforce';
+    isActive: () => boolean;
+    getActiveTab: () => string;
+    getLastViewBeforeA2ui: () => string;
+    getWorkspaceContext: () => Record<string, unknown>;
+    activate: () => Promise<void>;
+    deactivate: () => void;
+    destroy: () => void;
+    switchTab: (tabId: string) => Promise<void>;
+    promoteFromTier1: (intentPayload: Record<string, unknown>) => Promise<Record<string, unknown> | null>;
+    onA2uiTurnResult: (opts?: { isPreserve?: boolean }) => void;
+    refresh: () => Promise<void>;
+  }
+
+  export function createUc7PartnerShell(opts: {
+    rootEl?: HTMLElement | null;
+    headerEl?: HTMLElement | null;
+    paneEl?: HTMLElement | null;
+    canvasStageEl?: HTMLElement | null;
+    streamBannerEl?: HTMLElement | null;
+    transport?: PartnerTransport;
+    portalRole?: 'buyer' | 'bsr';
+    hostMode?: 'web' | 'salesforce';
+    onStatus?: (msg: string, isErr?: boolean) => void;
+    onAskCopilot?: (promptText: string) => void;
+    getTier1PromoteIntent?: () => Record<string, unknown> | null;
+  }): Uc7PartnerShell;
 }
