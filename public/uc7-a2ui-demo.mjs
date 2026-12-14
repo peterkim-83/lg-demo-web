@@ -335,6 +335,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     headerEl: dom.partnerHeader,
     paneEl: dom.partnerPane,
     canvasStageEl: dom.canvasStage,
+    streamBannerEl: dom.streamBanner,
     transport: partnerTransport,
     portalRole: 'buyer',
     onStatus: (msg, isErr) => setStatus(msg, isErr),

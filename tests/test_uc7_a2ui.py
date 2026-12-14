@@ -1595,7 +1595,7 @@ def test_verify_uc7_caller_service_key_and_bearer_fallback(tmp_path, monkeypatch
     called_tokens = []
     monkeypatch.setattr(uc7, "verify_uc3_liam_user", lambda tok: called_tokens.append(tok) or {"email": "u@lge.com"})
     bearer_res = uc7.verify_uc7_caller(_Req({"Authorization": "Bearer fb-token-abc"}))
-    assert bearer_res == {"email": "u@lge.com"}
+    assert bearer_res == {"auth_type": "firebase", "uid": "firebase_user", "email": "u@lge.com", "name": ""}
     assert called_tokens == ["fb-token-abc"]
 
 

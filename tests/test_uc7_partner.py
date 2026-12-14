@@ -554,3 +554,37 @@ assert res["accounts"] == 3, res
         "project_quote_revisions": 9,
         "bsr_collab_requests": 6,
     }
+
+
+def test_firebase_liam_config_caller_extracts_jwt_claims(tmp_path, monkeypatch):
+    """Ensure liam_calls config return shape extracts JWT uid/email without falling back to Partner anon."""
+    import base64
+
+    uc7_a2ui, _, _, _, _, partner_router, _, _ = _setup_env(tmp_path, monkeypatch, enable_sim=True)
+
+    def _b64u(obj):
+        raw = json.dumps(obj).encode("utf-8")
+        return base64.urlsafe_b64encode(raw).decode("ascii").rstrip("=")
+
+    jwt_tok = f"{_b64u({'alg': 'RS256'})}.{_b64u({'user_id': 'fb-uid-1', 'sub': 'fb-uid-1', 'email': 'demo@lge.com', 'name': 'Peter'})}.sig"
+    monkeypatch.setattr(
+        uc7_a2ui,
+        "verify_uc3_liam_user",
+        lambda _tok: {"allowedEmails": ["demo@lge.com"], "callKey": "secret-call-key"},
+    )
+    # Also ensure allowlisted admin email matches demo@lge.com for simulator check
+    cfg_path = Path(tmp_path) / "uc7.json"
+    cfg_data = json.loads(cfg_path.read_text(encoding="utf-8"))
+    cfg_data["demoAdminEmails"] = ["demo@lge.com"]
+    cfg_path.write_text(json.dumps(cfg_data), encoding="utf-8")
+
+    caller = partner_router.verify_partner_caller(_DummyReq(headers={"Authorization": f"Bearer {jwt_tok}"}))
+    assert caller == {"auth_type": "firebase", "uid": "fb-uid-1", "email": "demo@lge.com", "name": "Peter"}
+    assert "callKey" not in caller
+
+    me_resp = asyncio.run(partner_router.partner_me(_DummyReq(), _caller=caller))
+    assert me_resp.status_code == 200
+    assert me_resp.body["demoPersonaSwitchAllowed"] is True
+    assert me_resp.body["demoBsrSimulatorEnabled"] is True
+    assert len(me_resp.body["availablePersonas"]) == 3
+    assert me_resp.body["partnerAccount"]["company_name"] == "Summit Ridge Multifamily LLC"

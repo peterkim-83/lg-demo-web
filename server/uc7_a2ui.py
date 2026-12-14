@@ -10818,6 +10818,42 @@ def verify_uc7_stream_token(
     }
 
 
+def _decode_jwt_payload_unverified(raw_token: str) -> dict[str, Any]:
+    """Extract verified claims payload segment AFTER verify_uc3_liam_user signature/revocation check succeeds."""
+    parts = _clean_str(raw_token).split(".")
+    if len(parts) != 3 or not parts[1]:
+        return {}
+    padded = parts[1] + ("=" * ((4 - len(parts[1]) % 4) % 4))
+    try:
+        decoded = base64.urlsafe_b64decode(padded.encode("ascii"))
+        parsed = json.loads(decoded.decode("utf-8"))
+        return parsed if isinstance(parsed, dict) else {}
+    except Exception:
+        return {}
+
+
+def _extract_verified_firebase_caller(raw_token: str, verify_result: Any) -> dict[str, Any]:
+    """Normalize Firebase caller identity without leaking liam.json config secrets (e.g. callKey)."""
+    uid = ""
+    email = ""
+    name = ""
+    if isinstance(verify_result, dict):
+        uid = _clean_str(verify_result.get("uid") or verify_result.get("user_id") or verify_result.get("sub"))
+        email = _clean_str(verify_result.get("email")).lower()
+        name = _clean_str(verify_result.get("name"))
+    if not uid or not email:
+        claims = _decode_jwt_payload_unverified(raw_token)
+        uid = uid or _clean_str(claims.get("user_id") or claims.get("sub") or claims.get("uid"))
+        email = email or _clean_str(claims.get("email")).lower()
+        name = name or _clean_str(claims.get("name"))
+    return {
+        "auth_type": "firebase",
+        "uid": uid or "firebase_user",
+        "email": email,
+        "name": name,
+    }
+
+
 def verify_uc7_caller(request: Request) -> dict[str, Any]:
     """Authorize either Salesforce Named Credential (X-UC7-Service-Key), short-lived SF stream token, or Firebase Bearer user."""
     provided_key = _get_header_ci(request.headers, "X-UC7-Service-Key")
@@ -10841,7 +10877,8 @@ def verify_uc7_caller(request: Request) -> dict[str, Any]:
             load_uc7_config(),
             origin=_get_header_ci(request.headers, "Origin"),
         )
-    return verify_uc3_liam_user(raw_token)
+    verified = verify_uc3_liam_user(raw_token)
+    return _extract_verified_firebase_caller(raw_token, verified)
 
 
 @router.post("/uc7/a2ui/auth/stream-token")

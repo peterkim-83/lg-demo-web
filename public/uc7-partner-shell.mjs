@@ -51,6 +51,7 @@ export function createUc7PartnerShell({
   headerEl,
   paneEl,
   canvasStageEl,
+  streamBannerEl = null,
   transport,
   portalRole = 'buyer',
   onStatus = () => {},
@@ -69,6 +70,8 @@ export function createUc7PartnerShell({
   let markupPct = 12;
   let pollTimer = null;
   let lastViewBeforeA2ui = 'my_desk';
+  let simOpenRequestId = '';
+  let actionInFlight = false;
 
   const apiClient = transport
     ? createPartnerApiClient({
@@ -81,6 +84,7 @@ export function createUc7PartnerShell({
   function showStaticPane(show) {
     if (paneEl) paneEl.hidden = !show;
     if (canvasStageEl) canvasStageEl.hidden = Boolean(show);
+    if (streamBannerEl) streamBannerEl.hidden = Boolean(show);
   }
 
   function getActiveRevision() {
@@ -190,7 +194,7 @@ export function createUc7PartnerShell({
               </select>
             </label>
           ` : ''}
-          ${tier1Intent?.selected_skus?.length ? `<button type="button" class="uc7-ph-btn is-accent" data-uc7-ph="promote">Save Tier 1 → Project</button>` : ''}
+          ${activeTab === 'a2ui_canvas' && tier1Intent?.selected_skus?.length ? `<button type="button" class="uc7-ph-btn is-accent" data-uc7-ph="promote" ${actionInFlight ? 'disabled' : ''}>Save Tier 1 (${tier1Intent.selected_skus.length} SKUs) → Project</button>` : ''}
           ${meData.demoPersonaSwitchAllowed ? `<button type="button" class="uc7-ph-btn" data-uc7-ph="reset_demo" title="Reset partner_ops.db demo projects only">Demo Reset</button>` : ''}
         </div>
       </div>
@@ -225,10 +229,18 @@ export function createUc7PartnerShell({
       onStatus('Reset partner_ops.db demo projects (skulytics.db untouched).');
     });
 
-    headerEl.querySelector('[data-uc7-ph="promote"]')?.addEventListener('click', async () => {
+    headerEl.querySelector('[data-uc7-ph="promote"]')?.addEventListener('click', async (ev) => {
+      if (actionInFlight) return;
       const intent = getTier1PromoteIntent();
       if (!intent) return;
-      await promoteFromTier1(intent);
+      actionInFlight = true;
+      ev.currentTarget.disabled = true;
+      try {
+        await promoteFromTier1(intent);
+      } finally {
+        actionInFlight = false;
+        renderHeader();
+      }
     });
 
     headerEl.querySelector('[data-uc7-ph="refresh"]')?.addEventListener('click', async () => {
@@ -289,7 +301,7 @@ export function createUc7PartnerShell({
         </div>
 
         <div class="uc7-pp-grid">
-          ${projects.map((p) => {
+          ${projects.length ? projects.map((p) => {
             const rev = p.active_revision || {};
             const st = p.effective_status || p.status;
             const total = rev.confirmed_total_usd ?? rev.reference_total_usd ?? 0;
@@ -305,10 +317,18 @@ export function createUc7PartnerShell({
                 <div class="uc7-pp-badge">${escapeHtml(rev.pricing_badge || 'Reference Budget Estimate')}</div>
               </div>
             `;
-          }).join('')}
+          }).join('') : `
+            <div class="uc7-pp-box">
+              <strong>No saved projects yet</strong>
+              <p class="uc7-pp-meta">Explore LG commercial models in A2UI Workspace, then click Save Tier 1 → Project.</p>
+              <button type="button" class="uc7-ph-btn is-accent" data-uc7-md="go_a2ui" style="margin-top:10px;">Explore Products in A2UI Workspace →</button>
+            </div>
+          `}
         </div>
       </div>
     `;
+
+    paneEl.querySelector('[data-uc7-md="go_a2ui"]')?.addEventListener('click', () => switchTab('a2ui_canvas'));
 
     paneEl.querySelectorAll('[data-uc7-open-proj]').forEach((card) => {
       card.addEventListener('click', async () => {
@@ -497,25 +517,33 @@ export function createUc7PartnerShell({
       onStatus('Exported Submittal Gap Audit Binder.');
     });
 
-    paneEl.querySelector('[data-uc7-sub="send_tech"]')?.addEventListener('click', async () => {
-      const payload = audit.recommended_tech_request_payload || {};
-      await apiClient.createRequest({
-        project_id: activeProject.project_id,
-        quote_revision_id: activeProject.active_revision?.quote_revision_id,
-        request_type: 'TECH',
-        summary: payload.summary || '208V / ADA / BABA submittal gap sign-off',
-        buyer_payload: payload,
-        create_idempotency_key: `tech-${activeProject.project_id}-${Date.now()}`,
-      });
-      await loadAll({ preserveProjectId: true });
-      await switchTab('bsr_requests');
-      onStatus('Submitted [UC7-TECH] request and froze revision.');
+    paneEl.querySelector('[data-uc7-sub="send_tech"]')?.addEventListener('click', async (ev) => {
+      if (actionInFlight) return;
+      actionInFlight = true;
+      ev.currentTarget.disabled = true;
+      try {
+        const payload = audit.recommended_tech_request_payload || {};
+        await apiClient.createRequest({
+          project_id: activeProject.project_id,
+          quote_revision_id: activeProject.active_revision?.quote_revision_id,
+          request_type: 'TECH',
+          summary: payload.summary || '208V / ADA / BABA submittal gap sign-off',
+          buyer_payload: payload,
+          create_idempotency_key: `tech-${activeProject.project_id}-${Date.now()}`,
+        });
+        await loadAll({ preserveProjectId: true });
+        await switchTab('bsr_requests');
+        onStatus('Submitted [UC7-TECH] request and froze revision.');
+      } finally {
+        actionInFlight = false;
+      }
     });
   }
 
   function renderBsrRequests() {
     const rev = getActiveRevision();
     const showSim = Boolean(meData?.demoBsrSimulatorEnabled);
+    const defaultTotal = Number(rev?.reference_total_usd || 0);
     paneEl.innerHTML = `
       <div class="uc7-pp-wrap">
         <div class="uc7-pp-box">
@@ -536,56 +564,150 @@ export function createUc7PartnerShell({
             <strong>BSR Requests Timeline (5s Auto-Sync Active)</strong>
             <button type="button" class="uc7-ph-btn" data-uc7-req="copilot_help">Draft via AI Copilot</button>
           </div>
-          ${requests.map((r) => `
-            <div class="uc7-pp-req-row">
-              <div>
-                <div class="uc7-pp-code">${escapeHtml(r.subject || r.request_id)}</div>
-                <div class="uc7-pp-meta">Revision: ${escapeHtml(r.quote_revision_id)} · Sync: ${escapeHtml(r.sync_status)} · ${escapeHtml(r.effective_pricing_status || r.pricing_status || '')}</div>
-                ${r.bsr_response?.bsr_comment ? `<div class="uc7-pp-diff">BSR Response (${escapeHtml(r.status)}): $${Number(r.bsr_response.confirmed_total_usd || 0).toLocaleString('en-US')} USD (${r.bsr_response.delta_usd >= 0 ? '+' : ''}$${r.bsr_response.delta_usd ?? 0}) · ${escapeHtml(r.bsr_response.bsr_comment)}</div>` : ''}
-              </div>
-              <div class="uc7-pp-actions">
-                <span class="uc7-pp-status st-${escapeHtml(String(r.status || '').toLowerCase())}">${escapeHtml(r.status)}</span>
-                ${showSim && (r.status === 'OPEN' || r.status === 'IN_REVIEW') ? `
-                  <button type="button" class="uc7-ph-btn" data-uc7-sim-confirm="${escapeHtml(r.request_id)}" data-uc7-sim-rev="${escapeHtml(r.quote_revision_id)}">Demo Confirm</button>
+          ${requests.map((r) => {
+            const resp = r.bsr_response || {};
+            const isActionable = r.status === 'OPEN' || r.status === 'IN_REVIEW';
+            const isSimOpen = showSim && isActionable && simOpenRequestId === r.request_id;
+            const projMatch = projects.find((p) => p.project_id === r.project_id);
+            const refTotal = Number(resp.reference_total_usd ?? projMatch?.active_revision?.reference_total_usd ?? defaultTotal ?? 0);
+            const deltaVal = Number(resp.delta_usd ?? 0);
+            const eolSub = resp.eol_substitution;
+            return `
+              <div class="uc7-pp-req-row" style="display:block;">
+                <div class="uc7-pp-section-head">
+                  <div>
+                    <div class="uc7-pp-code">${escapeHtml(r.subject || r.request_id)}</div>
+                    <div class="uc7-pp-meta">Revision: ${escapeHtml(r.quote_revision_id)} · Sync: ${escapeHtml(r.sync_status)} · ${escapeHtml(r.effective_pricing_status || r.pricing_status || '')}</div>
+                  </div>
+                  <div class="uc7-pp-actions">
+                    <span class="uc7-pp-status st-${escapeHtml(String(r.status || '').toLowerCase())}">${escapeHtml(r.status)}</span>
+                    ${showSim && isActionable ? `
+                      <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">${isSimOpen ? 'Close Review' : 'Demo BSR Review'}</button>
+                    ` : ''}
+                  </div>
+                </div>
+                ${(resp.decision || resp.bsr_comment) ? `
+                  <div class="uc7-pp-diff">
+                    <div><strong>BSR ${escapeHtml(resp.decision || r.status)}</strong> · Confirmed: $${Number(resp.confirmed_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD vs Reference $${Number(resp.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} (${deltaVal >= 0 ? '+' : '-'}$${Math.abs(deltaVal).toLocaleString('en-US', { minimumFractionDigits: 2 })}) ${resp.price_lock_expires_at ? `· Price Lock until ${escapeHtml(resp.price_lock_expires_at)}` : ''}</div>
+                    ${eolSub?.substitute_sku ? `<div>EOL Substitute Recommended: <code>${escapeHtml(eolSub.substitute_sku)}</code> (${eolSub.width_in || 'N/A'}"W) · Original Frozen Line Items Preserved</div>` : '<div>Original Line Items Preserved (Frozen Snapshot)</div>'}
+                    ${resp.bsr_comment ? `<div>Note: ${escapeHtml(resp.bsr_comment)}</div>` : ''}
+                  </div>
+                ` : ''}
+                ${isSimOpen ? `
+                  <div class="uc7-pp-sim-panel" data-uc7-sim-panel="${escapeHtml(r.request_id)}">
+                    <strong>Demo-Admin BSR Simulator · ${escapeHtml(r.request_id)}</strong>
+                    <div class="uc7-pp-sim-grid">
+                      <label class="uc7-pp-sim-field">
+                        <span>Decision</span>
+                        <select data-uc7-sim-field="decision">
+                          <option value="CONFIRMED">CONFIRMED</option>
+                          <option value="COUNTER_OFFERED">COUNTER_OFFERED</option>
+                          <option value="DECLINED">DECLINED</option>
+                        </select>
+                      </label>
+                      <label class="uc7-pp-sim-field">
+                        <span>Confirmed Total (USD)</span>
+                        <input type="number" step="0.01" data-uc7-sim-field="total" value="${refTotal ? (refTotal * 0.94).toFixed(2) : '0.00'}" />
+                      </label>
+                      <label class="uc7-pp-sim-field">
+                        <span>EOL Substitute SKU (Optional)</span>
+                        <input type="text" data-uc7-sim-field="eol" placeholder="e.g. LDP6810SS" />
+                      </label>
+                      <label class="uc7-pp-sim-field">
+                        <span>Price Lock Expires</span>
+                        <input type="text" data-uc7-sim-field="lock" value="2027-06-30" />
+                      </label>
+                    </div>
+                    <label class="uc7-pp-sim-field">
+                      <span>BSR Comment</span>
+                      <input type="text" data-uc7-sim-field="comment" value="Approved via Demo-Admin BSR Simulator." />
+                    </label>
+                    <div class="uc7-pp-actions">
+                      <button type="button" class="uc7-ph-btn is-accent" data-uc7-sim-apply="${escapeHtml(r.request_id)}" data-uc7-sim-rev="${escapeHtml(r.quote_revision_id)}">Apply BSR Decision</button>
+                      <button type="button" class="uc7-ph-btn" data-uc7-sim-toggle="${escapeHtml(r.request_id)}">Cancel</button>
+                    </div>
+                  </div>
                 ` : ''}
               </div>
-            </div>
-          `).join('')}
+            `;
+          }).join('')}
         </div>
       </div>
     `;
 
-    paneEl.querySelector('[data-uc7-req="submit"]')?.addEventListener('click', async () => {
+    paneEl.querySelector('[data-uc7-req="submit"]')?.addEventListener('click', async (ev) => {
+      if (actionInFlight) return;
+      const summaryInput = paneEl.querySelector('[data-uc7-req="summary"]');
       const rType = paneEl.querySelector('[data-uc7-req="type"]')?.value || 'SPA';
-      const summary = String(paneEl.querySelector('[data-uc7-req="summary"]')?.value || '').trim() || `${rType} collaboration request`;
-      await apiClient.createRequest({
-        project_id: activeProject.project_id,
-        quote_revision_id: rev?.quote_revision_id,
-        request_type: rType,
-        summary,
-        create_idempotency_key: `req-${activeProject.project_id}-${Date.now()}`,
-      });
-      await loadAll({ preserveProjectId: true });
-      onStatus(`Submitted [${rType}] request and froze ${rev?.quote_revision_id || 'revision'}.`);
+      const summary = String(summaryInput?.value || '').trim() || `${rType} collaboration request`;
+      actionInFlight = true;
+      ev.currentTarget.disabled = true;
+      try {
+        await apiClient.createRequest({
+          project_id: activeProject.project_id,
+          quote_revision_id: rev?.quote_revision_id,
+          request_type: rType,
+          summary,
+          create_idempotency_key: `req-${activeProject.project_id}-${Date.now()}`,
+        });
+        if (summaryInput) summaryInput.value = '';
+        await loadAll({ preserveProjectId: true });
+        onStatus(`Submitted [${rType}] request and froze ${rev?.quote_revision_id || 'revision'}.`);
+      } finally {
+        actionInFlight = false;
+      }
     });
 
     paneEl.querySelector('[data-uc7-req="copilot_help"]')?.addEventListener('click', () => {
       onAskCopilot(`Prepare a structured BSR review request for project ${activeProject?.project_name || ''}`);
     });
 
-    paneEl.querySelectorAll('[data-uc7-sim-confirm]').forEach((btn) => {
+    paneEl.querySelectorAll('[data-uc7-sim-toggle]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const rid = btn.dataset.uc7SimToggle || '';
+        simOpenRequestId = simOpenRequestId === rid ? '' : rid;
+        renderPane();
+      });
+    });
+
+    paneEl.querySelectorAll('[data-uc7-sim-apply]').forEach((btn) => {
       btn.addEventListener('click', async () => {
-        const rid = btn.dataset.uc7SimConfirm;
+        if (actionInFlight) return;
+        const rid = btn.dataset.uc7SimApply;
         const revId = btn.dataset.uc7SimRev;
-        await apiClient.confirmRequest(rid, {
-          decision: 'CONFIRMED',
+        const panel = paneEl.querySelector(`[data-uc7-sim-panel="${rid}"]`);
+        const decision = panel?.querySelector('[data-uc7-sim-field="decision"]')?.value || 'CONFIRMED';
+        const totalRaw = panel?.querySelector('[data-uc7-sim-field="total"]')?.value;
+        const eolSku = String(panel?.querySelector('[data-uc7-sim-field="eol"]')?.value || '').trim().toUpperCase();
+        const lockDate = String(panel?.querySelector('[data-uc7-sim-field="lock"]')?.value || '').trim() || '2027-06-30';
+        const comment = String(panel?.querySelector('[data-uc7-sim-field="comment"]')?.value || '').trim() || 'Confirmed via Demo-Admin simulator.';
+
+        const body = {
+          decision,
           confirm_idempotency_key: `sim-${rid}-${Date.now()}`,
           quote_revision_id: revId,
-          price_lock_expires_at: '2027-06-30',
-          bsr_comment: 'Confirmed via isolated Demo-Admin BSR Simulator.',
-        });
-        await loadAll({ preserveProjectId: true });
-        onStatus(`Confirmed ${rid} via isolated Demo-Admin simulator.`);
+          price_lock_expires_at: lockDate,
+          bsr_comment: comment,
+        };
+        if (totalRaw !== undefined && String(totalRaw).trim() !== '' && Number.isFinite(Number(totalRaw))) {
+          body.confirmed_total_usd = Number(totalRaw);
+        }
+        if (eolSku) {
+          body.eol_substitute_sku = eolSku;
+        }
+
+        actionInFlight = true;
+        btn.disabled = true;
+        try {
+          await apiClient.confirmRequest(rid, body);
+          simOpenRequestId = '';
+          await loadAll({ preserveProjectId: true });
+          onStatus(`Updated ${rid} (${decision}) via isolated Demo-Admin simulator.`);
+        } catch (err) {
+          onStatus(`Demo BSR Simulator error: ${err?.message || err}`, true);
+        } finally {
+          actionInFlight = false;
+        }
       });
     });
   }

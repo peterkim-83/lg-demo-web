@@ -1108,7 +1108,10 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   ]);
   assert.equal(/\bfetch\s*\(/.test(shellSrc), false, 'uc7-partner-shell.mjs must never call raw fetch()');
   assert.match(cssSrc, /#view-uc7 \.uc7-partner-header[\s\S]*max-height:\s*80px/);
+  assert.match(cssSrc, /#view-uc7 \.uc7-canvas-stage\[hidden\]/);
+  assert.match(cssSrc, /#view-uc7 \.uc7-stream-banner\[hidden\]/);
   assert.match(cssSrc, /@media \(max-width:\s*1360px\)[\s\S]*#view-uc7\.is-inspector-open \.uc7-inspector-drawer[\s\S]*position:\s*absolute/);
+  assert.match(shellSrc, /Demo BSR Review/);
 
   const turnedPayloads = [];
   const liveClient = createUc7LiveClient({
@@ -1137,6 +1140,7 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   const fakeHeader = { hidden: true, innerHTML: '', querySelector: () => null, querySelectorAll: () => [], replaceChildren: () => {} };
   const fakePane = { hidden: true, innerHTML: '', querySelector: () => null, querySelectorAll: () => [] };
   const fakeCanvas = { hidden: false };
+  const fakeBanner = { hidden: false };
   const fakeTransport = {
     kind: 'firebase',
     async request(_m, path) {
@@ -1151,6 +1155,7 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
     headerEl: fakeHeader,
     paneEl: fakePane,
     canvasStageEl: fakeCanvas,
+    streamBannerEl: fakeBanner,
     transport: fakeTransport,
     portalRole: 'buyer'
   });
@@ -1158,14 +1163,18 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   assert.equal(shell.getActiveTab(), 'my_desk');
   assert.equal(fakePane.hidden, false);
   assert.equal(fakeCanvas.hidden, true);
+  assert.equal(fakeBanner.hidden, true);
 
   shell.onA2uiTurnResult({ isPreserve: true });
   assert.equal(shell.getActiveTab(), 'my_desk');
   assert.equal(fakePane.hidden, false);
+  assert.equal(fakeBanner.hidden, true);
 
   shell.onA2uiTurnResult({ isPreserve: false });
   assert.equal(shell.getActiveTab(), 'a2ui_canvas');
   assert.equal(fakePane.hidden, true);
   assert.equal(fakeCanvas.hidden, false);
+  assert.equal(fakeBanner.hidden, false);
   shell.deactivate();
+  assert.equal(fakeBanner.hidden, false);
 });
