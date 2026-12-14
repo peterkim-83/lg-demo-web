@@ -3370,3 +3370,83 @@ def test_advisory_bridge_preferred_template_forces_ui_and_never_loops(tmp_path, 
         for c in (m["updateComponents"].get("components") or [])
     ]
     assert any(c.get("component") == "ClearanceFitDiagram" for c in comps)
+
+
+def test_wave_b_tier_isolation_luxury_crosswalk_and_uncached_sks_zero_api_guard(tmp_path, monkeypatch):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    # Add LG Studio + LG Signature appliances + Thermador luxury competitor ref
+    conn = sqlite3.connect(str(db_path))
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, width_in, msrp_usd, effective_price_usd, energy_star, ada_compliant, synced_at) "
+        "VALUES ('LSIL6336FE', 'LG Studio', 'STUDIO', 'APPLIANCE', 'LG Studio 30 in. Induction Range', 'Active', 'Cooking', 29.88, 3299.0, 3299.0, 0, 0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, width_in, msrp_usd, effective_price_usd, energy_star, ada_compliant, synced_at) "
+        "VALUES ('LUPXC2386N', 'LG Signature', 'SIGNATURE', 'APPLIANCE', 'LG Signature 36 in. Refrigerator', 'Active', 'Refrigeration', 35.75, 7499.0, 7499.0, 1, 0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO competitor_refs (sku, brand_name, name, category, width_in, msrp_usd, synced_at) "
+        "VALUES ('T36IR905SP', 'Thermador', 'Thermador Freedom 36 in. Column Refrigerator', 'Refrigeration', 35.75, 9699.0, '2026-12-14T00:00:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    repo = uc7.CatalogRepository(db_path)
+    # 1. Default CORE isolation: Studio/Signature hidden unless brand_tiers passed
+    core_items, _ = repo.search_lg_products({"categories": ["Cooking"]}, limit=20)
+    assert all(it["sku"] != "LSIL6336FE" for it in core_items)
+    studio_items, _ = repo.search_lg_products({"categories": ["Cooking"], "brand_tiers": ["STUDIO"]}, limit=20)
+    assert any(it["sku"] == "LSIL6336FE" for it in studio_items)
+
+    # 2. Explicit tier filter via apply_filters action & plan_search_query
+    parsed_studio = uc7.plan_search_query("Show LG Studio induction ranges", {})
+    assert "STUDIO" in parsed_studio["brand_tiers"]
+    cfg_path = tmp_path / "a2ui.json"
+    cfg_path.write_text(
+        json.dumps({"llm": {"apiKey": ""}, "decisionLlm": {"apiKey": ""}, "sqlitePath": str(db_path)}),
+        encoding="utf-8",
+    )
+    monkeypatch.setenv("UC7_A2UI_CONFIG_PATH", str(cfg_path))
+    cfg = uc7.load_uc7_config()
+    act_res = uc7._execute_action_fast_path(
+        uc7.Uc7TurnRequest(action={"name": "apply_filters", "context": {"categories": ["Cooking"], "brandTiers": ["STUDIO"]}}),
+        cfg, repo, "sess-tier", {},
+    )
+    assert "LSIL6336FE" in act_res["reply"] or any(
+        isinstance(c, dict) and c.get("sku") == "LSIL6336FE"
+        for m in act_res["a2ui_messages"]
+        if isinstance(m, dict) and m.get("updateComponents")
+        for c in m["updateComponents"].get("components", [])
+    )
+
+    # 3. Uncached luxury brand (SKS / Signature Kitchen Suite & Bosch Benchmark): 0 runtime Skulytics API calls even when allow_live_skulytics=True!
+    async def _forbid_live(*_a, **_kw):
+        raise AssertionError("Runtime Skulytics API must NEVER be called for uncached SKS / luxury guard")
+
+    monkeypatch.setattr(uc7, "fetch_skulytics_sku_and_cache", _forbid_live)
+    sks_req = uc7.Uc7TurnRequest(
+        session_id="sess_sks_guard",
+        message="Find Signature Kitchen Suite SKS pro range equivalent",
+        allow_live_skulytics=True,
+        stream=False,
+    )
+    sks_resp = asyncio.run(uc7.uc7_turn(sks_req, _DummyRequest("application/json"), _user={}))
+    sks_payload = sks_resp.body if isinstance(sks_resp.body, dict) else json.loads(sks_resp.body.decode("utf-8"))
+    assert sks_payload["fast_path"] is True
+    assert "Zero Runtime API calls" in sks_payload["reply"]
+    assert "[UC7-SPA]" in sks_payload["reply"]
+    comps = [
+        c
+        for m in sks_payload["a2ui_messages"]
+        if isinstance(m, dict) and isinstance(m.get("updateComponents"), dict)
+        for c in (m["updateComponents"].get("components") or [])
+    ]
+    assert any(c.get("component") == "ComplianceCallout" for c in comps)
+    assert any(c.get("component") == "Button" and ((c.get("action") or {}).get("event") or {}).get("name") == "submit_bsr_request" for c in comps)
+    assert len(uc7.LG_CUSTOM_COMPONENT_NAMES) == 17
+    assert len(uc7.ALL_COMPONENT_NAMES) == 35
+

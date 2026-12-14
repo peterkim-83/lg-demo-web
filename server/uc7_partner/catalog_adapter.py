@@ -14,11 +14,34 @@ _ACCESSORY_KEYWORDS = (
     "part",
     "accessor",
     "pedestal",
+    "sidekick",
     "stacking",
+    "water filter",
+    "air filter",
     "filter",
     "ice maker",
     "venting kit",
     "trim kit",
+    "conversion kit",
+    "handle kit",
+    "dryer rack",
+    "riser",
+    "power cord",
+    "bracket",
+)
+_ACCESSORY_SKU_PREFIXES = (
+    "WDP", "WD100", "WD200", "WD205", "WD300", "WD405",
+    "KSTK", "HSTK", "WSTK", "ESTK",
+    "LT1000", "LT800", "LT700", "LT500", "LT120",
+    "LK50", "LK60", "LK65", "LK75", "LPK",
+    "383EEL", "3750EL", "3911EZ", "MK2030", "PETK",
+    "ADQ", "AGF", "AEB761", "MGR620", "MHL635", "MJS618",
+)
+_SPEC_ACC_TOKEN_RE = re.compile(
+    r"\b(?:WDP[0-9A-Z]{2,5}|WD[0-9]{2,3}[A-Z]{1,3}|KSTK[0-9A-Z]{1,3}|HSTK[0-9A-Z]{1,3}|"
+    r"LT[0-9]{3,4}[A-Z]{0,3}|LK[0-9]{2,3}[A-Z]{1,3}|ADQ[0-9A-Z]{5,9}|383EEL[0-9A-Z]{4,6}|"
+    r"3750EL[0-9A-Z]{4,6}|3911EZ[0-9A-Z]{4,6}|MK2030[A-Z]{2,4}|AGF[0-9A-Z]{5,8}|"
+    r"LPK[0-9A-Z]{1,4}|WSTK[0-9A-Z]{1,3}|ESTK[0-9A-Z]{1,3}|PETK[0-9A-Z]{1,3})\b"
 )
 
 _NUM_RE = re.compile(r"([0-9]+(?:\.[0-9]+)?)")
@@ -104,16 +127,41 @@ def _is_no(val: Any) -> bool:
 
 
 def infer_item_role(prod: dict[str, Any] | None) -> str:
-    """Classify SKU as APPLIANCE or ACCESSORY using explicit column or taxonomy fallback."""
+    """Classify SKU as APPLIANCE or ACCESSORY using explicit column, prefix, or taxonomy fallback."""
     if not isinstance(prod, dict):
         return "APPLIANCE"
     explicit = _clean_str(prod.get("item_role")).upper()
     if explicit in ("APPLIANCE", "ACCESSORY"):
         return explicit
-    hay = f"{_clean_str(prod.get('subcategory'))} {_clean_str(prod.get('detail_category'))}".lower()
+    sku_up = _clean_str(prod.get("sku")).upper()
+    if sku_up and sku_up.startswith(_ACCESSORY_SKU_PREFIXES):
+        return "ACCESSORY"
+    hay = f"{_clean_str(prod.get('subcategory'))} {_clean_str(prod.get('detail_category'))} {_clean_str(prod.get('name'))}".lower()
     if any(tok in hay for tok in _ACCESSORY_KEYWORDS):
         return "ACCESSORY"
     return "APPLIANCE"
+
+
+def extract_installation_depth(prod: dict[str, Any] | None) -> str:
+    """Normalize installation depth ('counter-depth' | 'standard' | '') from filters or name."""
+    if not isinstance(prod, dict):
+        return ""
+    for f in prod.get("filters") or []:
+        if not isinstance(f, dict):
+            continue
+        fld = _clean_str(f.get("field")).lower()
+        val = _clean_str(f.get("value")).lower()
+        if "installation depth" in fld or fld == "installation":
+            if "counter" in val:
+                return "counter-depth"
+            if "standard" in val:
+                return "standard"
+    name_low = f"{_clean_str(prod.get('name'))} {_clean_str(prod.get('detail_category'))}".lower()
+    if "counter-depth" in name_low or "counter depth" in name_low:
+        return "counter-depth"
+    if "standard depth" in name_low:
+        return "standard"
+    return ""
 
 
 def infer_brand_tier(prod: dict[str, Any] | None) -> str:
@@ -842,4 +890,266 @@ class CatalogDomainAdapter:
             "rebate_eligible_units": eligible_units,
             "rebate_eligible_skus": eligible_skus,
             "rebate_program": rebate_program,
+        }
+
+    def resolve_compatible_oem_accessories(self, line_items: list[dict[str, Any]]) -> dict[str, Any]:
+        """Resolve real cached LG OEM accessory SKUs linked to BOM appliances (Zero-Hallucination)."""
+        if self.catalog_repo is None:
+            return {"priced_oem_accessories": [], "tbd_oem_accessories": []}
+
+        candidate_meta: dict[str, dict[str, Any]] = {}
+        for line in line_items or []:
+            if not isinstance(line, dict) or not line.get("sku"):
+                continue
+            app_sku = _clean_str(line["sku"]).upper()
+            qty = max(1, int(line.get("qty") or 1))
+            prod = self.catalog_repo.get_lg_by_sku(app_sku)
+            if not prod or infer_item_role(prod) != "APPLIANCE":
+                continue
+
+            found_acc_skus: set[str] = set()
+            rel = prod.get("relations") if isinstance(prod.get("relations"), dict) else {}
+            for key in ("related_items", "accessories", "optional_accessories"):
+                arr = rel.get(key) or []
+                if isinstance(arr, list):
+                    for entry in arr:
+                        raw_s = entry.get("sku") if isinstance(entry, dict) else (entry if isinstance(entry, str) else None)
+                        su = _clean_str(raw_s).upper()
+                        if su and su != app_sku and not su.startswith(("A9", "S3")):
+                            found_acc_skus.add(su)
+
+            for s in prod.get("specs") or []:
+                if not isinstance(s, dict):
+                    continue
+                sec = _clean_str(s.get("section")).lower()
+                sp = _clean_str(s.get("spec")).lower()
+                if any(k in sec for k in ("accessor", "option")) or any(
+                    k in sp for k in ("pedestal", "stacking", "trim kit", "filter")
+                ):
+                    for tok in _SPEC_ACC_TOKEN_RE.findall(_clean_str(s.get("value")).upper()):
+                        if tok != app_sku:
+                            found_acc_skus.add(tok)
+
+            for acc_sku in found_acc_skus:
+                entry = candidate_meta.setdefault(acc_sku, {"qty": 0, "linked_appliances": []})
+                entry["qty"] += qty
+                if app_sku not in entry["linked_appliances"]:
+                    entry["linked_appliances"].append(app_sku)
+
+        priced: list[dict[str, Any]] = []
+        tbd: list[dict[str, Any]] = []
+        for acc_sku in sorted(candidate_meta.keys()):
+            acc_prod = self.catalog_repo.get_lg_by_sku(acc_sku)
+            if not acc_prod:
+                continue
+            if infer_item_role(acc_prod) != "ACCESSORY":
+                continue
+            if _clean_str(acc_prod.get("status") or _VALID_STATUS_ACTIVE).lower() == "discontinued":
+                continue
+            meta = candidate_meta[acc_sku]
+            msrp = float(acc_prod.get("effective_price_usd") or acc_prod.get("msrp_usd") or 0.0)
+            if msrp > 0:
+                priced.append(
+                    {
+                        "sku": acc_prod["sku"],
+                        "name": _clean_str(acc_prod.get("name")) or acc_prod["sku"],
+                        "category": _clean_str(acc_prod.get("category") or acc_prod.get("subcategory") or "Accessories"),
+                        "brand_name": _clean_str(acc_prod.get("brand_name") or "LG"),
+                        "brand_tier": infer_brand_tier(acc_prod),
+                        "unit_msrp_usd": round(msrp, 2),
+                        "suggested_qty": meta["qty"],
+                        "auto_discount_pct": 0.0,
+                        "linked_appliances": meta["linked_appliances"],
+                        "primary_image": acc_prod.get("primary_image"),
+                        "pricing_note": "List Price (0% Auto-Discount)",
+                    }
+                )
+            else:
+                tbd.append(
+                    {
+                        "accessory_code": acc_prod["sku"],
+                        "sku": acc_prod["sku"],
+                        "category": _clean_str(acc_prod.get("category") or "Accessories"),
+                        "name": _clean_str(acc_prod.get("name")) or acc_prod["sku"],
+                        "qty": meta["qty"],
+                        "unit_price_usd": None,
+                        "price_label": "$0 / TBD (LG Sales Rep Quote Required)",
+                        "bsr_verification_required": True,
+                        "linked_appliances": meta["linked_appliances"],
+                        "reason": f"Compatible LG accessory for {', '.join(meta['linked_appliances'])} — confirm quote with LG Sales Rep",
+                    }
+                )
+        return {"priced_oem_accessories": priced, "tbd_oem_accessories": tbd}
+
+    def compute_tier_upgrade_preview(
+        self,
+        line_items: list[dict[str, Any]],
+        target_tier: str,
+    ) -> dict[str, Any]:
+        """Compute strict Good (CORE) / Better (STUDIO) / Best (SIGNATURE) BOM upgrade preview."""
+        tier_up = _clean_str(target_tier).upper()
+        if tier_up not in ("CORE", "STUDIO", "SIGNATURE"):
+            tier_up = "STUDIO"
+        tier_labels = {
+            "CORE": "Good (LG Core)",
+            "STUDIO": "Better (LG Studio)",
+            "SIGNATURE": "Best (LG Signature)",
+        }
+        pretty_names = {
+            "CORE": "LG Core",
+            "STUDIO": "LG Studio",
+            "SIGNATURE": "LG Signature",
+        }
+        gap_disclosure = f"No {pretty_names[tier_up]} equivalent — Kept best available tier"
+
+        if self.catalog_repo is None:
+            return {
+                "target_tier": tier_up,
+                "tier_label": tier_labels[tier_up],
+                "upgraded_count": 0,
+                "gap_count": 0,
+                "already_at_tier_count": 0,
+                "estimated_delta_usd": 0.0,
+                "slots": [],
+                "proposed_line_items": [],
+            }
+
+        def _find_match(src: dict[str, Any], pool: list[dict[str, Any]]) -> dict[str, Any] | None:
+            src_sku = _clean_str(src.get("sku")).upper()
+            src_cat = _clean_str(src.get("category"))
+            src_fuel = _clean_str(src.get("fuel_type")).lower()
+            src_vent = _clean_str(src.get("venting_type")).lower()
+            src_depth = extract_installation_depth(src)
+            src_w = _parse_float(src.get("width_in"))
+            src_ada = bool(src.get("ada_compliant"))
+
+            matches: list[tuple[float, float, dict[str, Any]]] = []
+            for cand in pool:
+                c_sku = _clean_str(cand.get("sku")).upper()
+                if not c_sku or c_sku == src_sku:
+                    continue
+                if infer_item_role(cand) != "APPLIANCE":
+                    continue
+                if _clean_str(cand.get("status") or _VALID_STATUS_ACTIVE).lower() != "active":
+                    continue
+                if src_cat and _clean_str(cand.get("category")) != src_cat:
+                    continue
+                c_fuel = _clean_str(cand.get("fuel_type")).lower()
+                if src_fuel and c_fuel != src_fuel:
+                    continue
+                c_vent = _clean_str(cand.get("venting_type")).lower()
+                if src_vent and c_vent and c_vent != src_vent:
+                    continue
+                c_depth = extract_installation_depth(cand)
+                if src_depth and c_depth and c_depth != src_depth:
+                    continue
+                c_w = _parse_float(cand.get("width_in"))
+                if src_w is not None:
+                    if c_w is None or c_w > src_w + 0.01:
+                        continue
+                if src_ada and not bool(cand.get("ada_compliant")):
+                    continue
+                c_price = float(cand.get("effective_price_usd") or cand.get("msrp_usd") or 0.0)
+                w_delta = abs(src_w - c_w) if (src_w is not None and c_w is not None) else 0.0
+                matches.append((round(w_delta, 3), c_price if c_price > 0 else 999999.0, cand))
+            if not matches:
+                return None
+            matches.sort(key=lambda tup: (tup[0], tup[1]))
+            return matches[0][2]
+
+        pool_cache: dict[tuple[str, str], list[dict[str, Any]]] = {}
+
+        def _get_pool(cat: str, tier_name: str) -> list[dict[str, Any]]:
+            key = (cat, tier_name)
+            if key not in pool_cache:
+                items, _ = self.catalog_repo.search_lg_products(
+                    {"categories": [cat], "brand_tiers": [tier_name]},
+                    limit=80,
+                )
+                pool_cache[key] = items
+            return pool_cache[key]
+
+        slots: list[dict[str, Any]] = []
+        proposed_qty_map: dict[str, int] = {}
+        ordered_proposed: list[str] = []
+        upgraded_count = 0
+        gap_count = 0
+        already_count = 0
+        estimated_delta_usd = 0.0
+
+        for line in line_items or []:
+            if not isinstance(line, dict) or not line.get("sku"):
+                continue
+            src_sku = _clean_str(line["sku"]).upper()
+            qty = max(1, int(line.get("qty") or 1))
+            src_prod = self.catalog_repo.get_lg_by_sku(src_sku)
+            if not src_prod or infer_item_role(src_prod) != "APPLIANCE":
+                continue
+
+            src_tier = infer_brand_tier(src_prod)
+            src_cat = _clean_str(src_prod.get("category"))
+            src_msrp = float(src_prod.get("effective_price_usd") or src_prod.get("msrp_usd") or 0.0)
+
+            chosen = src_prod
+            chosen_tier = src_tier
+            slot_status = "ALREADY_AT_TIER"
+            note = f"Already in {pretty_names[tier_up]}"
+
+            if src_tier == tier_up:
+                already_count += 1
+            else:
+                direct_match = _find_match(src_prod, _get_pool(src_cat, tier_up)) if src_cat else None
+                if direct_match is not None:
+                    chosen = direct_match
+                    chosen_tier = tier_up
+                    slot_status = "UPGRADED"
+                    note = f"Matched {pretty_names[tier_up]} (<= cutout width, same fuel/depth)"
+                    upgraded_count += 1
+                else:
+                    gap_count += 1
+                    slot_status = "GAP_KEPT_BEST_AVAILABLE"
+                    note = gap_disclosure
+                    if tier_up == "SIGNATURE" and src_tier == "CORE" and src_cat:
+                        studio_match = _find_match(src_prod, _get_pool(src_cat, "STUDIO"))
+                        if studio_match is not None:
+                            chosen = studio_match
+                            chosen_tier = "STUDIO"
+
+            chosen_sku = _clean_str(chosen.get("sku")).upper()
+            chosen_msrp = float(chosen.get("effective_price_usd") or chosen.get("msrp_usd") or 0.0)
+            line_delta = round((chosen_msrp - src_msrp) * qty, 2)
+            estimated_delta_usd = round(estimated_delta_usd + line_delta, 2)
+
+            if chosen_sku not in proposed_qty_map:
+                proposed_qty_map[chosen_sku] = qty
+                ordered_proposed.append(chosen_sku)
+            else:
+                proposed_qty_map[chosen_sku] += qty
+
+            slots.append(
+                {
+                    "source_sku": src_sku,
+                    "source_name": _clean_str(src_prod.get("name")) or src_sku,
+                    "source_tier": src_tier,
+                    "source_msrp_usd": round(src_msrp, 2),
+                    "candidate_sku": chosen_sku,
+                    "candidate_name": _clean_str(chosen.get("name")) or chosen_sku,
+                    "candidate_tier": chosen_tier,
+                    "candidate_msrp_usd": round(chosen_msrp, 2),
+                    "qty": qty,
+                    "delta_usd": line_delta,
+                    "status": slot_status,
+                    "note": note,
+                }
+            )
+
+        return {
+            "target_tier": tier_up,
+            "tier_label": tier_labels[tier_up],
+            "upgraded_count": upgraded_count,
+            "gap_count": gap_count,
+            "already_at_tier_count": already_count,
+            "estimated_delta_usd": estimated_delta_usd,
+            "slots": slots,
+            "proposed_line_items": [{"sku": s, "qty": proposed_qty_map[s]} for s in ordered_proposed],
         }

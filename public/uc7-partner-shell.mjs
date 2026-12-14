@@ -78,6 +78,14 @@ function formatRequestDecision(rawStatus) {
   return humanizeEnumFallback(rawStatus, '');
 }
 
+function formatBrandTier(rawTier) {
+  const s = String(rawTier || '').toUpperCase();
+  if (s === 'STUDIO') return 'LG Studio';
+  if (s === 'SIGNATURE') return 'LG Signature';
+  if (s === 'CORE') return 'LG Core';
+  return humanizeEnumFallback(rawTier, 'LG Core');
+}
+
 function escapeHtml(raw) {
   return String(raw ?? '')
     .replace(/&/g, '&amp;')
@@ -138,6 +146,9 @@ export function createUc7PartnerShell({
   let markupPct = 12;
   let lastViewBeforeA2ui = 'my_desk';
   let simOpenRequestId = '';
+  let selectedTierPreview = '';
+  let preselectRequestType = '';
+  let preselectRequestSummary = '';
   let actionInFlight = false;
   let loadingCount = 0;
   let loadingMessage = '';
@@ -462,7 +473,15 @@ export function createUc7PartnerShell({
     const rev = p.active_revision || {};
     const acct = meData?.partnerAccount || {};
     const lines = Array.isArray(rev.line_items) ? rev.line_items : [];
+    const selectedOem = Array.isArray(rev.selected_oem_accessories) ? rev.selected_oem_accessories : [];
+    const selectedOemMap = new Map(selectedOem.map((o) => [String(o.sku || '').toUpperCase(), o]));
+    const compatOem = p.compatible_oem_accessories || {};
+    const pricedOemCompat = Array.isArray(compatOem.priced_oem_accessories) ? compatOem.priced_oem_accessories : [];
+    const tbdOemCompat = Array.isArray(compatOem.tbd_oem_accessories) ? compatOem.tbd_oem_accessories : [];
     const accessories = Array.isArray(rev.accessories) ? rev.accessories : [];
+    const breakdown = rev.pricing_breakdown && typeof rev.pricing_breakdown === 'object' ? rev.pricing_breakdown : {};
+    const tierPreviews = p.tier_upgrade_previews && typeof p.tier_upgrade_previews === 'object' ? p.tier_upgrade_previews : {};
+    const activeTierPreview = selectedTierPreview && tierPreviews[selectedTierPreview] ? tierPreviews[selectedTierPreview] : null;
     const isDistributor = acct.partner_type === 'Contract Distributor';
     const bomRelations = p.bom_relations || {};
     const discMap = new Map((Array.isArray(p.discontinued_skus) ? p.discontinued_skus : []).map((d) => [String(d.sku || '').toUpperCase(), d]));
@@ -507,6 +526,47 @@ export function createUc7PartnerShell({
           </div>
         </div>
 
+        ${Object.keys(tierPreviews).length ? `
+          <div class="uc7-pp-box">
+            <div class="uc7-pp-section-head">
+              <div>
+                <strong>Good / Better / Best Lineup Upgrade</strong>
+                <div class="uc7-pp-meta">Cutout-safe &amp; ADA-preserving step-up preview across LG Core, LG Studio, and LG Signature</div>
+              </div>
+              <div class="uc7-pp-tier-bar">
+                ${[
+                  { id: 'CORE', label: 'Good · LG Core' },
+                  { id: 'STUDIO', label: 'Better · LG Studio' },
+                  { id: 'SIGNATURE', label: 'Best · LG Signature' },
+                ].map((t) => `
+                  <button type="button" class="uc7-ph-btn ${selectedTierPreview === t.id ? 'is-accent' : ''}" data-uc7-tier-preview="${t.id}">
+                    ${escapeHtml(t.label)}
+                  </button>
+                `).join('')}
+              </div>
+            </div>
+            ${activeTierPreview ? `
+              <div class="uc7-pp-tier-preview">
+                <div class="uc7-pp-section-head">
+                  <span><strong>${escapeHtml(activeTierPreview.tier_label || selectedTierPreview)}</strong> · ${Number(activeTierPreview.upgraded_count || 0)} Upgraded · ${Number(activeTierPreview.gap_count || 0)} Unchanged (${Number(activeTierPreview.estimated_delta_usd || 0) >= 0 ? '+' : '-'}$${Math.abs(Number(activeTierPreview.estimated_delta_usd || 0)).toLocaleString('en-US', { minimumFractionDigits: 2 })})</span>
+                  <div class="uc7-pp-inline">
+                    <button type="button" class="uc7-ph-btn is-accent" data-uc7-tier-apply="${escapeHtml(selectedTierPreview)}" ${(activeTierPreview.upgraded_count || 0) > 0 ? '' : 'disabled'}>Apply ${escapeHtml(formatBrandTier(selectedTierPreview))} Tier to BOM</button>
+                    <button type="button" class="uc7-ph-btn" data-uc7-tier-preview="">Close</button>
+                  </div>
+                </div>
+                <div class="uc7-pp-tier-slots">
+                  ${(activeTierPreview.slots || []).map((sl) => `
+                    <div class="uc7-pp-tier-slot ${sl.status === 'GAP_KEPT_BEST_AVAILABLE' ? 'is-gap' : ''}">
+                      <span><code>${escapeHtml(sl.source_sku)}</code> → <code>${escapeHtml(sl.candidate_sku)}</code> (${escapeHtml(formatBrandTier(sl.candidate_tier))})</span>
+                      <span class="uc7-pp-meta">${escapeHtml(sl.note || '')}</span>
+                    </div>
+                  `).join('')}
+                </div>
+              </div>
+            ` : ''}
+          </div>
+        ` : ''}
+
         <div class="uc7-pp-box">
           <strong>Verified LG Appliances</strong>
           <table class="uc7-pp-table">
@@ -517,11 +577,14 @@ export function createUc7PartnerShell({
                 const rel = bomRelations[skuUp] || {};
                 const disc = discMap.get(skuUp) || (rel.lifecycle && String(rel.lifecycle.status || 'Active').toLowerCase() !== 'active' ? rel.lifecycle : null);
                 const discLabel = disc ? (disc.discontinued_at ? `Discontinued (${disc.discontinued_at})` : 'Discontinued') : '';
+                const bTier = String(it.brand_tier || '').toUpperCase();
+                const tierChip = bTier === 'STUDIO' ? 'LG Studio' : (bTier === 'SIGNATURE' ? 'LG Signature' : '');
                 const hasOpts = Boolean((rel.official_packages || []).length || (rel.variant_swaps || []).length || (rel.color_swaps || []).length);
                 return `
                   <tr>
                     <td>
                       <code>${escapeHtml(it.sku)}</code>
+                      ${tierChip ? `<div class="uc7-pp-tier-chip">${escapeHtml(tierChip)} · 0% Auto-Disc</div>` : ''}
                       ${discLabel ? `<div class="uc7-pp-disc-badge">${escapeHtml(discLabel)}</div>` : ''}
                     </td>
                     <td>${escapeHtml(it.name || '')}</td>
@@ -572,17 +635,68 @@ export function createUc7PartnerShell({
           ` : ''}
           ${eolLookupResult ? `
             <div class="uc7-pp-eol">
-              <strong>Recommended EOL Substitutes for ${escapeHtml(eolLookupResult.target_sku || '')} (Cutout Width ≤ ${eolLookupResult.constraints?.max_width_in ?? 'N/A'}"):</strong>
+              <div class="uc7-pp-section-head">
+                <strong>EOL Substitutes for ${escapeHtml(eolLookupResult.target_sku || '')} (Cutout ≤ ${eolLookupResult.constraints?.max_width_in ?? 'N/A'}")</strong>
+                <button type="button" class="uc7-ph-btn" data-uc7-eol-close>Close</button>
+              </div>
+              ${eolLookupResult.successor_fallback ? `
+                <div class="uc7-pp-eol-fallback">
+                  <div>
+                    <strong>Official LG Successor Ref: <code>${escapeHtml(eolLookupResult.successor_fallback.successor_sku || '')}</code></strong>
+                    <div class="uc7-pp-meta">${escapeHtml(eolLookupResult.successor_fallback.message || '')}</div>
+                  </div>
+                  <button type="button" class="uc7-ph-btn is-accent" data-uc7-eol-escalate="${escapeHtml(eolLookupResult.target_sku || '')}" data-uc7-eol-succ="${escapeHtml(eolLookupResult.successor_fallback.successor_sku || '')}">Request [UC7-EOL] Verification</button>
+                </div>
+              ` : ''}
               ${(eolLookupResult.candidates || []).length
-                ? eolLookupResult.candidates.map((c) => `<div class="uc7-pp-meta">• <code>${escapeHtml(c.sku)}</code> (${c.width_in}"W, ${c.deltas?.price_delta_usd >= 0 ? '+' : ''}$${c.deltas?.price_delta_usd ?? 0}) — LG Sales Rep confirmation required</div>`).join('')
+                ? eolLookupResult.candidates.map((c) => `
+                  <div class="uc7-pp-eol-card">
+                    <div>
+                      <span class="uc7-pp-eol-badge ${c.match_tier === 'OFFICIAL_SUCCESSOR' ? 'is-official' : 'is-spec'}">${escapeHtml(c.match_badge || 'Spec-Matched Alternative')}</span>
+                      <code>${escapeHtml(c.sku)}</code> · ${escapeHtml(c.name || '')} (${c.width_in ?? 'N/A'}"W · ${c.deltas?.price_delta_usd != null ? `${c.deltas.price_delta_usd >= 0 ? '+' : ''}$${c.deltas.price_delta_usd}` : `$${Number(c.unit_msrp_usd || 0).toLocaleString('en-US')}`})
+                      ${c.verify_cutout_warning ? `<span class="uc7-pp-eol-warn">Verify Cutout / Spec Delta: ${escapeHtml((c.warning_reasons || []).join(' · '))}</span>` : ''}
+                    </div>
+                    <button type="button" class="uc7-ph-btn" data-uc7-eol-swap="${escapeHtml(c.sku)}" data-uc7-eol-target="${escapeHtml(eolLookupResult.target_sku || '')}">Swap in BOM</button>
+                  </div>
+                `).join('')
                 : '<div class="uc7-pp-meta">No active candidates within strict cutout width.</div>'}
             </div>
           ` : ''}
         </div>
 
         <div class="uc7-pp-box">
-          <strong>Mandatory Installation Kits Checklist</strong>
-          ${accessories.map((a) => `
+          <strong>2-Layer Installation Kits &amp; LG OEM Accessories</strong>
+          ${pricedOemCompat.length ? `
+            <div class="uc7-pp-oem-section">
+              <div class="uc7-pp-section-head">
+                <span class="uc7-pp-meta"><strong>Layer 1 · Verified LG OEM Accessories (Opt-In · List Price, 0% Auto-Discount)</strong></span>
+                <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="apply_oem">Apply OEM Accessories</button>
+              </div>
+              ${pricedOemCompat.map((acc) => {
+                const su = String(acc.sku || '').toUpperCase();
+                const sel = selectedOemMap.get(su);
+                const checked = Boolean(sel);
+                const qtyVal = Number(sel?.qty ?? acc.suggested_qty ?? 1);
+                return `
+                  <label class="uc7-pp-oem-row" data-uc7-oem-row="${escapeHtml(su)}">
+                    <span class="uc7-pp-inline">
+                      <input type="checkbox" data-uc7-oem-chk="${escapeHtml(su)}" ${checked ? 'checked' : ''} />
+                      <code>${escapeHtml(su)}</code>
+                      <span>${escapeHtml(acc.name)}</span>
+                      <span class="uc7-pp-meta">(for ${escapeHtml((acc.linked_appliances || []).join(', '))})</span>
+                    </span>
+                    <span class="uc7-pp-inline">
+                      <span class="uc7-pp-meta">Qty</span>
+                      <input type="number" min="1" max="2000" value="${qtyVal}" data-uc7-oem-qty="${escapeHtml(su)}" style="width:58px;" />
+                      <strong>$${Number(acc.unit_msrp_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ea</strong>
+                    </span>
+                  </label>
+                `;
+              }).join('')}
+            </div>
+          ` : ''}
+          <div class="uc7-pp-meta" style="margin-top:${pricedOemCompat.length ? '8px' : '4px'};"><strong>Layer 2 · Jobsite Connection Hardware ($0 / TBD — LG Sales Rep Quote Required)</strong></div>
+          ${[...accessories, ...tbdOemCompat.filter((t) => !accessories.some((a) => a.accessory_code === t.accessory_code))].map((a) => `
             <div class="uc7-pp-acc-row">
               <span>${escapeHtml(a.name)} (Qty ${Number(a.qty || 1)})</span>
               <span class="uc7-pp-tbd">${escapeHtml(a.price_label || '$0 / TBD (LG Sales Rep Quote Required)')}</span>
@@ -612,8 +726,14 @@ export function createUc7PartnerShell({
         <div class="uc7-pp-box">
           <div class="uc7-pp-section-head">
             <div>
-              <strong>Quote Summary &amp; ${isDistributor ? 'Distributor Dual Proposal Export' : 'Proposal Export'}</strong>
-              <div class="uc7-pp-meta">Reference Total: $${Number(rev.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD · Tax: $${Number(rev.tax_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${rev.confirmed_total_usd != null ? `· LG Confirmed: $${Number(rev.confirmed_total_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD` : ''}</div>
+              <strong>3-Way Quote Summary &amp; ${isDistributor ? 'Distributor Dual Proposal Export' : 'Proposal Export'}</strong>
+              <div class="uc7-pp-breakdown">
+                <span>Core Appliances: <strong>$${Number(breakdown.core_appliances_subtotal_usd ?? rev.reference_subtotal_usd ?? 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></span>
+                ${Number(breakdown.premium_appliances_subtotal_usd || 0) > 0 ? `<span>LG Studio / Signature (0% Auto-Discount · SPA Req.): <strong>$${Number(breakdown.premium_appliances_subtotal_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></span>` : ''}
+                ${Number(breakdown.oem_accessories_subtotal_usd || 0) > 0 ? `<span>OEM Accessories (List): <strong>$${Number(breakdown.oem_accessories_subtotal_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></span>` : ''}
+                <span>Delivery: <strong>$${Number(breakdown.delivery_fee_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })}</strong></span>
+              </div>
+              <div class="uc7-pp-meta">Reference Total: <strong>$${Number(rev.reference_total_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</strong> · Tax: $${Number(rev.tax_usd || 0).toLocaleString('en-US', { minimumFractionDigits: 2 })} ${rev.confirmed_total_usd != null ? `· LG Confirmed: <strong>$${Number(rev.confirmed_total_usd).toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</strong>` : ''}</div>
             </div>
             <div class="uc7-pp-inline">
               <label class="uc7-ph-select-wrap"><span>Markup %</span><input type="number" min="0" max="100" step="0.5" value="${markupPct}" data-uc7-pb="markup" style="width:64px;" /></label>
@@ -652,11 +772,26 @@ export function createUc7PartnerShell({
         renderPane();
       }, sigOpts);
     });
-    const runBomMutation = async (nextLines, noticeLabel) => {
+    const collectSelectedOemPayload = () => {
+      const chks = resolvedPaneEl.querySelectorAll('[data-uc7-oem-chk]');
+      if (!chks.length) return selectedOem.map((o) => ({ sku: o.sku, qty: o.qty }));
+      const next = [];
+      chks.forEach((chk) => {
+        if (!chk.checked) return;
+        const su = String(chk.dataset.uc7OemChk || '').toUpperCase();
+        const qtyInput = resolvedPaneEl.querySelector(`[data-uc7-oem-qty="${su}"]`);
+        const qty = Math.max(1, Number(qtyInput?.value || 1));
+        if (su) next.push({ sku: su, qty });
+      });
+      return next;
+    };
+    const runBomMutation = async (nextLines, noticeLabel, explicitOem = null) => {
       const tier = resolvedPaneEl.querySelector('[data-uc7-pb="delivery_tier"]')?.value || rev.delivery_tier;
+      const oemPayload = explicitOem !== null ? explicitOem : collectSelectedOemPayload();
       await withLoading(noticeLabel, async () => {
         const revRes = await apiClient.createRevision(p.project_id, {
           line_items: nextLines,
+          selected_oem_accessories: oemPayload,
           delivery_tier: tier,
           mutation_mode: 'draft_in_place_or_fork',
         });
@@ -673,6 +808,26 @@ export function createUc7PartnerShell({
       });
       onStatus(lastForkNotice || `Updated Draft Revision ${activeProject.active_revision?.revision_no}.`);
     };
+    resolvedPaneEl.querySelectorAll('[data-uc7-tier-preview]').forEach((btn) => {
+      btn.addEventListener('click', () => {
+        const t = String(btn.dataset.uc7TierPreview || '').toUpperCase();
+        selectedTierPreview = selectedTierPreview === t ? '' : t;
+        renderPane();
+      }, sigOpts);
+    });
+    resolvedPaneEl.querySelectorAll('[data-uc7-tier-apply]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const targetTier = String(btn.dataset.uc7TierApply || '').toUpperCase();
+        const prev = tierPreviews[targetTier];
+        if (!prev || !Array.isArray(prev.proposed_line_items) || !prev.proposed_line_items.length) return;
+        selectedTierPreview = '';
+        await runBomMutation(prev.proposed_line_items, `Applying ${targetTier} tier upgrade to BOM...`);
+      }, sigOpts);
+    });
+    resolvedPaneEl.querySelector('[data-uc7-pb="apply_oem"]')?.addEventListener('click', async () => {
+      const oemPayload = collectSelectedOemPayload();
+      await runBomMutation(lines, 'Updating OEM accessories on quote revision...', oemPayload);
+    }, sigOpts);
     resolvedPaneEl.querySelectorAll('[data-uc7-pkg-add]').forEach((btn) => {
       btn.addEventListener('click', async () => {
         if (actionInFlight || !activeRel) return;
@@ -712,6 +867,37 @@ export function createUc7PartnerShell({
           eolLookupResult = await apiClient.findEolSubstitutes({ sku: btn.dataset.uc7Eol });
           renderPane();
         });
+      }, sigOpts);
+    });
+    resolvedPaneEl.querySelector('[data-uc7-eol-close]')?.addEventListener('click', () => {
+      eolLookupResult = null;
+      renderPane();
+    }, sigOpts);
+    resolvedPaneEl.querySelectorAll('[data-uc7-eol-swap]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const newSku = String(btn.dataset.uc7EolSwap || '').toUpperCase();
+        const oldSku = String(btn.dataset.uc7EolTarget || '').toUpperCase();
+        if (!newSku || !oldSku) return;
+        const merged = new Map();
+        for (const l of lines) {
+          const cur = String(l.sku || '').toUpperCase();
+          const finalSku = cur === oldSku ? newSku : cur;
+          merged.set(finalSku, (merged.get(finalSku) || 0) + Number(l.qty || 1));
+        }
+        eolLookupResult = null;
+        await runBomMutation(
+          Array.from(merged.entries()).map(([sku, qty]) => ({ sku, qty })),
+          `Swapping discontinued ${oldSku} to ${newSku}...`,
+        );
+      }, sigOpts);
+    });
+    resolvedPaneEl.querySelectorAll('[data-uc7-eol-escalate]').forEach((btn) => {
+      btn.addEventListener('click', async () => {
+        const oldSku = String(btn.dataset.uc7EolEscalate || '').toUpperCase();
+        const succSku = String(btn.dataset.uc7EolSucc || '').toUpperCase();
+        preselectRequestType = 'EOL';
+        preselectRequestSummary = `Verify discontinued ${oldSku} → LG successor ${succSku} availability & pricing`;
+        await switchTab('bsr_requests');
       }, sigOpts);
     });
     resolvedPaneEl.querySelector('[data-uc7-pb="export_internal"]')?.addEventListener('click', () => {
@@ -853,9 +1039,9 @@ export function createUc7PartnerShell({
           ${activeProject ? `
             <div class="uc7-pp-inline" style="margin-top:8px;">
               <select class="uc7-ph-select" data-uc7-req="type">
-                ${REQUEST_TYPE_OPTIONS.map((t) => `<option value="${t.value}">${escapeHtml(t.label)}</option>`).join('')}
+                ${REQUEST_TYPE_OPTIONS.map((t) => `<option value="${t.value}" ${(preselectRequestType || 'SPA') === t.value ? 'selected' : ''}>${escapeHtml(t.label)}</option>`).join('')}
               </select>
-              <input type="text" class="uc7-pp-input" data-uc7-req="summary" placeholder="Request summary (e.g., 85-unit Price Lock, 208V sign-off, COI dock schedule)" />
+              <input type="text" class="uc7-pp-input" data-uc7-req="summary" value="${escapeHtml(preselectRequestSummary)}" placeholder="Request summary (e.g., 85-unit Price Lock, 208V sign-off, COI dock schedule)" />
               <button type="button" class="uc7-ph-btn is-accent" data-uc7-req="submit">Lock ${escapeHtml(rev?.quote_revision_id || 'Rev')} &amp; Submit</button>
             </div>
           ` : '<div class="uc7-pp-meta">Select a project in My Desk first.</div>'}
@@ -968,6 +1154,8 @@ export function createUc7PartnerShell({
             create_idempotency_key: `req-${activeProject.project_id}-${Date.now()}`,
           });
           if (summaryInput) summaryInput.value = '';
+          preselectRequestType = '';
+          preselectRequestSummary = '';
           await loadAll({ preserveProjectId: true });
         });
         onStatus(`Submitted [${rType}] request and froze ${rev?.quote_revision_id || 'revision'}.`);
@@ -1109,6 +1297,11 @@ export function createUc7PartnerShell({
     deactivate,
     destroy,
     switchTab,
+    openRequestComposer: async ({ requestType = 'SPA', summary = '' } = {}) => {
+      preselectRequestType = String(requestType || 'SPA').toUpperCase();
+      preselectRequestSummary = String(summary || '');
+      await switchTab('bsr_requests');
+    },
     promoteFromTier1,
     onA2uiTurnResult,
     refresh: () => loadAll({ preserveProjectId: true }),

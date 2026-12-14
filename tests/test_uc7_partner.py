@@ -909,3 +909,128 @@ def test_wave_a_submittal_2_three_state_and_logistics_coi(tmp_path, monkeypatch)
     assert "Coverage:" in joined_lines
     assert "Extended Warranty" not in joined_lines
 
+
+def test_wave_b_3way_pricing_oem_isolation_eol_2hop_and_tier_upgrades(tmp_path, monkeypatch):
+    uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+
+    conn = sqlite3.connect(str(sk_db))
+    # 1. Seed LG Studio + LG Signature active appliances, OEM accessories (priced & $0/TBD),
+    #    plus Discontinued + 2-Hop Official Successor (wider & cutout-safe) & chained Discontinued
+    conn.executemany(
+        """
+        INSERT OR REPLACE INTO lg_products (
+            sku, brand_name, brand_tier, item_role, name, status, category, subcategory, detail_category,
+            width_in, fuel_type, ada_compliant, energy_star, msrp_usd, effective_price_usd,
+            discontinued_at, successor_sku, synced_at
+        ) VALUES (?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, ?, '2026-12-14T00:00:00Z')
+        """,
+        [
+            ("SRFVC2406S", "LG Studio", "STUDIO", "APPLIANCE", "LG Studio 24 in. Column Fridge", "Active", "Refrigeration", "Refrigerators", "Built-In Refrigerators", 23.75, "", 0, 1, 5499.0, 5499.0, None, None),
+            ("LUPXC2386N", "LG Signature", "SIGNATURE", "APPLIANCE", "LG Signature 36 in. French Door", "Active", "Refrigeration", "Refrigerators", "French Door Refrigerators", 35.75, "", 0, 1, 7499.0, 7499.0, None, None),
+            ("WDP6B", "LG", "CORE", "ACCESSORY", "LG Laundry Pedestal Black", "Active", "Washers & Dryers", "Laundry Parts & Accessories", "Pedestals", 27.0, "", 0, 0, 329.0, 329.0, None, None),
+            ("383EEL9001B", "LG", "CORE", "ACCESSORY", "LG LP Conversion Kit", "Active", "Cooking", "Cooking Parts & Accessories", "Other", 6.0, "", 0, 0, None, None, None, None),
+            ("LRDISC01", "LG", "CORE", "APPLIANCE", "LG Discontinued Fridge 30 in.", "Discontinued", "Refrigeration", "Refrigerators", "Top Freezer Refrigerators", 29.75, "", 0, 1, 1499.0, 1499.0, "2026-10-01", "LRFLC2716S"),
+            ("LRCHAIN01", "LG", "CORE", "APPLIANCE", "LG Chained EOL Model", "Discontinued", "Refrigeration", "Refrigerators", "Top Freezer Refrigerators", 29.75, "", 0, 1, 1399.0, 1399.0, "2026-09-01", "LRCHAIN02"),
+            ("LRCHAIN02", "LG", "CORE", "APPLIANCE", "LG Second EOL Model", "Discontinued", "Refrigeration", "Refrigerators", "Top Freezer Refrigerators", 29.75, "", 0, 1, 1499.0, 1499.0, "2026-11-01", None),
+        ],
+    )
+    # Link WDP6B & 383EEL9001B to LRFLC2716S via relations_json & specs
+    conn.execute(
+        "UPDATE lg_product_details SET relations_json = ? WHERE sku = 'LRFLC2716S'",
+        (json.dumps({"related_items": [{"sku": "WDP6B"}, {"sku": "383EEL9001B"}]}),),
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_product_specs (sku, section, spec, value) VALUES ('LRFLC2716S', 'Options', 'Pedestal', 'WDP6B')"
+    )
+    conn.commit()
+    conn.close()
+
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    # Ensure ACCESSORY is excluded from default appliance search, FTS5, and rebate aggregation
+    srch_items, _ = repo.search_lg_products({"categories": ["Washers & Dryers"]}, limit=40)
+    assert all(it["sku"] != "WDP6B" for it in srch_items)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+    warr_reb = svc.adapter.aggregate_warranty_and_rebates([{"sku": "WDP6B", "qty": 5}, {"sku": "LRFLC2716S", "qty": 2}])
+    assert warr_reb["rebate_eligible_units"] <= 2
+
+    acct, _, _ = partner_db.resolve_partner_account(
+        partner_db_path, repo, pricing_provider.ReferenceBandPricingProvider(), pricing_provider.build_mandatory_accessories,
+        {"auth_type": "salesforce_service_key", "caller": "sf"}, uc7_a2ui.load_uc7_config(), demo_persona_key="contract_dist",
+    )
+
+    # Create project mixing CORE (LRFLC2716S) + SIGNATURE (LUPXC2386N) + Opt-in WDP6B (priced) + 383EEL9001B ($0/TBD fallback)
+    created = svc.create_or_promote_project(
+        acct,
+        {
+            "project_name": "Wave B+ 3-Way Quote Test",
+            "line_items": [{"sku": "LRFLC2716S", "qty": 2}, {"sku": "LUPXC2386N", "qty": 1}],
+            "selected_oem_accessories": [
+                {"sku": "WDP6B", "qty": 2, "unit_msrp_usd": 1.0},  # client price ignored
+                {"sku": "383EEL9001B", "qty": 2},
+            ],
+            "delivery_tier": "standard",
+        },
+        actor_id="buyer@dist.com",
+    )
+    rev = created["active_revision"]
+    bd = rev["pricing_breakdown"]
+    # CORE (3199*2 = 6398 * 0.85 = 5438.30), SIGNATURE (7499 * 1.0 = 7499.00, 0% auto), OEM (329*2 = 658.00, 0% auto)
+    assert bd["core_appliances_subtotal_usd"] == 5438.3
+    assert bd["premium_appliances_subtotal_usd"] == 7499.0
+    assert bd["premium_auto_discount_pct"] == 0.0
+    assert bd["oem_accessories_subtotal_usd"] == 658.0
+    assert bd["oem_accessories_auto_discount_pct"] == 0.0
+    assert any(a.get("sku") == "383EEL9001B" and "$0 / TBD" in a.get("price_label", "") for a in rev["accessories"])
+    # Delivery is 145 * 3 appliance units = 435 (accessories do NOT inflate per-appliance delivery fee)
+    assert bd["delivery_fee_usd"] == 435.0
+
+    # Compatible OEM accessories surfaced on detail
+    compat = created["compatible_oem_accessories"]
+    assert any(a["sku"] == "WDP6B" and a["unit_msrp_usd"] == 329.0 for a in compat["priced_oem_accessories"])
+    assert any(a["sku"] == "383EEL9001B" for a in compat["tbd_oem_accessories"])
+
+    # Good/Better/Best Tier Upgrade preview with gap disclosure (e.g. LDT5678SS ADA Dishwasher upgraded to SIGNATURE if absent -> gap disclosure)
+    sig_preview = svc.adapter.compute_tier_upgrade_preview(
+        [{"sku": "LRFLC2716S", "qty": 2}, {"sku": "LDT5678SS", "qty": 2}],
+        "SIGNATURE",
+    )
+    assert sig_preview["slots"][0]["candidate_sku"] == "LUPXC2386N"
+    assert sig_preview["slots"][0]["status"] == "UPGRADED"
+    assert sig_preview["slots"][1]["candidate_sku"] == "LDT5678SS"
+    assert sig_preview["slots"][1]["status"] == "GAP_KEPT_BEST_AVAILABLE"
+    assert "No LG Signature equivalent" in sig_preview["slots"][1]["note"]
+
+    # Freeze revision via SPA request then mutate via draft_in_place_or_fork -> forks Rev 2 while preserving Rev 1 breakdown
+    svc.create_collab_request(acct, {"project_id": created["project_id"], "request_type": "SPA", "summary": "Lock rev 1"}, actor_id="buyer@dist.com")
+    forked = svc.create_revision(
+        acct,
+        created["project_id"],
+        {
+            "line_items": [{"sku": "LRFLC2716S", "qty": 2}],
+            "selected_oem_accessories": [],
+            "delivery_tier": "drop_ship",
+            "mutation_mode": "draft_in_place_or_fork",
+        },
+        actor_id="buyer@dist.com",
+    )
+    assert forked["revision_no"] == 2
+    assert forked["forked_from_frozen"] is True
+    detail_after = svc.get_project_detail(acct, created["project_id"])
+    rev1_after = next(r for r in detail_after["revisions"] if r["revision_no"] == 1)
+    assert rev1_after["pricing_breakdown"]["oem_accessories_subtotal_usd"] == 658.0
+    assert len(rev1_after["selected_oem_accessories"]) == 1
+
+    # EOL 2-Hop: Official LG Successor prioritized + Verify Cutout warning when successor wider (LRDISC01 29.75" -> LRFLC2716S 35.75")
+    eol_res = svc.find_eol_substitutes({"sku": "LRDISC01"})
+    assert eol_res["candidates"][0]["sku"] == "LRFLC2716S"
+    assert eol_res["candidates"][0]["match_tier"] == "OFFICIAL_SUCCESSOR"
+    assert eol_res["candidates"][0]["verify_cutout_warning"] is True
+    assert any("Verify Cutout" in msg for msg in eol_res["candidates"][0]["warning_reasons"])
+
+    # Chained EOL fallback -> guides [UC7-EOL] escalation
+    eol_chain = svc.find_eol_substitutes({"sku": "LRCHAIN01"})
+    assert eol_chain["successor_fallback"]["successor_sku"] == "LRCHAIN02"
+    assert eol_chain["successor_fallback"]["reason"] == "chained_discontinued"
+    assert eol_chain["successor_fallback"]["recommended_request_type"] == "EOL"
+
+

@@ -5,6 +5,11 @@ from __future__ import annotations
 from datetime import datetime, timezone
 from typing import Any
 
+try:
+    from .catalog_adapter import infer_brand_tier
+except ImportError:
+    from catalog_adapter import infer_brand_tier
+
 DELIVERY_TIER_RATES_USD: dict[str, float] = {
     "drop_ship": 0.0,
     "standard": 145.0,
@@ -28,34 +33,92 @@ class PricingProvider:
         partner_account: dict[str, Any],
         line_items: list[dict[str, Any]],
         delivery_tier: str = "standard",
+        selected_oem_accessories: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         raise NotImplementedError
 
 
 class ReferenceBandPricingProvider(PricingProvider):
-    """Non-binding reference budget estimator grounded in skulytics.db prices and authoritative partner profile."""
+    """Non-binding 3-way reference budget estimator (Core band, Studio/Signature 0%, OEM Accessories 0%)."""
 
     def calculate_reference_pricing(
         self,
         partner_account: dict[str, Any],
         line_items: list[dict[str, Any]],
         delivery_tier: str = "standard",
+        selected_oem_accessories: list[dict[str, Any]] | None = None,
     ) -> dict[str, Any]:
         tier = delivery_tier if delivery_tier in DELIVERY_TIER_RATES_USD else "standard"
         discount_pct = float(partner_account.get("reference_discount_pct") or 0.0)
         discount_pct = max(0.0, min(0.40, discount_pct))
 
-        total_units = 0
-        list_subtotal = 0.0
+        core_units = 0
+        core_list_subtotal = 0.0
+        premium_units = 0
+        premium_list_subtotal = 0.0
+
         for item in line_items:
             qty = max(1, int(item.get("qty") or 1))
             unit_price = float(item.get("unit_msrp_usd") or 0.0)
-            total_units += qty
-            list_subtotal += unit_price * qty
+            b_tier = infer_brand_tier(item)
+            if b_tier in ("STUDIO", "SIGNATURE"):
+                premium_units += qty
+                premium_list_subtotal += unit_price * qty
+            else:
+                core_units += qty
+                core_list_subtotal += unit_price * qty
 
-        list_subtotal = round(list_subtotal, 2)
-        reference_discount_usd = round(list_subtotal * discount_pct, 2)
-        equipment_net_usd = round(list_subtotal - reference_discount_usd, 2)
+        core_list_subtotal = round(core_list_subtotal, 2)
+        core_discount_usd = round(core_list_subtotal * discount_pct, 2)
+        core_appliances_subtotal_usd = round(core_list_subtotal - core_discount_usd, 2)
+
+        premium_appliances_subtotal_usd = round(premium_list_subtotal, 2)
+
+        oem_units = 0
+        oem_accessories_subtotal_usd = 0.0
+        priced_oem_items: list[dict[str, Any]] = []
+        tbd_fallback_accessories: list[dict[str, Any]] = []
+        for acc in selected_oem_accessories or []:
+            if not isinstance(acc, dict) or not acc.get("sku"):
+                continue
+            qty = max(1, int(acc.get("qty") or 1))
+            unit_msrp = acc.get("unit_msrp_usd")
+            msrp_val = float(unit_msrp) if unit_msrp is not None else 0.0
+            if msrp_val > 0:
+                ext = round(msrp_val * qty, 2)
+                oem_units += qty
+                oem_accessories_subtotal_usd += ext
+                priced_oem_items.append(
+                    {
+                        **acc,
+                        "qty": qty,
+                        "unit_msrp_usd": round(msrp_val, 2),
+                        "extended_usd": ext,
+                        "auto_discount_pct": 0.0,
+                    }
+                )
+            else:
+                tbd_fallback_accessories.append(
+                    {
+                        "accessory_code": str(acc.get("sku") or "").strip().upper(),
+                        "sku": str(acc.get("sku") or "").strip().upper(),
+                        "category": str(acc.get("category") or "Accessories"),
+                        "name": str(acc.get("name") or acc.get("sku") or "OEM Accessory"),
+                        "qty": qty,
+                        "unit_price_usd": None,
+                        "price_label": "$0 / TBD (LG Sales Rep Quote Required)",
+                        "bsr_verification_required": True,
+                        "reason": "List price unavailable in catalog — route to LG Sales Rep for accessory quote",
+                    }
+                )
+        oem_accessories_subtotal_usd = round(oem_accessories_subtotal_usd, 2)
+
+        total_units = core_units + premium_units
+        list_subtotal = round(core_list_subtotal + premium_appliances_subtotal_usd + oem_accessories_subtotal_usd, 2)
+        equipment_net_usd = round(
+            core_appliances_subtotal_usd + premium_appliances_subtotal_usd + oem_accessories_subtotal_usd,
+            2,
+        )
         delivery_fee_usd = round(DELIVERY_TIER_RATES_USD[tier] * total_units, 2)
         reference_subtotal_usd = round(equipment_net_usd + delivery_fee_usd, 2)
 
@@ -73,10 +136,26 @@ class ReferenceBandPricingProvider(PricingProvider):
             "pricing_badge": "Reference Budget Estimate (Non-Binding)",
             "pricing_status": "REFERENCE_ESTIMATE",
             "total_units": total_units,
+            "core_units": core_units,
+            "premium_units": premium_units,
+            "oem_accessories_units": oem_units,
             "list_subtotal_usd": list_subtotal,
+            "core_list_subtotal_usd": core_list_subtotal,
+            "core_appliances_subtotal_usd": core_appliances_subtotal_usd,
+            "premium_appliances_subtotal_usd": premium_appliances_subtotal_usd,
+            "premium_auto_discount_pct": 0.0,
+            "premium_spa_required": premium_units > 0,
+            "premium_pricing_note": (
+                "0% automatic discount on LG Studio / LG Signature — LG Sales Rep SPA confirmation required"
+                if premium_units > 0
+                else ""
+            ),
+            "oem_accessories_subtotal_usd": oem_accessories_subtotal_usd,
+            "oem_accessories_auto_discount_pct": 0.0,
+            "tbd_fallback_accessories": tbd_fallback_accessories,
             "reference_discount_band": partner_account.get("reference_discount_band") or "Reference Band",
             "reference_discount_pct": round(discount_pct * 100, 1),
-            "reference_discount_usd": reference_discount_usd,
+            "reference_discount_usd": core_discount_usd,
             "equipment_net_usd": equipment_net_usd,
             "delivery_tier": tier,
             "delivery_tier_label": DELIVERY_TIER_LABELS[tier],

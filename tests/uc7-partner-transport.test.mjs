@@ -270,3 +270,187 @@ test('Submittal Binder & Projects BOM render 3-state audit, Discontinued without
   assert.doesNotMatch(prop.html, /0\.15|15% off|INTERNAL COST/i);
   assert.match(prop.html, /ThinQ 2-Yr/);
 });
+
+test('Distributor Client Proposal 3-way markup has zero cost/discount/SPA leakage and exact line-sum reconciliation', async () => {
+  const res = compileDistributorProposal({
+    project: { project_name: 'Luxury Tower', jobsite_zip: '10001' },
+    revision: {
+      delivery_tier: 'standard',
+      line_items: [
+        { sku: 'LRFLC2716S', name: 'Counter-Depth Max', brand_tier: 'CORE', qty: 3, unit_msrp_usd: 3199 },
+        { sku: 'LUPXC2386N', name: 'LG Signature 36 in.', brand_tier: 'SIGNATURE', qty: 1, unit_msrp_usd: 7499 },
+      ],
+      selected_oem_accessories: [
+        { sku: 'WDP6B', name: 'LG Laundry Pedestal', qty: 2, unit_msrp_usd: 329 },
+      ],
+      accessories: [
+        { name: 'Gas Connector Kit', qty: 3, price_label: '$0 / TBD (LG Sales Rep Quote Required)' },
+      ],
+      pricing_breakdown: {
+        core_appliances_subtotal_usd: 8157.45,
+        premium_appliances_subtotal_usd: 7499.0,
+        oem_accessories_subtotal_usd: 658.0,
+      },
+      reference_subtotal_usd: 16894.45,
+      tax_usd: 0,
+    },
+    mode: 'client_proposal',
+    markupPct: 12,
+    partnerAccount: { company_name: 'Pacific Crest', reference_discount_pct: 0.15, reference_discount_band: 'Distributor Tier A' },
+  });
+
+  // Exact penny reconciliation of client rows == subtotal
+  const lineSum = Math.round(res.clientRows.reduce((s, r) => s + r.clientLineTotal, 0) * 100) / 100;
+  assert.equal(lineSum, res.clientSubtotalUsd);
+  assert.ok(res.clientRows.some((r) => r.sku === 'WDP6B'));
+
+  // Zero internal leakage in BOTH HTML and plainText
+  for (const txt of [res.html, res.plainText]) {
+    assert.doesNotMatch(txt, /0% off|Auto-Discount|Sales Rep SPA|Reference Band|LG List|LG Net|INTERNAL COST|\bBSR\b|LG Sales Rep/i);
+  }
+});
+
+test('Partner Shell renders Good/Better/Best upgrade bar, Layer 1 OEM checkboxes, 3-way summary, and EOL badges cleanly', async () => {
+  const mkDom = () => {
+    const clickHandlers = [];
+    const el = {
+      hidden: false,
+      innerHTML: '',
+      classList: { toggle() {} },
+      dataset: {},
+      setAttribute() {},
+      querySelector(sel) {
+        if (sel.startsWith('[data-uc7-')) return makeEl();
+        return null;
+      },
+      querySelectorAll(sel) {
+        if (sel === '[data-uc7-tier-preview]') {
+          const btn = { dataset: { uc7TierPreview: 'SIGNATURE' }, addEventListener: (_e, fn) => clickHandlers.push({ k: 'tier', fn }) };
+          return [btn];
+        }
+        if (sel === '[data-uc7-eol]') {
+          const btn = { dataset: { uc7Eol: 'LRDISC01' }, addEventListener: (_e, fn) => clickHandlers.push({ k: 'eol', fn }) };
+          return [btn];
+        }
+        return [];
+      },
+      addEventListener() {},
+      prepend() {},
+      replaceChildren() { this.innerHTML = ''; },
+      trigger(k) {
+        const hit = [...clickHandlers].reverse().find((h) => h.k === k);
+        return hit ? hit.fn() : undefined;
+      },
+    };
+    return el;
+  };
+  const headerEl = makeEl();
+  const paneEl = mkDom();
+  const canvasStageEl = makeEl();
+  const streamBannerEl = makeEl();
+  const rootEl = {
+    querySelector(sel) {
+      if (sel === '[data-uc7-partner-header]') return headerEl;
+      if (sel === '[data-uc7-partner-pane]') return paneEl;
+      if (sel === '[data-uc7-canvas-stage]') return canvasStageEl;
+      if (sel === '[data-uc7-stream-banner]') return streamBannerEl;
+      return null;
+    },
+  };
+
+  const transport = {
+    kind: 'firebase',
+    async request(method, subPath) {
+      if (subPath.startsWith('/me')) {
+        return {
+          portalRole: 'buyer',
+          demoPersonaSwitchAllowed: false,
+          partnerAccount: { partner_account_id: 'PA-1', company_name: 'Acme Builder', partner_type: 'Multi-Family Builder', resale_cert_verified: true, reference_discount_band: 'Tier A', assigned_bsr_name: 'Marcus Vance' },
+          counts: { openRequests: 0 },
+        };
+      }
+      if (subPath === '/projects' || subPath.startsWith('/projects?')) {
+        return { projects: [{ project_id: 'PRJ-WB', project_name: 'Wave B Suite', jobsite_zip: '78701', construction_phase: 'Bidding', status: 'DRAFT', active_revision: { revision_no: 1, reference_total_usd: 15000 } }] };
+      }
+      if (subPath.startsWith('/projects/PRJ-WB')) {
+        return {
+          project_id: 'PRJ-WB',
+          project_name: 'Wave B Suite',
+          jobsite_zip: '78701',
+          construction_phase: 'Bidding',
+          status: 'DRAFT',
+          effective_status: 'DRAFT',
+          active_revision: {
+            quote_revision_id: 'REV-PRJ-WB-1',
+            revision_no: 1,
+            delivery_tier: 'standard',
+            pricing_status: 'REFERENCE_ESTIMATE',
+            pricing_badge: 'Reference Budget Estimate',
+            line_items: [{ sku: 'LRDISC01', name: 'Old Fridge', width_in: 30, qty: 2, unit_msrp_usd: 1500, brand_tier: 'CORE' }],
+            selected_oem_accessories: [{ sku: 'WDP6B', name: 'Pedestal', qty: 2, unit_msrp_usd: 329 }],
+            accessories: [{ name: 'Water Line', qty: 2, price_label: '$0 / TBD (LG Sales Rep Quote Required)' }],
+            pricing_breakdown: { core_appliances_subtotal_usd: 2550, premium_appliances_subtotal_usd: 0, oem_accessories_subtotal_usd: 658, delivery_fee_usd: 290 },
+            reference_subtotal_usd: 3498,
+            tax_usd: 0,
+            reference_total_usd: 3498,
+          },
+          compatible_oem_accessories: {
+            priced_oem_accessories: [{ sku: 'WDP6B', name: 'Pedestal', unit_msrp_usd: 329, suggested_qty: 2, linked_appliances: ['LRDISC01'] }],
+            tbd_oem_accessories: [],
+          },
+          tier_upgrade_previews: {
+            CORE: { target_tier: 'CORE', tier_label: 'Good (LG Core)', upgraded_count: 0, gap_count: 0, slots: [], proposed_line_items: [] },
+            STUDIO: { target_tier: 'STUDIO', tier_label: 'Better (LG Studio)', upgraded_count: 0, gap_count: 1, slots: [], proposed_line_items: [] },
+            SIGNATURE: {
+              target_tier: 'SIGNATURE',
+              tier_label: 'Best (LG Signature)',
+              upgraded_count: 0,
+              gap_count: 1,
+              estimated_delta_usd: 0,
+              slots: [{ source_sku: 'LRDISC01', candidate_sku: 'LRDISC01', candidate_tier: 'CORE', status: 'GAP_KEPT_BEST_AVAILABLE', note: 'No LG Signature equivalent — Kept best available tier' }],
+              proposed_line_items: [{ sku: 'LRDISC01', qty: 2 }],
+            },
+          },
+          bom_relations: {},
+          discontinued_skus: [{ sku: 'LRDISC01', status: 'Discontinued', discontinued_at: '2026-10-01' }],
+          logistics_summary: { total_shipping_weight_lbs: 400, total_cubic_feet: 40, total_dim_weight_lbs: 380, total_boxes: 2, coverage_count: 1, total_appliance_skus: 1, max_pass_through: { label: '32"W' } },
+          warranty_rebate_summary: { warranties: [], rebate_program: null },
+        };
+      }
+      if (subPath.startsWith('/requests')) return { requests: [] };
+      if (method === 'POST' && subPath.startsWith('/eol-substitutes')) {
+        return {
+          target_sku: 'LRDISC01',
+          constraints: { max_width_in: 30 },
+          candidates: [
+            { sku: 'LRFLC2716S', name: 'New Fridge', width_in: 35.75, match_tier: 'OFFICIAL_SUCCESSOR', match_badge: 'Official LG Successor', verify_cutout_warning: true, warning_reasons: ['Cutout width 35.75" exceeds 30"'], deltas: { price_delta_usd: 1699 } },
+          ],
+          successor_fallback: null,
+        };
+      }
+      return {};
+    },
+  };
+
+  const shell = createUc7PartnerShell({ rootEl, headerEl, paneEl, canvasStageEl, streamBannerEl, transport, portalRole: 'buyer', hostMode: 'web' });
+  await shell.activate();
+  await shell.switchTab('projects_bom');
+
+  assert.match(paneEl.innerHTML, /Good \/ Better \/ Best Lineup Upgrade/);
+  assert.match(paneEl.innerHTML, /Apply OEM Accessories/);
+  assert.match(paneEl.innerHTML, /data-uc7-oem-chk="WDP6B"/);
+  assert.match(paneEl.innerHTML, /OEM Accessories \(List\):/);
+
+  // Click Best · LG Signature preview -> human-readable LG Signature label + gap disclosure
+  paneEl.trigger('tier');
+  assert.match(paneEl.innerHTML, /No LG Signature equivalent — Kept best available tier/);
+  assert.match(paneEl.innerHTML, /Apply LG Signature Tier to BOM/);
+
+  // Click EOL Subs -> Official LG Successor + Verify Cutout badge + Swap in BOM
+  await paneEl.trigger('eol');
+  assert.match(paneEl.innerHTML, /Official LG Successor/);
+  assert.match(paneEl.innerHTML, /Verify Cutout \/ Spec Delta/);
+  assert.match(paneEl.innerHTML, /data-uc7-eol-swap="LRFLC2716S"/);
+  shell.destroy();
+});
+

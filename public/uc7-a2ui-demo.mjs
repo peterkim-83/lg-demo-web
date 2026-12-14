@@ -426,7 +426,15 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       return;
     }
     if ((detail.name === 'draft_tech_request' || detail.name === 'submit_bsr_request') && partnerShell.isActive()) {
-      await partnerShell.switchTab('bsr_requests');
+      const ctx = detail.context || {};
+      if (typeof partnerShell.openRequestComposer === 'function') {
+        await partnerShell.openRequestComposer({
+          requestType: ctx.requestType || (detail.name === 'draft_tech_request' ? 'TECH' : 'SPA'),
+          summary: ctx.summary || '',
+        });
+      } else {
+        await partnerShell.switchTab('bsr_requests');
+      }
       return;
     }
     if (detail.name === 'open_eol_substitutes' && partnerShell.isActive()) {
@@ -485,6 +493,18 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       renderInspector();
 
       if (actionPayload.name === 'noop_preview') return;
+      if (actionPayload.name === 'submit_bsr_request' && partnerShell.isActive()) {
+        const ctx = actionPayload.context || {};
+        if (typeof partnerShell.openRequestComposer === 'function') {
+          await partnerShell.openRequestComposer({
+            requestType: ctx.requestType || 'SPA',
+            summary: ctx.summary || '',
+          });
+        } else {
+          await partnerShell.switchTab('bsr_requests');
+        }
+        return;
+      }
       if (actionPayload.name === 'submit_booking' && !revealAndCheckSurfaceFormValidation()) return;
       await handleTurn({ action: actionPayload, userEcho: `[Action] ${actionPayload.name}` });
     },

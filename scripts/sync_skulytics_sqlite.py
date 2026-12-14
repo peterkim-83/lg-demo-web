@@ -140,12 +140,55 @@ _LG_PRODUCTS_EXTRA_COLUMNS = (
 )
 
 
+_LG_UC7_CATEGORIES = frozenset({"Refrigeration", "Cooking", "Washers & Dryers", "Dishwashers"})
+_LUXURY_PROBE_BRANDS = (
+    "Thermador",
+    "Miele",
+    "Bosch Benchmark",
+    "Monogram",
+    "JennAir",
+    "Sub-Zero",
+    "Wolf",
+    "Viking",
+)
+_ACCESSORY_KEYWORDS = (
+    "part",
+    "accessor",
+    "pedestal",
+    "sidekick",
+    "stacking",
+    "water filter",
+    "air filter",
+    "filter",
+    "ice maker",
+    "venting kit",
+    "trim kit",
+    "conversion kit",
+    "handle kit",
+    "dryer rack",
+    "riser",
+    "power cord",
+    "bracket",
+)
+_ACCESSORY_SKU_PREFIXES = (
+    "WDP", "WD100", "WD200", "WD205", "WD300", "WD405",
+    "KSTK", "HSTK", "WSTK", "ESTK",
+    "LT1000", "LT800", "LT700", "LT500", "LT120",
+    "LK50", "LK60", "LK65", "LK75", "LPK",
+    "383EEL", "3750EL", "3911EZ", "MK2030", "PETK",
+    "ADQ", "AGF", "AEB761", "MGR620", "MHL635", "MJS618",
+)
+
+
 def infer_item_role(item: dict[str, Any]) -> str:
     explicit = str(item.get("item_role") or "").strip().upper()
     if explicit in ("APPLIANCE", "ACCESSORY"):
         return explicit
-    hay = f"{item.get('subcategory') or ''} {item.get('detail_category') or ''}".lower()
-    if any(tok in hay for tok in ("part", "accessor", "pedestal", "stacking", "filter", "ice maker", "venting kit")):
+    sku_up = str(item.get("sku") or "").strip().upper()
+    if sku_up and sku_up.startswith(_ACCESSORY_SKU_PREFIXES):
+        return "ACCESSORY"
+    hay = f"{item.get('subcategory') or ''} {item.get('detail_category') or ''} {item.get('name') or ''}".lower()
+    if any(tok in hay for tok in _ACCESSORY_KEYWORDS):
         return "ACCESSORY"
     return "APPLIANCE"
 
@@ -157,6 +200,19 @@ def infer_brand_tier(brand_name: Any) -> str:
     if "studio" in low:
         return "STUDIO"
     return "CORE"
+
+
+def sync_baseline_hits_offset(conn: sqlite3.Connection, offset: int) -> int:
+    """Ensure sync_meta.cumulative_api_hits_tracked reflects known external console baseline."""
+    row = conn.execute("SELECT value FROM sync_meta WHERE key = 'cumulative_api_hits_tracked'").fetchone()
+    current = int(row[0]) if row and str(row[0]).isdigit() else 0
+    target = max(current, max(0, int(offset)))
+    conn.execute(
+        "INSERT INTO sync_meta (key, value) VALUES ('cumulative_api_hits_tracked', ?) "
+        "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+        (str(target),),
+    )
+    return target
 
 
 def increment_cumulative_hits(conn: sqlite3.Connection, delta: int) -> int:
@@ -1864,24 +1920,28 @@ def migrate_local_catalog_zero_hit(db_path: str | Path) -> dict[str, Any]:
             conn.execute(f"UPDATE lg_products SET ada_compliant = 1 WHERE sku IN ({placeholders})", ada_spec_skus)
         ada_after = int(conn.execute("SELECT COUNT(*) FROM lg_products WHERE ada_compliant = 1").fetchone()[0])
 
-        conn.execute(
-            """
-            UPDATE lg_products
-            SET item_role = CASE
-                WHEN LOWER(COALESCE(subcategory, '')) LIKE '%part%'
-                  OR LOWER(COALESCE(subcategory, '')) LIKE '%accessor%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%part%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%accessor%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%pedestal%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%stacking%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%water filter%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%ice maker%'
-                  OR LOWER(COALESCE(detail_category, '')) LIKE '%venting kit%'
-                THEN 'ACCESSORY'
-                ELSE 'APPLIANCE'
-            END
-            """
-        )
+        rows = conn.execute(
+            "SELECT sku, subcategory, detail_category, name FROM lg_products"
+        ).fetchall()
+        acc_skus = [
+            r["sku"]
+            for r in rows
+            if infer_item_role(
+                {
+                    "sku": r["sku"],
+                    "subcategory": r["subcategory"],
+                    "detail_category": r["detail_category"],
+                    "name": r["name"],
+                }
+            ) == "ACCESSORY"
+        ]
+        conn.execute("UPDATE lg_products SET item_role = 'APPLIANCE'")
+        if acc_skus:
+            placeholders = ",".join("?" for _ in acc_skus)
+            conn.execute(
+                f"UPDATE lg_products SET item_role = 'ACCESSORY' WHERE sku IN ({placeholders})",
+                acc_skus,
+            )
         conn.execute(
             """
             UPDATE lg_products
@@ -2146,6 +2206,745 @@ def sync_live_from_skulytics(
         conn.close()
 
 
+def _extract_missing_accessory_skus(conn: sqlite3.Connection, existing_lg: set[str]) -> list[str]:
+    """Extract real LG OEM accessory SKUs from relations_json and specs (excluding non-UC7 vacuums)."""
+    candidates: set[str] = set()
+    for (raw_rel,) in conn.execute(
+        "SELECT relations_json FROM lg_product_details WHERE relations_json IS NOT NULL AND relations_json != ''"
+    ).fetchall():
+        try:
+            rel = json.loads(raw_rel)
+        except ValueError:
+            continue
+        if not isinstance(rel, dict):
+            continue
+        for key in ("related_items", "accessories", "optional_accessories"):
+            arr = rel.get(key) or []
+            if not isinstance(arr, list):
+                continue
+            for entry in arr:
+                sku = entry.get("sku") if isinstance(entry, dict) else (entry if isinstance(entry, str) else None)
+                if not sku:
+                    continue
+                su = str(sku).strip().upper()
+                if su and su.startswith(_ACCESSORY_SKU_PREFIXES) and not su.startswith(("A9", "S3")):
+                    candidates.add(su)
+
+    for row in conn.execute(
+        """
+        SELECT section, spec, value FROM lg_product_specs
+        WHERE LOWER(COALESCE(section, '')) LIKE '%accessor%'
+           OR LOWER(COALESCE(section, '')) LIKE '%option%'
+           OR LOWER(COALESCE(spec, '')) LIKE '%pedestal%'
+           OR LOWER(COALESCE(spec, '')) LIKE '%stacking%'
+           OR LOWER(COALESCE(spec, '')) LIKE '%trim kit%'
+           OR LOWER(COALESCE(spec, '')) LIKE '%filter%'
+        """
+    ).fetchall():
+        val = str(row["value"] or "").upper()
+        for m in re.findall(
+            r"\b(?:WDP[0-9A-Z]{2,5}|WD[0-9]{2,3}[A-Z]{1,3}|KSTK[0-9A-Z]{1,3}|HSTK[0-9A-Z]{1,3}|"
+            r"LT[0-9]{3,4}[A-Z]{0,3}|LK[0-9]{2,3}[A-Z]{1,3}|ADQ[0-9A-Z]{5,9}|383EEL[0-9A-Z]{4,6}|"
+            r"3750EL[0-9A-Z]{4,6}|3911EZ[0-9A-Z]{4,6}|MK2030[A-Z]{2,4}|AGF[0-9A-Z]{5,8}|"
+            r"LPK[0-9A-Z]{1,4}|WSTK[0-9A-Z]{1,3}|ESTK[0-9A-Z]{1,3}|PETK[0-9A-Z]{1,3})\b",
+            val,
+        ):
+            candidates.add(m)
+
+    return sorted(candidates - existing_lg)
+
+
+def _extract_missing_package_skus(conn: sqlite3.Connection, existing_lg: set[str]) -> list[str]:
+    """Extract LG SKUs referenced in recommended_packages that are not yet cached in lg_products."""
+    candidates: set[str] = set()
+    for (raw_rel,) in conn.execute(
+        "SELECT relations_json FROM lg_product_details WHERE relations_json IS NOT NULL AND relations_json != ''"
+    ).fetchall():
+        try:
+            rel = json.loads(raw_rel)
+        except ValueError:
+            continue
+        if not isinstance(rel, dict):
+            continue
+        for pkg in rel.get("recommended_packages") or []:
+            if isinstance(pkg, dict):
+                if pkg.get("sku"):
+                    candidates.add(str(pkg["sku"]).strip().upper())
+                for m in (pkg.get("sku_list") or pkg.get("items") or pkg.get("products") or []):
+                    s = m.get("sku") if isinstance(m, dict) else (m if isinstance(m, str) else None)
+                    if s and str(s).strip():
+                        candidates.add(str(s).strip().upper())
+            elif isinstance(pkg, str) and pkg.strip():
+                candidates.add(pkg.strip().upper())
+    return sorted(s for s in (candidates - existing_lg) if not s.startswith(("A9", "S3")))
+
+
+def _load_existing_rebates_map(conn: sqlite3.Connection) -> dict[str, list[dict[str, Any]]]:
+    by_sku: dict[str, list[dict[str, Any]]] = {}
+    for row in conn.execute(
+        "SELECT rebate_id, name, source, type, promo_message, url, web_url, start_date, end_date, sku_list_json FROM lg_rebates"
+    ).fetchall():
+        compact = {
+            "rebate_id": row["rebate_id"],
+            "name": row["name"],
+            "source": row["source"],
+            "type": row["type"],
+            "promo_message": row["promo_message"],
+            "url": row["url"],
+            "web_url": row["web_url"],
+            "start_date": row["start_date"],
+            "end_date": row["end_date"],
+        }
+        try:
+            skus = json.loads(row["sku_list_json"] or "[]")
+        except ValueError:
+            skus = []
+        for s in skus:
+            if s:
+                by_sku.setdefault(str(s).strip().upper(), []).append(compact)
+    return by_sku
+
+
+def _has_reliable_status(raw: dict[str, Any]) -> bool:
+    st = str(raw.get("status") or "").strip().lower()
+    return st in ("active", "discontinued", "inactive")
+
+
+def _enrich_lg_items_batch(
+    client: httpx.Client,
+    budget: SkulyticsBudgetClient,
+    conn: sqlite3.Connection,
+    items_by_sku: dict[str, dict[str, Any]],
+    *,
+    synced_at: str,
+    rebates_by_sku: dict[str, list[dict[str, Any]]],
+    need_status_check: bool = True,
+    active_uc7_only: bool = False,
+    force_item_role: str | None = None,
+    phase_counter: dict[str, int] | None = None,
+    phase_key: str = "default",
+    checkpoint_limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Enrich up to 10 LG items in place via status(optional), price, specs, documents, assets and commit."""
+    if not items_by_sku:
+        return []
+
+    def _can_spend() -> bool:
+        if budget.hits >= budget.max_hits:
+            return False
+        if checkpoint_limit is not None and budget.hits >= checkpoint_limit:
+            return False
+        return True
+
+    def _call(ep: str, params: dict[str, Any]) -> dict[str, Any] | None:
+        if not _can_spend():
+            return None
+        try:
+            res = budget.get(client, ep, params)
+            if phase_counter is not None:
+                phase_counter[phase_key] = phase_counter.get(phase_key, 0) + 1
+            return res
+        except httpx.HTTPError:
+            if phase_counter is not None:
+                phase_counter[phase_key] = phase_counter.get(phase_key, 0) + 1
+            return None
+
+    sku_csv = ",".join(items_by_sku.keys())
+    if need_status_check:
+        st_res = _call("/v3/e-commerce/product/status", {"sku": sku_csv, "per_page": 10})
+        if st_res:
+            for rec in st_res.get("data") or []:
+                su = str(rec.get("sku") or "").strip().upper()
+                if su in items_by_sku:
+                    apply_status_to_item(items_by_sku[su], rec)
+
+    surviving: dict[str, dict[str, Any]] = {}
+    for su, item in items_by_sku.items():
+        if force_item_role:
+            item["item_role"] = force_item_role
+        else:
+            item["item_role"] = infer_item_role(item)
+        item["rebates"] = rebates_by_sku.get(su, [])
+        if active_uc7_only:
+            if str(item.get("status") or "Active").strip().lower() != "active":
+                continue
+            cat = str(item.get("category") or "").strip()
+            if item["item_role"] == "APPLIANCE" and cat not in _LG_UC7_CATEGORIES:
+                continue
+            if item["item_role"] == "ACCESSORY" and cat and cat not in _LG_UC7_CATEGORIES and "laundry" not in str(item.get("subcategory") or "").lower() and "refrigerat" not in str(item.get("subcategory") or "").lower() and "cook" not in str(item.get("subcategory") or "").lower():
+                continue
+        surviving[su] = item
+
+    if not surviving:
+        return []
+
+    surv_csv = ",".join(surviving.keys())
+    pr_res = _call("/v3/e-commerce/product/price", {"sku": surv_csv, "product_type": "Appliances", "zipcode": 63011})
+    if pr_res:
+        for rec in pr_res.get("data") or []:
+            su = str(rec.get("sku") or "").strip().upper()
+            if su in surviving:
+                apply_price_to_item(surviving[su], rec)
+
+    sp_res = _call("/v3/e-commerce/product/specs", {"sku": surv_csv, "per_page": 10})
+    if sp_res:
+        for rec in sp_res.get("data") or []:
+            su = str(rec.get("sku") or "").strip().upper()
+            if su in surviving:
+                apply_specs_to_item(surviving[su], rec.get("product_specs") or [])
+
+    doc_res = _call("/v3/e-commerce/product/documents", {"sku": surv_csv, "per_page": 10})
+    if doc_res:
+        for rec in doc_res.get("data") or []:
+            su = str(rec.get("sku") or "").strip().upper()
+            if su in surviving:
+                surviving[su]["documents"] = sanitize_documents(rec.get("product_documents") or [])
+
+    ast_res = _call("/v3/e-commerce/product/assets", {"sku": surv_csv, "per_page": 10})
+    if ast_res:
+        for rec in ast_res.get("data") or []:
+            su = str(rec.get("sku") or "").strip().upper()
+            if su in surviving:
+                apply_assets_to_item(surviving[su], rec)
+
+    saved: list[dict[str, Any]] = []
+    for item in surviving.values():
+        upsert_lg_product(conn, item, synced_at)
+        saved.append(item)
+    conn.commit()
+    return saved
+
+
+def _fetch_lg_skus_6ep(
+    client: httpx.Client,
+    budget: SkulyticsBudgetClient,
+    conn: sqlite3.Connection,
+    skus: list[str],
+    *,
+    synced_at: str,
+    rebates_by_sku: dict[str, list[dict[str, Any]]],
+    existing_lg: set[str],
+    active_uc7_only: bool = False,
+    force_item_role: str | None = None,
+    phase_counter: dict[str, int] | None = None,
+    phase_key: str = "default",
+    checkpoint_limit: int | None = None,
+) -> list[dict[str, Any]]:
+    """Fetch uncached LG SKUs in 10-SKU chunks using up to 6 endpoints (no product-reviews)."""
+    all_saved: list[dict[str, Any]] = []
+    pending = [s.strip().upper() for s in skus if s and s.strip().upper() not in existing_lg]
+    for idx in range(0, len(pending), 10):
+        chunk = pending[idx : idx + 10]
+        if not chunk:
+            continue
+        if budget.hits >= budget.max_hits or (checkpoint_limit is not None and budget.hits >= checkpoint_limit):
+            break
+        try:
+            prod_res = budget.get(
+                client,
+                "/v3/e-commerce/product",
+                {"sku": ",".join(chunk), "per_page": 10},
+            )
+            if phase_counter is not None:
+                phase_counter[phase_key] = phase_counter.get(phase_key, 0) + 1
+        except httpx.HTTPError:
+            if phase_counter is not None:
+                phase_counter[phase_key] = phase_counter.get(phase_key, 0) + 1
+            continue
+
+        raw_rows = prod_res.get("data") or []
+        if not raw_rows:
+            continue
+        batch_items: dict[str, dict[str, Any]] = {}
+        need_status = False
+        for raw in raw_rows:
+            if not _has_reliable_status(raw):
+                need_status = True
+            item = normalize_skulytics_product(raw)
+            su = item["sku"].strip().upper()
+            if su:
+                item["sku"] = su
+                batch_items[su] = item
+
+        saved = _enrich_lg_items_batch(
+            client,
+            budget,
+            conn,
+            batch_items,
+            synced_at=synced_at,
+            rebates_by_sku=rebates_by_sku,
+            need_status_check=need_status,
+            active_uc7_only=active_uc7_only,
+            force_item_role=force_item_role,
+            phase_counter=phase_counter,
+            phase_key=phase_key,
+            checkpoint_limit=checkpoint_limit,
+        )
+        for s_item in saved:
+            existing_lg.add(s_item["sku"].upper())
+        all_saved.extend(saved)
+    return all_saved
+
+
+def run_wave_b_sync(
+    db_path: str | Path,
+    api_key: str,
+    base_url: str = SKULYTICS_BASE_URL,
+    max_api_hits: int = 1000,
+    baseline_hits_offset: int = 1040,
+) -> dict[str, Any]:
+    """Execute Wave B + B+ offline targeted pre-caching within <= 1,000 API hits (0 reviews)."""
+    if not api_key:
+        raise ValueError("Missing Skulytics Public API Key (set SKULYTICS_API_KEY or config skulytics.apiKey).")
+
+    effective_cap = min(max(1, int(max_api_hits)), 1000)
+    conn = init_db(db_path)
+    budget = SkulyticsBudgetClient(api_key=api_key, base_url=base_url, max_hits=effective_cap)
+    synced_at = datetime.now(timezone.utc).isoformat()
+    phase_hits: dict[str, int] = {
+        "p1a_accessories": 0,
+        "p1b_eol_1hop_2hop": 0,
+        "p1c_studio_signature": 0,
+        "p2_luxury_competitors": 0,
+        "p3_package_backfill": 0,
+        "p4_builder_compact": 0,
+    }
+    stats: dict[str, Any] = {
+        "accessories_synced": 0,
+        "eol_1hop_backfilled": 0,
+        "eol_2hop_successors_synced": 0,
+        "studio_synced": 0,
+        "signature_synced": 0,
+        "luxury_probe_totals": {},
+        "luxury_competitors_synced": 0,
+        "package_skus_synced": 0,
+        "builder_compact_synced": 0,
+    }
+
+    try:
+        baseline_synced = sync_baseline_hits_offset(conn, baseline_hits_offset)
+        conn.commit()
+        existing_lg = {r[0].upper() for r in conn.execute("SELECT sku FROM lg_products").fetchall()}
+        existing_comp = {r[0].upper() for r in conn.execute("SELECT sku FROM competitor_refs").fetchall()}
+        rebates_by_sku = _load_existing_rebates_map(conn)
+
+        with httpx.Client(timeout=25.0) as client:
+            # Priority 1A: Go #3 Real LG OEM Accessories
+            missing_acc = _extract_missing_accessory_skus(conn, existing_lg)
+            acc_saved = _fetch_lg_skus_6ep(
+                client,
+                budget,
+                conn,
+                missing_acc,
+                synced_at=synced_at,
+                rebates_by_sku=rebates_by_sku,
+                existing_lg=existing_lg,
+                active_uc7_only=False,
+                force_item_role="ACCESSORY",
+                phase_counter=phase_hits,
+                phase_key="p1a_accessories",
+            )
+            stats["accessories_synced"] = len(acc_saved)
+
+            # Priority 1B: Go #5 Discontinued 70 SKUs 1-Hop backfill + Active 2-Hop successor_sku fetch
+            disc_skus = [
+                str(r[0]).strip().upper()
+                for r in conn.execute(
+                    "SELECT sku FROM lg_products WHERE LOWER(COALESCE(status, '')) LIKE '%discontinu%'"
+                ).fetchall()
+            ]
+            discovered_successors: list[str] = []
+            seen_succ: set[str] = set()
+            for idx in range(0, len(disc_skus), 10):
+                chunk = disc_skus[idx : idx + 10]
+                if budget.hits + 2 > budget.max_hits:
+                    break
+                prod_map: dict[str, dict[str, Any]] = {}
+                try:
+                    pr = budget.get(client, "/v3/e-commerce/product", {"sku": ",".join(chunk), "per_page": 10})
+                    phase_hits["p1b_eol_1hop_2hop"] += 1
+                    for rec in pr.get("data") or []:
+                        su = str(rec.get("sku") or "").strip().upper()
+                        if su:
+                            prod_map[su] = rec
+                except httpx.HTTPError:
+                    phase_hits["p1b_eol_1hop_2hop"] += 1
+
+                st_map: dict[str, dict[str, Any]] = {}
+                try:
+                    sr = budget.get(client, "/v3/e-commerce/product/status", {"sku": ",".join(chunk), "per_page": 10})
+                    phase_hits["p1b_eol_1hop_2hop"] += 1
+                    for rec in sr.get("data") or []:
+                        su = str(rec.get("sku") or "").strip().upper()
+                        if su:
+                            st_map[su] = rec
+                except httpx.HTTPError:
+                    phase_hits["p1b_eol_1hop_2hop"] += 1
+
+                for su in chunk:
+                    raw_p = prod_map.get(su) or {}
+                    raw_s = st_map.get(su) or {}
+                    rep = str(raw_p.get("replaced_sku") or "").strip().upper() or None
+                    upc = str(raw_p.get("upc") or "").strip() or None
+                    tmp_st: dict[str, Any] = {"status": "Discontinued", "discontinued_at": None}
+                    apply_status_to_item(tmp_st, raw_s)
+                    conn.execute(
+                        """
+                        UPDATE lg_products
+                        SET status = COALESCE(?, status),
+                            discontinued_at = COALESCE(?, discontinued_at),
+                            successor_sku = COALESCE(?, successor_sku),
+                            upc = COALESCE(?, upc),
+                            synced_at = ?
+                        WHERE UPPER(sku) = ?
+                        """,
+                        (tmp_st.get("status"), tmp_st.get("discontinued_at"), rep, upc, synced_at, su),
+                    )
+                    stats["eol_1hop_backfilled"] += 1
+                    if rep and rep not in existing_lg and rep not in seen_succ:
+                        seen_succ.add(rep)
+                        discovered_successors.append(rep)
+                conn.commit()
+
+            succ_saved = _fetch_lg_skus_6ep(
+                client,
+                budget,
+                conn,
+                discovered_successors[:40],
+                synced_at=synced_at,
+                rebates_by_sku=rebates_by_sku,
+                existing_lg=existing_lg,
+                active_uc7_only=True,
+                phase_counter=phase_hits,
+                phase_key="p1b_eol_1hop_2hop",
+            )
+            stats["eol_2hop_successors_synced"] = len(succ_saved)
+
+            # Priority 1C: Go #6 LG Studio & LG Signature (Active UC7 categories + accessories tagged)
+            for brand_label, stat_key in (("LG Studio", "studio_synced"), ("LG Signature", "signature_synced")):
+                page = 1
+                while budget.hits < budget.max_hits:
+                    try:
+                        res = budget.get(
+                            client,
+                            "/v3/e-commerce/product",
+                            {"product_type": "Appliances", "brand": brand_label, "per_page": 10, "page": page},
+                        )
+                        phase_hits["p1c_studio_signature"] += 1
+                    except httpx.HTTPError:
+                        phase_hits["p1c_studio_signature"] += 1
+                        break
+                    rows = res.get("data") or []
+                    if not rows:
+                        break
+                    candidates: dict[str, dict[str, Any]] = {}
+                    need_status = False
+                    for raw in rows:
+                        item = normalize_skulytics_product(raw)
+                        su = item["sku"].strip().upper()
+                        if not su:
+                            continue
+                        item["sku"] = su
+                        cat = str(item.get("category") or "").strip()
+                        role = infer_item_role(item)
+                        if role == "APPLIANCE" and cat not in _LG_UC7_CATEGORIES:
+                            continue
+                        if "air purifier" in str(item.get("subcategory") or "").lower() or "vacuum" in str(item.get("subcategory") or "").lower():
+                            continue
+                        if not _has_reliable_status(raw):
+                            need_status = True
+                        if su not in existing_lg:
+                            candidates[su] = item
+                    if candidates:
+                        saved = _enrich_lg_items_batch(
+                            client,
+                            budget,
+                            conn,
+                            candidates,
+                            synced_at=synced_at,
+                            rebates_by_sku=rebates_by_sku,
+                            need_status_check=need_status,
+                            active_uc7_only=True,
+                            phase_counter=phase_hits,
+                            phase_key="p1c_studio_signature",
+                        )
+                        for s_item in saved:
+                            existing_lg.add(s_item["sku"].upper())
+                        stats[stat_key] += len(saved)
+                    meta = res.get("meta") if isinstance(res.get("meta"), dict) else {}
+                    last_page = int(meta.get("last_page") or 0)
+                    if (last_page and page >= last_page) or len(rows) < 10:
+                        break
+                    page += 1
+
+            # Priority 2: Luxury Competitor VE Crosswalk Probe + Dynamic Sync (cap <= 340 hits)
+            p2_limit = min(budget.max_hits - 150, budget.hits + 340)
+            available_lux: list[tuple[str, int, list[dict[str, Any]], int]] = []
+            for lux_brand in _LUXURY_PROBE_BRANDS:
+                if budget.hits >= p2_limit:
+                    break
+                try:
+                    probe_res = budget.get(
+                        client,
+                        "/v3/e-commerce/product",
+                        {"product_type": "Appliances", "brand": lux_brand, "per_page": 10, "page": 1},
+                    )
+                    phase_hits["p2_luxury_competitors"] += 1
+                except httpx.HTTPError:
+                    phase_hits["p2_luxury_competitors"] += 1
+                    stats["luxury_probe_totals"][lux_brand] = 0
+                    continue
+                meta = probe_res.get("meta") if isinstance(probe_res.get("meta"), dict) else {}
+                total_avail = int(meta.get("total") or len(probe_res.get("data") or []))
+                stats["luxury_probe_totals"][lux_brand] = total_avail
+                if total_avail > 0 and (probe_res.get("data") or []):
+                    last_pg = int(meta.get("last_page") or 1)
+                    available_lux.append((lux_brand, 1, probe_res.get("data") or [], last_pg))
+
+            if available_lux and budget.hits < p2_limit:
+                brand_queues: dict[str, dict[str, Any]] = {
+                    b: {"next_page": 2, "last_page": lp, "pending_rows": rows}
+                    for (b, _p, rows, lp) in available_lux
+                }
+                brand_order = [b for (b, *_rest) in available_lux]
+                idx_cursor = 0
+                empty_rounds = 0
+                while budget.hits + 3 <= p2_limit and empty_rounds < len(brand_order):
+                    cur_brand = brand_order[idx_cursor % len(brand_order)]
+                    idx_cursor += 1
+                    q = brand_queues[cur_brand]
+                    raw_rows = q["pending_rows"]
+                    q["pending_rows"] = []
+                    if not raw_rows:
+                        if q["next_page"] > q["last_page"]:
+                            empty_rounds += 1
+                            continue
+                        try:
+                            pg_res = budget.get(
+                                client,
+                                "/v3/e-commerce/product",
+                                {"product_type": "Appliances", "brand": cur_brand, "per_page": 10, "page": q["next_page"]},
+                            )
+                            phase_hits["p2_luxury_competitors"] += 1
+                            q["next_page"] += 1
+                            raw_rows = pg_res.get("data") or []
+                        except httpx.HTTPError:
+                            phase_hits["p2_luxury_competitors"] += 1
+                            q["next_page"] = q["last_page"] + 1
+                            empty_rounds += 1
+                            continue
+                    if not raw_rows:
+                        empty_rounds += 1
+                        continue
+                    empty_rounds = 0
+
+                    comp_batch: dict[str, dict[str, Any]] = {}
+                    need_st = False
+                    for raw in raw_rows:
+                        c_item = normalize_skulytics_product(raw)
+                        su = c_item["sku"].strip().upper()
+                        if not su or su in existing_comp or su in existing_lg:
+                            continue
+                        c_item["sku"] = su
+                        cat = str(c_item.get("category") or "").strip()
+                        if cat not in _LG_UC7_CATEGORIES:
+                            continue
+                        if infer_item_role(c_item) != "APPLIANCE":
+                            continue
+                        if not _has_reliable_status(raw):
+                            need_st = True
+                        comp_batch[su] = c_item
+                    if not comp_batch:
+                        continue
+
+                    csv_skus = ",".join(comp_batch.keys())
+                    if need_st and budget.hits < p2_limit:
+                        try:
+                            st_r = budget.get(client, "/v3/e-commerce/product/status", {"sku": csv_skus, "per_page": 10})
+                            phase_hits["p2_luxury_competitors"] += 1
+                            for rec in st_r.get("data") or []:
+                                su = str(rec.get("sku") or "").strip().upper()
+                                if su in comp_batch:
+                                    apply_status_to_item(comp_batch[su], rec)
+                        except httpx.HTTPError:
+                            phase_hits["p2_luxury_competitors"] += 1
+
+                    active_comp = {
+                        su: it for su, it in comp_batch.items()
+                        if str(it.get("status") or "Active").strip().lower() == "active"
+                    }
+                    if not active_comp:
+                        continue
+
+                    acsv = ",".join(active_comp.keys())
+                    if budget.hits < p2_limit:
+                        try:
+                            pr_r = budget.get(client, "/v3/e-commerce/product/price", {"sku": acsv, "product_type": "Appliances", "zipcode": 63011})
+                            phase_hits["p2_luxury_competitors"] += 1
+                            for rec in pr_r.get("data") or []:
+                                su = str(rec.get("sku") or "").strip().upper()
+                                if su in active_comp:
+                                    apply_price_to_item(active_comp[su], rec)
+                        except httpx.HTTPError:
+                            phase_hits["p2_luxury_competitors"] += 1
+                    if budget.hits < p2_limit:
+                        try:
+                            sp_r = budget.get(client, "/v3/e-commerce/product/specs", {"sku": acsv, "per_page": 10})
+                            phase_hits["p2_luxury_competitors"] += 1
+                            for rec in sp_r.get("data") or []:
+                                su = str(rec.get("sku") or "").strip().upper()
+                                if su in active_comp:
+                                    apply_specs_to_item(active_comp[su], rec.get("product_specs") or [])
+                        except httpx.HTTPError:
+                            phase_hits["p2_luxury_competitors"] += 1
+
+                    for su, it in active_comp.items():
+                        it["filters_json"] = json.dumps(it.get("filters") or [])
+                        it["specs_json"] = json.dumps(it.get("specs") or [])
+                        upsert_competitor_ref(conn, it, synced_at)
+                        existing_comp.add(su)
+                        stats["luxury_competitors_synced"] += 1
+                    conn.commit()
+
+            # Priority 3: Official Package Missing Link Backfill
+            missing_pkg = _extract_missing_package_skus(conn, existing_lg)
+            p3_limit = min(budget.max_hits - 10, budget.hits + 180)
+            pkg_saved = _fetch_lg_skus_6ep(
+                client,
+                budget,
+                conn,
+                missing_pkg,
+                synced_at=synced_at,
+                rebates_by_sku=rebates_by_sku,
+                existing_lg=existing_lg,
+                active_uc7_only=True,
+                phase_counter=phase_hits,
+                phase_key="p3_package_backfill",
+                checkpoint_limit=p3_limit,
+            )
+            stats["package_skus_synced"] = len(pkg_saved)
+
+            # Priority 4: Remaining Budget Builder Built-In & 24" Compact Density (stop at max_hits - 8)
+            p4_limit = budget.max_hits - 8
+            p4_targets = (
+                ("Cooking", "Ovens"),
+                ("Cooking", "Cooktops"),
+                ("Cooking", "Vent Hoods"),
+                ("Cooking", "Microwaves"),
+                ("Washers & Dryers", "Washers"),
+                ("Washers & Dryers", "Dryers"),
+                ("Washers & Dryers", "Specialty Laundry"),
+            )
+            for cat, subcat in p4_targets:
+                if budget.hits + 4 > p4_limit:
+                    break
+                for pg in (1, 2):
+                    if budget.hits + 4 > p4_limit:
+                        break
+                    try:
+                        res = budget.get(
+                            client,
+                            "/v3/e-commerce/product",
+                            {
+                                "product_type": "Appliances",
+                                "brand": "LG",
+                                "category": cat,
+                                "subcategory": subcat,
+                                "per_page": 10,
+                                "page": pg,
+                            },
+                        )
+                        phase_hits["p4_builder_compact"] += 1
+                    except httpx.HTTPError:
+                        phase_hits["p4_builder_compact"] += 1
+                        break
+                    rows = res.get("data") or []
+                    if not rows:
+                        break
+                    candidates = {}
+                    need_st = False
+                    for raw in rows:
+                        item = normalize_skulytics_product(raw)
+                        su = item["sku"].strip().upper()
+                        if not su or su in existing_lg:
+                            continue
+                        item["sku"] = su
+                        if infer_item_role(item) != "APPLIANCE":
+                            continue
+                        if not _has_reliable_status(raw):
+                            need_st = True
+                        candidates[su] = item
+                    if candidates:
+                        saved = _enrich_lg_items_batch(
+                            client,
+                            budget,
+                            conn,
+                            candidates,
+                            synced_at=synced_at,
+                            rebates_by_sku=rebates_by_sku,
+                            need_status_check=need_st,
+                            active_uc7_only=True,
+                            phase_counter=phase_hits,
+                            phase_key="p4_builder_compact",
+                            checkpoint_limit=p4_limit,
+                        )
+                        for s_item in saved:
+                            existing_lg.add(s_item["sku"].upper())
+                        stats["builder_compact_synced"] += len(saved)
+                    if len(rows) < 10:
+                        break
+
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES ('last_wave_b_sync', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (synced_at,),
+        )
+        conn.execute(
+            "INSERT INTO sync_meta (key, value) VALUES ('wave_b_hit_breakdown_json', ?) "
+            "ON CONFLICT(key) DO UPDATE SET value=excluded.value",
+            (json.dumps(phase_hits),),
+        )
+        new_cumulative = increment_cumulative_hits(conn, budget.hits)
+        conn.commit()
+    finally:
+        conn.close()
+
+    # Zero-hit post-migration for ADA spec recovery & role/tier normalization
+    zero_mig = migrate_local_catalog_zero_hit(db_path)
+
+    # Read final DB counts for verification report
+    ro_conn = sqlite3.connect(str(db_path))
+    ro_conn.row_factory = sqlite3.Row
+    try:
+        lg_total = int(ro_conn.execute("SELECT COUNT(*) FROM lg_products").fetchone()[0])
+        comp_total = int(ro_conn.execute("SELECT COUNT(*) FROM competitor_refs").fetchone()[0])
+        by_tier = [dict(r) for r in ro_conn.execute("SELECT COALESCE(brand_tier,'CORE') AS brand_tier, COUNT(*) AS cnt FROM lg_products GROUP BY brand_tier").fetchall()]
+        by_role = [dict(r) for r in ro_conn.execute("SELECT COALESCE(item_role,'APPLIANCE') AS item_role, COUNT(*) AS cnt FROM lg_products GROUP BY item_role").fetchall()]
+        by_status = [dict(r) for r in ro_conn.execute("SELECT COALESCE(status,'Active') AS status, COUNT(*) AS cnt FROM lg_products GROUP BY status").fetchall()]
+        comp_by_brand = [dict(r) for r in ro_conn.execute("SELECT brand_name, COUNT(*) AS cnt FROM competitor_refs GROUP BY brand_name ORDER BY cnt DESC").fetchall()]
+    finally:
+        ro_conn.close()
+
+    return {
+        "mode": "wave_b_sync",
+        "baseline_hits_offset": baseline_synced,
+        "api_hits_used": budget.hits,
+        "max_api_hits": budget.max_hits,
+        "cumulative_api_hits_tracked": new_cumulative,
+        "phase_hits": phase_hits,
+        "sync_stats": stats,
+        "zero_hit_post_migration": zero_mig,
+        "db_totals": {
+            "lg_products": lg_total,
+            "competitor_refs": comp_total,
+            "by_tier": by_tier,
+            "by_role": by_role,
+            "by_status": by_status,
+            "competitor_by_brand": comp_by_brand,
+        },
+    }
+
+
 def main() -> int:
     parser = argparse.ArgumentParser(description="Sync deep-rich LG B2B + Competitor Ref dataset from Skulytics v3 to SQLite.")
     parser.add_argument("--db", default=str(DEFAULT_SQLITE_PATH), help="Target SQLite DB path")
@@ -2154,7 +2953,9 @@ def main() -> int:
     parser.add_argument("--pages-per-category", type=int, default=1, help="Pages per category (10 SKUs/page in trial)")
     parser.add_argument("--date-added-from", default=DEFAULT_DATE_ADDED_FROM, help="Filter active recent models (e.g. 1/1/2024)")
     parser.add_argument("--competitor-skus", nargs="*", default=list(DEFAULT_COMPETITOR_SKUS), help="Curated competitor SKUs")
-    parser.add_argument("--max-hits", type=int, default=200, help="Hard cap on API hits for this run (max 5000)")
+    parser.add_argument("--max-hits", "--max-api-hits", dest="max_hits", type=int, default=200, help="Hard cap on API hits for this run (max 5000)")
+    parser.add_argument("--baseline-hits-offset", type=int, default=1040, help="Baseline console API hit offset to sync in sync_meta")
+    parser.add_argument("--wave-b-sync", action="store_true", help="Run Wave B+ offline targeted pre-caching within <= 1,000 API hits")
     parser.add_argument("--no-enrich-details", action="store_true", help="Skip features/assets/documents/certifications/rebates/reviews calls")
     parser.add_argument("--seed-builtin", action="store_true", help="Seed built-in NA LG B2B + Competitor Ref rows (0 API hits)")
     parser.add_argument("--migrate-local-only", action="store_true", help="Run non-destructive 0-hit schema/ADA/role migration on local SQLite")
@@ -2191,6 +2992,18 @@ def main() -> int:
         raise SystemExit(
             "Skulytics Public API Key not found. Set $env:SKULYTICS_API_KEY or create .secrets/uc7-a2ui.local.json."
         )
+
+    if args.wave_b_sync:
+        wave_cap = min(max(1, int(args.max_hits if args.max_hits != 200 else 1000)), 1000)
+        summary = run_wave_b_sync(
+            db_path=args.db,
+            api_key=api_key,
+            base_url=base_url,
+            max_api_hits=wave_cap,
+            baseline_hits_offset=max(0, int(args.baseline_hits_offset or 0)),
+        )
+        print(json.dumps({"db": args.db, **summary}, indent=2))
+        return 0
 
     summary = sync_live_from_skulytics(
         db_path=args.db,

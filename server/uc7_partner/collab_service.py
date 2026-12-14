@@ -10,7 +10,7 @@ from pathlib import Path
 from typing import Any
 
 try:
-    from .catalog_adapter import CatalogDomainAdapter, infer_item_role
+    from .catalog_adapter import CatalogDomainAdapter, infer_brand_tier, infer_item_role
     from .partner_db import _run_immediate_tx, connect_partner_db, init_partner_db
     from .pricing_provider import (
         DELIVERY_TIER_RATES_USD,
@@ -21,7 +21,7 @@ try:
     )
     from .submittal_audit import build_submittal_audit
 except ImportError:
-    from catalog_adapter import CatalogDomainAdapter, infer_item_role
+    from catalog_adapter import CatalogDomainAdapter, infer_brand_tier, infer_item_role
     from partner_db import _run_immediate_tx, connect_partner_db, init_partner_db
     from pricing_provider import (
         DELIVERY_TIER_RATES_USD,
@@ -162,6 +162,9 @@ def _reground_skus_from_catalog(
             {
                 "sku": prod["sku"],
                 "name": prod.get("name") or prod["sku"],
+                "brand_name": prod.get("brand_name") or "LG",
+                "brand_tier": infer_brand_tier(prod),
+                "item_role": infer_item_role(prod),
                 "category": prod.get("category") or "Appliances",
                 "qty": int(qty),
                 "unit_msrp_usd": round(unit_msrp, 2),
@@ -174,10 +177,84 @@ def _reground_skus_from_catalog(
                 "energy_star": bool(prod.get("energy_star")),
                 "energy_kwh_yr": prod.get("energy_kwh_yr"),
                 "noise_dba": prod.get("noise_dba"),
+                "status": prod.get("status") or "Active",
+                "discontinued_at": prod.get("discontinued_at"),
+                "successor_sku": prod.get("successor_sku"),
                 "primary_image": prod.get("primary_image"),
             }
         )
     return grounded, unresolved
+
+
+def _reground_oem_accessories(
+    catalog_repo: Any,
+    raw_accessories: Any,
+) -> tuple[list[dict[str, Any]], list[dict[str, Any]]]:
+    """Re-ground opt-in OEM accessory SKUs strictly from skulytics.db, splitting priced vs $0/TBD."""
+    if not isinstance(raw_accessories, list):
+        return [], []
+    qty_by_sku: dict[str, int] = {}
+    ordered_skus: list[str] = []
+    for entry in raw_accessories:
+        if isinstance(entry, dict):
+            raw_sku = entry.get("sku")
+            raw_qty = entry.get("qty") or 1
+        elif isinstance(entry, str):
+            raw_sku = entry
+            raw_qty = 1
+        else:
+            continue
+        sku = _clean_str(raw_sku).upper()
+        if not sku:
+            continue
+        try:
+            qty = max(1, min(2000, int(raw_qty or 1)))
+        except (TypeError, ValueError):
+            qty = 1
+        if sku not in qty_by_sku:
+            qty_by_sku[sku] = qty
+            ordered_skus.append(sku)
+        else:
+            qty_by_sku[sku] = min(2000, qty_by_sku[sku] + qty)
+
+    priced_oem: list[dict[str, Any]] = []
+    tbd_oem: list[dict[str, Any]] = []
+    for sku in ordered_skus:
+        prod = catalog_repo.get_lg_by_sku(sku)
+        if prod is None or infer_item_role(prod) != "ACCESSORY":
+            continue
+        qty = qty_by_sku[sku]
+        msrp = float(prod.get("effective_price_usd") or prod.get("msrp_usd") or 0.0)
+        if msrp > 0:
+            priced_oem.append(
+                {
+                    "sku": prod["sku"],
+                    "name": prod.get("name") or prod["sku"],
+                    "brand_name": prod.get("brand_name") or "LG",
+                    "brand_tier": infer_brand_tier(prod),
+                    "category": prod.get("category") or prod.get("subcategory") or "Accessories",
+                    "qty": qty,
+                    "unit_msrp_usd": round(msrp, 2),
+                    "extended_usd": round(msrp * qty, 2),
+                    "auto_discount_pct": 0.0,
+                    "primary_image": prod.get("primary_image"),
+                }
+            )
+        else:
+            tbd_oem.append(
+                {
+                    "accessory_code": prod["sku"],
+                    "sku": prod["sku"],
+                    "category": prod.get("category") or "Accessories",
+                    "name": prod.get("name") or prod["sku"],
+                    "qty": qty,
+                    "unit_price_usd": None,
+                    "price_label": "$0 / TBD (LG Sales Rep Quote Required)",
+                    "bsr_verification_required": True,
+                    "reason": "List price unavailable in catalog — confirm quote with LG Sales Rep",
+                }
+            )
+    return priced_oem, tbd_oem
 
 
 class PartnerCollabService:
@@ -336,6 +413,11 @@ class PartnerCollabService:
                         )
             proj["bom_relations"] = bom_relations
             proj["discontinued_skus"] = discontinued_skus
+            proj["compatible_oem_accessories"] = self.adapter.resolve_compatible_oem_accessories(active_lines)
+            proj["tier_upgrade_previews"] = {
+                tier: self.adapter.compute_tier_upgrade_preview(active_lines, tier)
+                for tier in ("CORE", "STUDIO", "SIGNATURE")
+            }
             proj["logistics_summary"] = self.adapter.aggregate_project_logistics(active_lines)
             proj["warranty_rebate_summary"] = self.adapter.aggregate_warranty_and_rebates(active_lines)
             return proj
@@ -390,8 +472,15 @@ class PartnerCollabService:
             "deliveryTier": delivery_tier,
         }
 
-        pricing = self.pricing_provider.calculate_reference_pricing(partner_account, grounded_lines, delivery_tier)
-        accessories = build_mandatory_accessories(grounded_lines)
+        priced_oem, tbd_oem = _reground_oem_accessories(self.catalog_repo, payload.get("selected_oem_accessories"))
+        pricing = self.pricing_provider.calculate_reference_pricing(
+            partner_account,
+            grounded_lines,
+            delivery_tier,
+            selected_oem_accessories=priced_oem,
+        )
+        accessories = [*build_mandatory_accessories(grounded_lines), *tbd_oem, *(pricing.get("tbd_fallback_accessories") or [])]
+
         if is_promote:
             rfp_context["promotedFromTier1"] = True
             rfp_context["regroundedFromCatalog"] = True
@@ -431,11 +520,12 @@ class PartnerCollabService:
                 """
                 INSERT INTO project_quote_revisions (
                     quote_revision_id, project_id, revision_no, pricing_status,
-                    delivery_tier, line_items_json, accessories_json, rfp_context_json,
+                    delivery_tier, line_items_json, accessories_json,
+                    selected_oem_accessories_json, pricing_breakdown_json, rfp_context_json,
                     reference_subtotal_usd, tax_usd, reference_total_usd,
                     confirmed_total_usd, price_lock_expires_at, confirmed_delivery_eta,
                     frozen_at, created_by, created_at
-                ) VALUES (?, ?, 1, 'REFERENCE_ESTIMATE', ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+                ) VALUES (?, ?, 1, 'REFERENCE_ESTIMATE', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
                 """,
                 (
                     rev_id,
@@ -443,6 +533,8 @@ class PartnerCollabService:
                     delivery_tier,
                     json.dumps(grounded_lines),
                     json.dumps(accessories),
+                    json.dumps(priced_oem),
+                    json.dumps(pricing),
                     json.dumps(rfp_context),
                     pricing["reference_subtotal_usd"],
                     pricing["tax_usd"],
@@ -555,8 +647,12 @@ class PartnerCollabService:
         if mutation_mode not in ("always_fork", "draft_in_place_or_fork"):
             mutation_mode = "always_fork"
 
-        pricing = self.pricing_provider.calculate_reference_pricing(partner_account, grounded_lines, delivery_tier)
-        accessories = build_mandatory_accessories(grounded_lines)
+        has_explicit_oem = "selected_oem_accessories" in payload
+        explicit_priced_oem, explicit_tbd_oem = (
+            _reground_oem_accessories(self.catalog_repo, payload.get("selected_oem_accessories"))
+            if has_explicit_oem
+            else ([], [])
+        )
         now_iso = _utc_now_iso()
 
         def _tx(conn: sqlite3.Connection) -> dict[str, Any]:
@@ -567,6 +663,27 @@ class PartnerCollabService:
                     "SELECT * FROM project_quote_revisions WHERE quote_revision_id = ?",
                     (proj["active_revision_id"],),
                 ).fetchone()
+
+            if has_explicit_oem:
+                final_priced_oem = explicit_priced_oem
+                final_tbd_oem = explicit_tbd_oem
+            elif active_rev_row is not None:
+                prev_raw_oem = _json_loads(active_rev_row["selected_oem_accessories_json"], [])
+                final_priced_oem, final_tbd_oem = _reground_oem_accessories(self.catalog_repo, prev_raw_oem)
+            else:
+                final_priced_oem, final_tbd_oem = [], []
+
+            pricing = self.pricing_provider.calculate_reference_pricing(
+                partner_account,
+                grounded_lines,
+                delivery_tier,
+                selected_oem_accessories=final_priced_oem,
+            )
+            accessories = [
+                *build_mandatory_accessories(grounded_lines),
+                *final_tbd_oem,
+                *(pricing.get("tbd_fallback_accessories") or []),
+            ]
 
             active_is_frozen = bool(
                 active_rev_row is not None
@@ -582,7 +699,7 @@ class PartnerCollabService:
                     """
                     UPDATE project_quote_revisions
                     SET delivery_tier = ?, line_items_json = ?, accessories_json = ?,
-                        rfp_context_json = ?, pricing_breakdown_json = ?,
+                        selected_oem_accessories_json = ?, rfp_context_json = ?, pricing_breakdown_json = ?,
                         reference_subtotal_usd = ?, tax_usd = ?, reference_total_usd = ?
                     WHERE quote_revision_id = ?
                     """,
@@ -590,6 +707,7 @@ class PartnerCollabService:
                         delivery_tier,
                         json.dumps(grounded_lines),
                         json.dumps(accessories),
+                        json.dumps(final_priced_oem),
                         json.dumps(merged_rfp),
                         json.dumps(pricing),
                         pricing["reference_subtotal_usd"],
@@ -618,6 +736,7 @@ class PartnerCollabService:
                 out["forked_from_frozen"] = False
                 out["mutation_result"] = "updated_draft"
                 out["previous_revision_no"] = int(active_rev_row["revision_no"])
+                out["pricing_summary"] = pricing
                 return out
 
             max_no_row = conn.execute(
@@ -631,11 +750,12 @@ class PartnerCollabService:
                 """
                 INSERT INTO project_quote_revisions (
                     quote_revision_id, project_id, revision_no, pricing_status,
-                    delivery_tier, line_items_json, accessories_json, pricing_breakdown_json, rfp_context_json,
+                    delivery_tier, line_items_json, accessories_json,
+                    selected_oem_accessories_json, pricing_breakdown_json, rfp_context_json,
                     reference_subtotal_usd, tax_usd, reference_total_usd,
                     confirmed_total_usd, price_lock_expires_at, confirmed_delivery_eta,
                     frozen_at, created_by, created_at
-                ) VALUES (?, ?, ?, 'REFERENCE_ESTIMATE', ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
+                ) VALUES (?, ?, ?, 'REFERENCE_ESTIMATE', ?, ?, ?, ?, ?, ?, ?, ?, ?, NULL, NULL, NULL, NULL, ?, ?)
                 """,
                 (
                     rev_id,
@@ -644,6 +764,7 @@ class PartnerCollabService:
                     delivery_tier,
                     json.dumps(grounded_lines),
                     json.dumps(accessories),
+                    json.dumps(final_priced_oem),
                     json.dumps(pricing),
                     json.dumps(rfp_context),
                     pricing["reference_subtotal_usd"],
@@ -677,10 +798,10 @@ class PartnerCollabService:
             out["forked_from_frozen"] = active_is_frozen
             out["mutation_result"] = "forked_new_revision"
             out["previous_revision_no"] = int(active_rev_row["revision_no"]) if active_rev_row is not None else None
+            out["pricing_summary"] = pricing
             return out
 
         out = _run_immediate_tx(self.db_path, _tx)
-        out["pricing_summary"] = pricing
         out["unresolved_skus"] = unresolved
         return out
 
@@ -1116,7 +1237,7 @@ class PartnerCollabService:
             conn.close()
 
     def find_eol_substitutes(self, payload: dict[str, Any], limit: int = 5) -> dict[str, Any]:
-        """Strict Zero-Hallucination EOL substitute search: candidate.width_in <= target_width_in."""
+        """2-Hop EOL substitute search: Priority 1 Official LG Successor -> Priority 2 Spec-Matched Alternative."""
         target_sku = _clean_str(payload.get("sku")).upper()
         target_prod = self.catalog_repo.get_lg_by_sku(target_sku) if target_sku else None
 
@@ -1133,8 +1254,6 @@ class PartnerCollabService:
             if "ada_compliant" in payload and payload["ada_compliant"] is not None
             else (target_prod or {}).get("ada_compliant")
         )
-
-        pool, _ = self.catalog_repo.search_lg_products({"categories": [category]}, limit=40)
         target_price = (
             float((target_prod or {}).get("effective_price_usd") or (target_prod or {}).get("msrp_usd") or 0.0)
             if target_prod
@@ -1143,23 +1262,20 @@ class PartnerCollabService:
         target_noise = (target_prod or {}).get("noise_dba")
         target_kwh = (target_prod or {}).get("energy_kwh_yr")
 
-        candidates: list[dict[str, Any]] = []
-        for cand in pool:
-            if target_sku and cand["sku"].upper() == target_sku:
-                continue
+        def _format_candidate(
+            cand: dict[str, Any],
+            *,
+            match_tier: str,
+            match_badge: str,
+            warning_reasons: list[str] | None = None,
+        ) -> dict[str, Any]:
             cand_width = cand.get("width_in")
-            if target_width_in is not None:
-                if cand_width is None or float(cand_width) > target_width_in:
-                    continue
-            if fuel_type and _clean_str(cand.get("fuel_type")).lower() != fuel_type:
-                continue
-            if venting_type and _clean_str(cand.get("venting_type")).lower() != venting_type:
-                continue
-            if require_ada and not bool(cand.get("ada_compliant")):
-                continue
-
             cand_price = float(cand.get("effective_price_usd") or cand.get("msrp_usd") or 0.0)
-            width_gap = round(target_width_in - float(cand_width), 2) if (target_width_in is not None and cand_width is not None) else 0.0
+            width_gap = (
+                round(target_width_in - float(cand_width), 2)
+                if (target_width_in is not None and cand_width is not None)
+                else 0.0
+            )
             price_delta = round(cand_price - target_price, 2) if target_price is not None else None
             noise_delta = (
                 round(float(cand["noise_dba"]) - float(target_noise), 1)
@@ -1171,38 +1287,117 @@ class PartnerCollabService:
                 if target_kwh is not None and cand.get("energy_kwh_yr") is not None
                 else None
             )
+            reasons = list(warning_reasons or [])
+            return {
+                "sku": cand["sku"],
+                "name": cand.get("name"),
+                "brand_tier": infer_brand_tier(cand),
+                "category": cand.get("category"),
+                "width_in": cand_width,
+                "depth_in": cand.get("depth_in"),
+                "height_in": cand.get("height_in"),
+                "fuel_type": cand.get("fuel_type"),
+                "venting_type": cand.get("venting_type"),
+                "ada_compliant": bool(cand.get("ada_compliant")),
+                "energy_star": bool(cand.get("energy_star")),
+                "unit_msrp_usd": round(cand_price, 2),
+                "match_tier": match_tier,
+                "match_badge": match_badge,
+                "verify_cutout_warning": bool(reasons),
+                "warning_reasons": reasons,
+                "deltas": {
+                    "width_gap_in": width_gap,
+                    "price_delta_usd": price_delta,
+                    "noise_delta_dba": noise_delta,
+                    "kwh_delta_yr": kwh_delta,
+                },
+                "bsr_confirmation_required": True,
+            }
 
-            candidates.append(
-                {
-                    "sku": cand["sku"],
-                    "name": cand.get("name"),
-                    "category": cand.get("category"),
-                    "width_in": cand_width,
-                    "depth_in": cand.get("depth_in"),
-                    "height_in": cand.get("height_in"),
-                    "fuel_type": cand.get("fuel_type"),
-                    "venting_type": cand.get("venting_type"),
-                    "ada_compliant": bool(cand.get("ada_compliant")),
-                    "energy_star": bool(cand.get("energy_star")),
-                    "unit_msrp_usd": round(cand_price, 2),
-                    "deltas": {
-                        "width_gap_in": width_gap,
-                        "price_delta_usd": price_delta,
-                        "noise_delta_dba": noise_delta,
-                        "kwh_delta_yr": kwh_delta,
-                    },
-                    "bsr_confirmation_required": True,
+        official_successor_sku = _clean_str((target_prod or {}).get("successor_sku")).upper() or None
+        official_candidate: dict[str, Any] | None = None
+        successor_fallback: dict[str, Any] | None = None
+        if official_successor_sku:
+            succ_prod = self.catalog_repo.get_lg_by_sku(official_successor_sku)
+            if succ_prod is None:
+                successor_fallback = {
+                    "successor_sku": official_successor_sku,
+                    "reason": "uncached",
+                    "status": "Not Cached",
+                    "message": (
+                        f"Official LG successor {official_successor_sku} is not in local active catalog — "
+                        "verify pricing and lead time with LG Sales Rep."
+                    ),
+                    "recommended_request_type": "EOL",
                 }
+            elif _clean_str(succ_prod.get("status") or "Active").lower() != "active":
+                successor_fallback = {
+                    "successor_sku": official_successor_sku,
+                    "reason": "chained_discontinued",
+                    "status": _clean_str(succ_prod.get("status") or "Discontinued"),
+                    "message": (
+                        f"Official LG successor {official_successor_sku} is also {succ_prod.get('status') or 'Discontinued'} — "
+                        "escalate [UC7-EOL] to LG Sales Rep or select a Spec-Matched Alternative below."
+                    ),
+                    "recommended_request_type": "EOL",
+                }
+            elif infer_item_role(succ_prod) == "APPLIANCE":
+                warn_reasons: list[str] = []
+                sw = succ_prod.get("width_in")
+                if target_width_in is not None and sw is not None and float(sw) > target_width_in + 0.01:
+                    warn_reasons.append(f'Cutout width {sw}" exceeds original {target_width_in}" — Verify Cutout')
+                if require_ada and not bool(succ_prod.get("ada_compliant")):
+                    warn_reasons.append("ADA compliance changed — Verify Spec Delta")
+                if fuel_type and _clean_str(succ_prod.get("fuel_type")).lower() and _clean_str(succ_prod.get("fuel_type")).lower() != fuel_type:
+                    warn_reasons.append(f"Fuel changed to {succ_prod.get('fuel_type')} — Verify Rough-In")
+                official_candidate = _format_candidate(
+                    succ_prod,
+                    match_tier="OFFICIAL_SUCCESSOR",
+                    match_badge="Official LG Successor",
+                    warning_reasons=warn_reasons,
+                )
+
+        target_tier = infer_brand_tier(target_prod) if target_prod else "CORE"
+        allowed_tiers = ["CORE", "STUDIO", "SIGNATURE"] if target_tier in ("STUDIO", "SIGNATURE") else ["CORE"]
+        pool, _ = self.catalog_repo.search_lg_products({"categories": [category], "brand_tiers": allowed_tiers}, limit=50)
+
+        spec_candidates: list[dict[str, Any]] = []
+        for cand in pool:
+            c_sku = _clean_str(cand.get("sku")).upper()
+            if (target_sku and c_sku == target_sku) or (official_candidate and c_sku == official_candidate["sku"].upper()):
+                continue
+            cand_width = cand.get("width_in")
+            if target_width_in is not None:
+                if cand_width is None or float(cand_width) > target_width_in + 0.01:
+                    continue
+            if fuel_type and _clean_str(cand.get("fuel_type")).lower() != fuel_type:
+                continue
+            if venting_type and _clean_str(cand.get("venting_type")).lower() != venting_type:
+                continue
+            if require_ada and not bool(cand.get("ada_compliant")):
+                continue
+            spec_candidates.append(
+                _format_candidate(
+                    cand,
+                    match_tier="SPEC_MATCHED",
+                    match_badge="Spec-Matched Alternative",
+                )
             )
 
-        candidates.sort(
+        spec_candidates.sort(
             key=lambda c: (
-                c["deltas"]["width_gap_in"],
+                abs(c["deltas"]["width_gap_in"]),
                 c["deltas"]["price_delta_usd"] if c["deltas"]["price_delta_usd"] is not None else c["unit_msrp_usd"],
             )
         )
+        cap = max(1, min(10, int(limit)))
+        combined = ([official_candidate] if official_candidate else []) + spec_candidates
         return {
             "target_sku": target_sku or None,
+            "target_status": (target_prod or {}).get("status"),
+            "discontinued_at": (target_prod or {}).get("discontinued_at"),
+            "official_successor_sku": official_successor_sku,
+            "successor_fallback": successor_fallback,
             "constraints": {
                 "category": category,
                 "max_width_in": target_width_in,
@@ -1210,5 +1405,5 @@ class PartnerCollabService:
                 "venting_type": venting_type or None,
                 "ada_compliant": require_ada,
             },
-            "candidates": candidates[: max(1, min(10, int(limit)))],
+            "candidates": combined[:cap],
         }

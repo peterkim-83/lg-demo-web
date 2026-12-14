@@ -791,7 +791,11 @@ export function compileDistributorProposal({
   const safeMarkup = Math.max(0, Math.min(100, Number(markupPct || 0)));
   const factor = 1 + safeMarkup / 100;
   const lineItems = Array.isArray(revision.line_items) ? revision.line_items : [];
+  const selectedOem = Array.isArray(revision.selected_oem_accessories) ? revision.selected_oem_accessories : [];
   const accessories = Array.isArray(revision.accessories) ? revision.accessories : [];
+  const breakdown = revision.pricing_breakdown && typeof revision.pricing_breakdown === 'object'
+    ? revision.pricing_breakdown
+    : {};
   const billTo = project.bill_to || {};
   const shipTo = project.ship_to || {};
   const deliveryLabels = {
@@ -809,9 +813,11 @@ export function compileDistributorProposal({
   if (isClientView) {
     const baseSub = Number(revision.confirmed_total_usd || revision.reference_subtotal_usd || 0);
     const clientSubtotal = Math.round(baseSub * factor * 100) / 100;
-    const rawRows = lineItems.map((it) => {
+    const rawAppRows = lineItems.map((it) => {
       const qty = Math.max(1, Number(it.qty || 1));
-      const baseNetUnit = Number(it.unit_msrp_usd || 0) * effectiveMultiplier;
+      const tier = String(it.brand_tier || '').toUpperCase();
+      const isPremium = tier === 'STUDIO' || tier === 'SIGNATURE';
+      const baseNetUnit = Number(it.unit_msrp_usd || 0) * (isPremium ? 1.0 : effectiveMultiplier);
       const rawUnit = baseNetUnit * factor;
       return {
         sku: String(it.sku || ''),
@@ -821,6 +827,20 @@ export function compileDistributorProposal({
         rawLineTotal: rawUnit * qty,
       };
     });
+    const rawOemRows = selectedOem
+      .filter((acc) => Number(acc?.unit_msrp_usd || 0) > 0)
+      .map((acc) => {
+        const qty = Math.max(1, Number(acc.qty || 1));
+        const rawUnit = Number(acc.unit_msrp_usd || 0) * factor;
+        return {
+          sku: String(acc.sku || ''),
+          name: `${String(acc.name || acc.sku || '')} (OEM Accessory)`,
+          qty,
+          rawUnit,
+          rawLineTotal: rawUnit * qty,
+        };
+      });
+    const rawRows = [...rawAppRows, ...rawOemRows];
     const rawSum = rawRows.reduce((acc, r) => acc + r.rawLineTotal, 0);
     const scale = rawSum > 0 && clientSubtotal > 0 ? clientSubtotal / rawSum : 1;
     const clientRows = rawRows.map((r) => {
@@ -859,10 +879,17 @@ export function compileDistributorProposal({
       )
       .join('');
 
+    const safeClientPriceLabel = (rawLbl) => {
+      const s = String(rawLbl || '$0 / TBD (Verification Required)').trim();
+      if (/LG Sales Rep|BSR/i.test(s)) {
+        return '$0 / TBD (Quote Verification Required)';
+      }
+      return s;
+    };
     const accHtml = accessories
       .map(
         (a) =>
-          `<li>${escapeHtml(a.name || '')} (Qty ${Number(a.qty || 1)}) — ${escapeHtml(a.price_label || '$0 / TBD (Verification Required)')}</li>`
+          `<li>${escapeHtml(a.name || '')} (Qty ${Number(a.qty || 1)}) — ${escapeHtml(safeClientPriceLabel(a.price_label))}</li>`
       )
       .join('');
 
@@ -900,33 +927,54 @@ export function compileDistributorProposal({
         (r) => `- ${r.sku} (${r.name}) x ${r.qty}: $${fmtUsd(r.clientUnit)}/ea = $${fmtUsd(r.clientLineTotal)} USD`
       ),
       '',
-      ...accessories.map((a) => `* Kit: ${a.name} x ${a.qty} (${a.price_label || '$0 / TBD'})`),
+      ...accessories.map((a) => `* Kit: ${a.name} x ${a.qty} (${safeClientPriceLabel(a.price_label)})`),
       `Proposal Subtotal: $${fmtUsd(clientSubtotal)} USD`,
       `Tax: $${fmtUsd(taxVal)} USD`,
       `Client Proposal Total: $${fmtUsd(clientTotal)} USD`,
     ].join('\n');
 
-    return { mode: 'client_proposal', html, plainText, clientTotalUsd: clientTotal };
+    return { mode: 'client_proposal', html, plainText, clientSubtotalUsd: clientSubtotal, clientTotalUsd: clientTotal, clientRows };
   }
 
-  // Internal Cost View (shows LG list, partner discount band, BSR confirmed price)
-  const rowsHtml = lineItems
-    .map((it) => {
+  // Internal Cost View (shows 3-way LG cost breakdown: Core band, Studio/Signature 0%, OEM Accessories 0%)
+  const rowsHtml = [
+    ...lineItems.map((it) => {
       const qty = Math.max(1, Number(it.qty || 1));
       const msrp = Number(it.unit_msrp_usd || 0);
-      const buyNet = Math.round(msrp * effectiveMultiplier * 100) / 100;
+      const tier = String(it.brand_tier || 'CORE').toUpperCase();
+      const isPremium = tier === 'STUDIO' || tier === 'SIGNATURE';
+      const buyNet = Math.round(msrp * (isPremium ? 1.0 : effectiveMultiplier) * 100) / 100;
+      const tierNote = isPremium ? ` (${tier} · 0% Auto-Discount · Sales Rep SPA)` : '';
       return (
         `<tr>` +
-        `<td style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;">${escapeHtml(it.sku || '')}</td>` +
+        `<td style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;">${escapeHtml(it.sku || '')}${escapeHtml(tierNote)}</td>` +
         `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">${qty}</td>` +
         `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">$${msrp.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>` +
         `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;color:#a50034;">$${buyNet.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>` +
         `</tr>`
       );
-    })
-    .join('');
+    }),
+    ...selectedOem.map((acc) => {
+      const qty = Math.max(1, Number(acc.qty || 1));
+      const msrp = Number(acc.unit_msrp_usd || 0);
+      return (
+        `<tr>` +
+        `<td style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;">${escapeHtml(acc.sku || '')} (OEM Accessory · 0% Auto-Discount)</td>` +
+        `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">${qty}</td>` +
+        `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;">$${msrp.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>` +
+        `<td align="right" style="padding:8px;border-bottom:1px solid #e5e3dc;font-weight:700;color:#a50034;">$${msrp.toLocaleString('en-US', { minimumFractionDigits: 2 })}</td>` +
+        `</tr>`
+      );
+    }),
+  ].join('');
   const refTotal = Number(revision.reference_total_usd || 0);
   const confTotal = revision.confirmed_total_usd != null ? Number(revision.confirmed_total_usd) : null;
+  const coreSub = Number(breakdown.core_appliances_subtotal_usd ?? 0);
+  const premSub = Number(breakdown.premium_appliances_subtotal_usd ?? 0);
+  const oemSub = Number(breakdown.oem_accessories_subtotal_usd ?? 0);
+  const breakdownHtml = Object.keys(breakdown).length
+    ? `<div style="font-size:12px;color:#3e434d;">Core Appliances: $${coreSub.toLocaleString('en-US', { minimumFractionDigits: 2 })} · Studio/Signature (0% Auto-Discount · SPA Req.): $${premSub.toLocaleString('en-US', { minimumFractionDigits: 2 })} · OEM Accessories (List): $${oemSub.toLocaleString('en-US', { minimumFractionDigits: 2 })}</div>`
+    : '';
   const html =
     `<table role="presentation" width="100%" cellpadding="0" cellspacing="0" border="0" style="width:100%;max-width:720px;margin:0 auto;background:#ffffff;border:1px solid #d6d4ce;border-radius:8px;font-family:'IBM Plex Sans',-apple-system,BlinkMacSystemFont,sans-serif;color:#141619;">` +
     `<tr><td style="padding:18px 20px;border-bottom:2px solid #a50034;">` +
@@ -939,6 +987,7 @@ export function compileDistributorProposal({
     `<thead><tr style="background:#f6f5f2;"><th align="left" style="padding:8px;">SKU</th><th align="right" style="padding:8px;">Qty</th><th align="right" style="padding:8px;">LG List</th><th align="right" style="padding:8px;">LG Net Cost</th></tr></thead>` +
     `<tbody>${rowsHtml}</tbody></table>` +
     `<div style="margin-top:12px;text-align:right;font-size:13px;">` +
+    breakdownHtml +
     `<div>Reference Budget Total: <strong>$${refTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</strong></div>` +
     (confTotal != null ? `<div style="color:#0d6e52;font-weight:700;">LG Confirmed Cost: $${confTotal.toLocaleString('en-US', { minimumFractionDigits: 2 })} USD</div>` : '') +
     `</div></td></tr></table>`;
@@ -947,7 +996,12 @@ export function compileDistributorProposal({
     `INTERNAL COST VIEW — ${project.project_name || 'Project'}`,
     `Band: ${partnerAccount.reference_discount_band || ''} (${Math.round(discountPct * 100)}% off list)`,
     `Bill-To: ${billToLabel} | Ship-To: ${shipToLabel}`,
-    ...lineItems.map((it) => `- ${it.sku} x ${it.qty}: LG List $${Number(it.unit_msrp_usd || 0).toFixed(2)} | LG Net $${(Number(it.unit_msrp_usd || 0) * effectiveMultiplier).toFixed(2)}`),
+    ...lineItems.map((it) => {
+      const tier = String(it.brand_tier || 'CORE').toUpperCase();
+      const mult = tier === 'STUDIO' || tier === 'SIGNATURE' ? 1.0 : effectiveMultiplier;
+      return `- ${it.sku} x ${it.qty}: LG List $${Number(it.unit_msrp_usd || 0).toFixed(2)} | LG Net $${(Number(it.unit_msrp_usd || 0) * mult).toFixed(2)}`;
+    }),
+    ...selectedOem.map((acc) => `- ${acc.sku} (OEM Accessory) x ${acc.qty}: List $${Number(acc.unit_msrp_usd || 0).toFixed(2)}`),
     `Reference Budget Total: $${refTotal.toFixed(2)} USD`,
     ...(confTotal != null ? [`LG Confirmed Cost: $${confTotal.toFixed(2)} USD`] : []),
   ].join('\n');

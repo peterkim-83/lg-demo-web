@@ -114,6 +114,23 @@ COMPETITOR_BRAND_ALIASES = {
     "whirlpool": "Whirlpool",
     "frigidaire": "Frigidaire",
     "kitchenaid": "KitchenAid",
+    "thermador": "Thermador",
+    "miele": "Miele",
+    "monogram": "Monogram",
+    "jennair": "JennAir",
+    "jenn-air": "JennAir",
+    "sub-zero": "Sub-Zero",
+    "subzero": "Sub-Zero",
+    "wolf": "Wolf",
+    "viking": "Viking",
+}
+_LUXURY_COMPETITOR_BRANDS = frozenset({
+    "Thermador", "Miele", "Monogram", "JennAir", "Sub-Zero", "Wolf", "Viking",
+})
+_UNCACHED_LUXURY_BRAND_ALIASES = {
+    "signature kitchen suite": "Signature Kitchen Suite (SKS)",
+    "sks": "Signature Kitchen Suite (SKS)",
+    "bosch benchmark": "Bosch Benchmark",
 }
 
 OUT_OF_SCOPE_KEYWORDS = (
@@ -169,6 +186,8 @@ _LG_SKU_PREFIXES = (
     "DL", "LD", "LT", "LG", "ADFD",
     "CBIH", "CBED", "CBIS", "CBGJ",
     "MVEM", "MVEL", "MHEC", "WSEP", "WCEP", "WDEP", "HCED", "S3",
+    "SRF", "SRT", "SRX", "LSC", "LSW", "WSE", "WCE", "WDE",
+    "LUP", "LUT", "LSH", "LSP", "LSR", "WDP", "WD1", "WD2", "WD3", "WD4", "KST", "HST",
 )
 _RETAILER_LABELS = {
     "lowes": "Lowe's",
@@ -2250,11 +2269,32 @@ def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, 
     ):
         max_noise_dba = 42.0
 
-    competitor_brand = ""
-    for alias, canonical in COMPETITOR_BRAND_ALIASES.items():
-        if re.search(rf"\b{re.escape(alias)}\b", lower):
-            competitor_brand = canonical
+    uncached_luxury_brand = ""
+    for u_alias, u_label in sorted(_UNCACHED_LUXURY_BRAND_ALIASES.items(), key=lambda kv: -len(kv[0])):
+        if re.search(rf"\b{re.escape(u_alias)}\b", lower):
+            uncached_luxury_brand = u_label
             break
+
+    competitor_brand = ""
+    if not uncached_luxury_brand:
+        for alias, canonical in sorted(COMPETITOR_BRAND_ALIASES.items(), key=lambda kv: -len(kv[0])):
+            if re.search(rf"\b{re.escape(alias)}\b", lower):
+                competitor_brand = canonical
+                break
+
+    brand_tiers: list[str] = []
+    if re.search(r"\blg\s+studio\b|\bstudio\s+(?:series|tier|line|suite)\b", lower):
+        brand_tiers.append("STUDIO")
+    if re.search(r"\blg\s+signature\b|\bsignature\s+(?:series|tier|line|suite)\b", lower):
+        brand_tiers.append("SIGNATURE")
+    if re.search(r"\blg\s+core\b|\bcore\s+tier\b", lower):
+        brand_tiers.append("CORE")
+    if not brand_tiers and (
+        competitor_brand in _LUXURY_COMPETITOR_BRANDS
+        or uncached_luxury_brand
+        or re.search(r"\b(?:ultra[-\s]?luxury|penthouse|pro[-\s]?style)\b", lower)
+    ):
+        brand_tiers = ["STUDIO", "SIGNATURE"]
 
     project_type = ""
     if any(k in lower for k in ("senior", "assisted living", "accessible")):
@@ -2285,7 +2325,7 @@ def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, 
 
     fts_terms = [kw for kw in _FTS_FEATURE_KEYWORDS if kw in lower]
 
-    has_in_scope = bool(categories or lg_skus or competitor_sku or competitor_brand or fuel_type or venting_type)
+    has_in_scope = bool(categories or lg_skus or competitor_sku or competitor_brand or uncached_luxury_brand or brand_tiers or fuel_type or venting_type)
     matched_oos_terms = [k for k in OUT_OF_SCOPE_KEYWORDS if k in lower]
     out_of_scope_match = (not has_in_scope) and bool(matched_oos_terms)
     partial_oos_terms = matched_oos_terms if has_in_scope else []
@@ -2306,7 +2346,7 @@ def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, 
         intent = "out_of_scope"
     elif any(k in lower for k in ("compare", "comparison", "side by side", "difference")):
         intent = "compare"
-    elif competitor_sku or (competitor_brand and any(k in lower for k in ("equivalent", "replace", "competitor", "versus", "vs ", "upgrade", "match", "alternative", "instead of", "for our", "for "))):
+    elif uncached_luxury_brand or competitor_sku or (competitor_brand and any(k in lower for k in ("equivalent", "replace", "competitor", "versus", "vs ", "upgrade", "match", "alternative", "instead of", "for our", "for "))):
         intent = "competitor_match"
     elif any(k in lower for k in ("book", "consult", "schedule", "appointment", "site survey")):
         intent = "booking"
@@ -2346,6 +2386,8 @@ def plan_search_query(message: str, session_state: dict[str, Any]) -> dict[str, 
         "categories": categories,
         "competitor_sku": competitor_sku,
         "competitor_brand": competitor_brand,
+        "uncached_luxury_brand": uncached_luxury_brand,
+        "brand_tiers": brand_tiers,
         "lg_sku": lg_sku,
         "lg_skus": lg_skus,
         "max_price_usd": max_price_usd,
@@ -3247,6 +3289,7 @@ def build_discovery_surface(
         "stage": "discover",
         "filters": {
             "categories": criteria.get("categories") or [],
+            "brandTiers": criteria.get("brand_tiers") or ["CORE"],
             "maxBudget": float(criteria.get("max_price_usd") or 4500),
             "energyStarOnly": bool(criteria.get("energy_star")),
             "adaOnly": bool(criteria.get("ada_compliant")),
@@ -3268,15 +3311,25 @@ def build_discovery_surface(
         {"id": "root", "component": "Column", "children": root_children},
         *extra_blocks,
         {"id": "filterCard", "component": "Card", "child": "hdrCol"},
-        {"id": "hdrCol", "component": "Column", "children": ["catPicker", "filterControlsRow"]},
+        {"id": "hdrCol", "component": "Column", "children": ["catPicker", "tierPicker", "filterControlsRow"]},
         {
             "id": "catPicker", "component": "ChoicePicker", "label": "Appliance Category",
             "variant": "multipleSelection", "displayStyle": "chips",
             "value": {"@path": "/filters/categories"},
             "options": [{"label": c, "value": c} for c in ALLOWED_CATEGORIES],
         },
+        {
+            "id": "tierPicker", "component": "ChoicePicker", "label": "LG Lineup Tier",
+            "variant": "multipleSelection", "displayStyle": "chips",
+            "value": {"@path": "/filters/brandTiers"},
+            "options": [
+                {"label": "LG Core", "value": "CORE"},
+                {"label": "LG Studio", "value": "STUDIO"},
+                {"label": "LG Signature", "value": "SIGNATURE"},
+            ],
+        },
         {"id": "filterControlsRow", "component": "Row", "align": "center", "children": ["budgetSlider", "energyCheck", "adaCheck", "applyFilterBtn"]},
-        {"id": "budgetSlider", "component": "Slider", "label": "Max Unit Price (USD): ", "min": 600, "max": 5000, "steps": 22, "value": {"@path": "/filters/maxBudget"}},
+        {"id": "budgetSlider", "component": "Slider", "label": "Max Unit Price (USD): ", "min": 600, "max": 8000, "steps": 37, "value": {"@path": "/filters/maxBudget"}},
         {"id": "energyCheck", "component": "CheckBox", "label": "ENERGY STAR", "value": {"@path": "/filters/energyStarOnly"}},
         {"id": "adaCheck", "component": "CheckBox", "label": "ADA Compliant", "value": {"@path": "/filters/adaOnly"}},
         {
@@ -3286,6 +3339,7 @@ def build_discovery_surface(
                     "name": "apply_filters",
                     "context": {
                         "categories": {"@path": "/filters/categories"},
+                        "brandTiers": {"@path": "/filters/brandTiers"},
                         "maxBudget": {"@path": "/filters/maxBudget"},
                         "energyStarOnly": {"@path": "/filters/energyStarOnly"},
                         "adaOnly": {"@path": "/filters/adaOnly"},
@@ -7182,7 +7236,10 @@ async def call_decision_systemone(
         {
             "catalog_scope": {
                 "supported_categories": ["Refrigeration", "Cooking", "Washers & Dryers", "Dishwashers"],
-                "competitor_brands": ["GE", "GE Profile", "Samsung", "Bosch", "Whirlpool", "Frigidaire", "KitchenAid"],
+                "competitor_brands": [
+                    "GE", "GE Profile", "Samsung", "Bosch", "Whirlpool", "Frigidaire", "KitchenAid",
+                    "Thermador", "Miele", "Monogram", "JennAir", "Sub-Zero", "Wolf", "Viking",
+                ],
                 "unsupported": ["TVs", "Displays", "HVAC/Air Conditioners", "Vacuums", "Laptops", "Small Countertop Blenders/Coffee"],
                 "active_counts_by_category": facets.get("by_category") or {},
             },
@@ -7321,7 +7378,13 @@ _SLOT_EXTRACTOR_SCHEMA = {
         "fuel_type": {"type": ["string", "null"], "enum": ["induction", "electric", "gas", "dual fuel", None]},
         "venting_type": {"type": ["string", "null"], "enum": ["ventless", "vented", None]},
         "max_noise_dba": {"type": ["number", "null"]},
-        "competitor_brand": {"type": ["string", "null"], "enum": ["GE", "GE Profile", "Samsung", "Bosch", "Whirlpool", "Frigidaire", "KitchenAid", None]},
+        "competitor_brand": {
+            "type": ["string", "null"],
+            "enum": [
+                "GE", "GE Profile", "Samsung", "Bosch", "Whirlpool", "Frigidaire", "KitchenAid",
+                "Thermador", "Miele", "Monogram", "JennAir", "Sub-Zero", "Wolf", "Viking", None,
+            ],
+        },
         "units": {"type": ["integer", "null"]},
         "reference_index": {"type": ["integer", "null"]},
         "bundle_mode": {"type": ["string", "null"], "enum": ["single", "suite_bom", "rfp_ve", "elevation", "pareto", None]},
@@ -8787,6 +8850,8 @@ def _merge_session_slots(
         "categories": list(prior.get("categories") or []),
         "competitor_sku": extracted.get("competitor_sku") or "",
         "competitor_brand": extracted.get("competitor_brand") or prior.get("competitor_brand") or "",
+        "uncached_luxury_brand": extracted.get("uncached_luxury_brand") or "",
+        "brand_tiers": list(extracted.get("brand_tiers") or (prior.get("brand_tiers") if not reset_slots else []) or []),
         "lg_sku": extracted.get("lg_sku") or "",
         "lg_skus": list(extracted.get("lg_skus") or []),
         "max_price_usd": prior.get("max_price_usd"),
@@ -8911,6 +8976,7 @@ def _merge_session_slots(
         "venting_type": merged["venting_type"],
         "max_noise_dba": merged["max_noise_dba"],
         "competitor_brand": merged["competitor_brand"],
+        "brand_tiers": merged["brand_tiers"],
         "project_type": merged["project_type"],
     }
     return merged
@@ -9692,8 +9758,15 @@ def _execute_action_fast_path(
 
     if act_name == "apply_filters":
         cats = ctx.get("categories") if isinstance(ctx.get("categories"), list) else []
+        raw_tiers = ctx.get("brandTiers") if isinstance(ctx.get("brandTiers"), list) else []
+        brand_tiers = [
+            str(t).strip().upper()
+            for t in raw_tiers
+            if str(t).strip().upper() in ("CORE", "STUDIO", "SIGNATURE")
+        ]
         criteria = {
             "categories": [c for c in cats if c in ALLOWED_CATEGORIES],
+            "brand_tiers": brand_tiers,
             "max_price_usd": ctx.get("maxBudget"),
             "energy_star": bool(ctx.get("energyStarOnly")),
             "ada_compliant": bool(ctx.get("adaOnly")),
@@ -9701,6 +9774,8 @@ def _execute_action_fast_path(
         items, data_source = repo.search_lg_products(criteria, limit=5)
         session_state["stage"] = "discover"
         session_state["candidateSkus"] = [p["sku"] for p in items]
+        if isinstance(session_state.get("activeSlots"), dict):
+            session_state["activeSlots"]["brand_tiers"] = brand_tiers
         _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
         return {
             "session_id": session_id,
@@ -9709,6 +9784,29 @@ def _execute_action_fast_path(
             "fast_path": True,
             "reply": f"Narrowed LG catalog to {len(items)} matching models.",
             "a2ui_messages": build_discovery_surface(items, criteria),
+        }
+
+    if act_name == "submit_bsr_request":
+        req_type = _clean_str(ctx.get("requestType") or "SPA").upper()
+        if req_type not in ("SPA", "EOL", "TECH", "COI", "DISP"):
+            req_type = "SPA"
+        skus = session_state.get("candidateSkus") or ["LRFLC2716S"]
+        items = [p for s in skus[:4] if (p := repo.get_lg_by_sku(s)) is not None]
+        if not items:
+            items, _ = repo.search_lg_products({"brand_tiers": ["STUDIO", "SIGNATURE", "CORE"]}, limit=4)
+        ws_ctx = session_state.get("workspaceContext") if isinstance(session_state.get("workspaceContext"), dict) else {}
+        summary = _clean_str(ctx.get("summary")) or f"{req_type} Sales Rep review request"
+        msgs = build_bsr_collab_composer_surface(items, workspace_context=ws_ctx, user_message=summary)
+        session_state["stage"] = "discover"
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Sales Rep Collaboration",
+            "data_source": "LG Commercial Partner Desk",
+            "fast_path": True,
+            "reply": f"Prepared [UC7-{req_type}] review request ({summary}). Open Sales Rep Requests to submit to Salesforce.",
+            "a2ui_messages": msgs,
         }
 
     if act_name in ("inspect_product", "switch_color"):
@@ -9968,6 +10066,54 @@ async def _prepare_nl_context(
     if criteria.get("rfp_hint") and not multi_comp_targets and criteria.get("competitor_brand"):
         multi_comp_targets = [{"kind": "brand", "sku": "", "brand": criteria["competitor_brand"], "category": ""}]
         criteria["multi_competitor_targets"] = multi_comp_targets
+
+    if criteria.get("competitor_brand") in _LUXURY_COMPETITOR_BRANDS and not criteria.get("brand_tiers"):
+        criteria["brand_tiers"] = ["STUDIO", "SIGNATURE", "CORE"]
+        if isinstance(session_state.get("activeSlots"), dict):
+            session_state["activeSlots"]["brand_tiers"] = list(criteria["brand_tiers"])
+
+    if criteria.get("uncached_luxury_brand"):
+        uncached_label = criteria["uncached_luxury_brand"]
+        lux_items, lux_source = repo.search_lg_products(
+            {"categories": criteria.get("categories") or [], "brand_tiers": ["STUDIO", "SIGNATURE"]},
+            limit=4,
+        )
+        if not lux_items:
+            lux_items, lux_source = repo.search_lg_products({"brand_tiers": ["CORE"]}, limit=4)
+        diag = {
+            "items": lux_items,
+            "source": f"Zero-Hallucination Luxury Guard ({uncached_label})",
+            "exact_count": len(lux_items),
+            "match_quality": "exact",
+            "relaxed_fields": [],
+            "facets": base_facets,
+        }
+        t_sql_done = time.perf_counter()
+        session_state["candidateSkus"] = [p["sku"] for p in lux_items]
+        return {
+            "user_message": user_message,
+            "criteria": criteria,
+            "competitor": None,
+            "uncached_luxury_brand": uncached_label,
+            "fallback_note": "",
+            "data_source": diag["source"],
+            "items": lux_items,
+            "diag": diag,
+            "category_pool": None,
+            "turn_mode": "DISCOVER",
+            "domain_gate": "SPEC_QUOTE",
+            "collab_sub_intent": "",
+            "workspace_context": session_state.get("workspaceContext") or {},
+            "next_axis": "COMPETITOR_CROSSWALK",
+            "blueprint": {"template": "PRODUCT_DISCOVERY", "stage": "discover"},
+            "timings_ms": {
+                "decision_ms": round((t_dec_done - t_start) * 1000, 1),
+                "slot_ms": round((t_slot_done - t_start) * 1000, 1),
+                "sqlite_ms": round((t_sql_done - t_slot_done) * 1000, 1),
+            },
+            "requested_sku_verified": True,
+            "decision_trace": decision_trace,
+        }
 
     rfp_diag: dict[str, Any] | None = None
     if len(multi_comp_targets) >= 2 or (criteria.get("rfp_hint") and multi_comp_targets):
@@ -10314,6 +10460,97 @@ def build_submittal_readiness_surface(
     ]
 
 
+def build_uncached_luxury_surface(
+    brand_label: str,
+    products: list[dict[str, Any]],
+    workspace_context: dict[str, str] | None = None,
+    user_message: str = "",
+    surface_id: str = DEFAULT_SURFACE_ID,
+) -> list[dict[str, Any]]:
+    """Zero-Hallucination guidance surface when SKS or an uncached luxury brand is requested (0 runtime API calls)."""
+    top = products[:3]
+    root_children = ["luxHdr", "luxNotice"]
+    prod_blocks: list[dict[str, Any]] = []
+    for idx, p in enumerate(top):
+        pid = f"luxProdCard{idx}"
+        root_children.append(pid)
+        prod_blocks.append(
+            _build_product_card_component(
+                p,
+                pid,
+                extra_note="0% Automatic Discount — Requires LG Sales Rep SPA Approval",
+            )
+        )
+    root_children.append("luxSpaBtn")
+
+    proj_id = _clean_str((workspace_context or {}).get("active_project_id")) or "ACTIVE-PROJECT"
+    components: list[dict[str, Any]] = [
+        {"id": "root", "component": "Column", "children": root_children},
+        {
+            "id": "luxHdr",
+            "component": "SectionHeader",
+            "eyebrow": f"LUXURY CROSSWALK ADVISORY · {brand_label.upper()}",
+            "title": f"{brand_label} Direct Specification Crosswalk Requires LG Sales Rep Verification",
+            "subtitle": (
+                f"To protect spec accuracy (Zero-Hallucination), third-party catalog pricing and cutout data for {brand_label} "
+                "are not fabricated at runtime. Grounded LG Studio & LG Signature alternatives are shown below."
+            ),
+            "badge": "0% Auto-Discount · SPA Required",
+            "badgeTone": "amber",
+        },
+        {
+            "id": "luxNotice",
+            "component": "ComplianceCallout",
+            "tone": "warning",
+            "title": f"Why {brand_label} Specs Are Routed to Your LG Sales Rep",
+            "message": (
+                f"Verified {brand_label} reference records are outside our pre-cached catalog, and luxury "
+                "LG Studio / LG Signature lines require project-level Special Pricing Authorization ([UC7-SPA]) "
+                "before quotation lock."
+            ),
+        },
+        *prod_blocks,
+        {
+            "id": "luxSpaBtn",
+            "component": "Button",
+            "variant": "primary",
+            "child": "luxSpaBtnTxt",
+            "action": {
+                "event": {
+                    "name": "submit_bsr_request",
+                    "context": {
+                        "requestType": "SPA",
+                        "projectId": proj_id,
+                        "summary": f"Luxury crosswalk & SPA quote for {brand_label}: {(user_message or '')[:80]}",
+                    },
+                }
+            },
+        },
+        {
+            "id": "luxSpaBtnTxt",
+            "component": "Text",
+            "text": f"Request [UC7-SPA] Luxury Quote for {brand_label}",
+            "variant": "body",
+        },
+    ]
+    return [
+        {"version": "1.0", "createSurface": {"surfaceId": surface_id, "catalogId": LG_B2B_CATALOG_ID, "sendDataModel": True}},
+        {
+            "version": "1.0",
+            "updateDataModel": {
+                "surfaceId": surface_id,
+                "path": "/",
+                "value": {
+                    "stage": "discover",
+                    "uncachedLuxuryBrand": brand_label,
+                    "products": [{"sku": p.get("sku"), "name": p.get("name")} for p in top],
+                },
+            },
+        },
+        {"version": "1.0", "updateComponents": {"surfaceId": surface_id, "components": components}},
+    ]
+
+
 def build_bsr_collab_composer_surface(
     products: list[dict[str, Any]],
     workspace_context: dict[str, str] | None = None,
@@ -10449,6 +10686,34 @@ def _finalize_nl_turn(
     decision_trace = nl_ctx.get("decision_trace")
     clarifying_question = nl_ctx.get("clarifying_question") or ""
     user_message = nl_ctx["user_message"]
+
+    if nl_ctx.get("uncached_luxury_brand"):
+        brand_lbl = nl_ctx["uncached_luxury_brand"]
+        ws_ctx = nl_ctx.get("workspace_context") or {}
+        reply_txt = (
+            f"Verified third-party specs for {brand_lbl} are not cached in our catalog (Zero Runtime API calls). "
+            f"Showing grounded LG Studio / LG Signature options with a 1-click [UC7-SPA] request to your LG Sales Rep."
+        )
+        msgs = build_uncached_luxury_surface(
+            brand_lbl,
+            items,
+            workspace_context=ws_ctx,
+            user_message=user_message,
+        )
+        session_state["stage"] = "discover"
+        _record_history(session_state, user_message, "discover", reply_txt)
+        _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)
+        return {
+            "session_id": session_id,
+            "stage": "discover",
+            "surfaceType": "Luxury SPA Guidance",
+            "uncachedLuxuryBrand": brand_lbl,
+            "data_source": "LG Luxury Catalog + Sales Rep SPA Guard",
+            "fast_path": True,
+            "decision_trace": decision_trace,
+            "reply": reply_txt,
+            "a2ui_messages": msgs,
+        }
 
     if nl_ctx.get("domain_gate") == "COLLAB_REQUEST":
         sub_intent = nl_ctx.get("collab_sub_intent") or "bsr_request"
@@ -10770,6 +11035,8 @@ def _load_or_init_session(req: Uc7TurnRequest, sqlite_path: str) -> tuple[str, d
 
 def _is_deterministic_turn(nl_ctx: dict[str, Any]) -> bool:
     """Return True when the turn belongs to a deterministic workflow surface (skipping gpt-6-luna)."""
+    if nl_ctx.get("uncached_luxury_brand"):
+        return True
     if nl_ctx.get("domain_gate") == "COLLAB_REQUEST":
         return True
     if nl_ctx.get("turn_mode") in ("OUT_OF_SCOPE", "AMBIGUOUS", "RELAXED_TRADEOFF"):
