@@ -18,7 +18,7 @@
 
 | 계층 | 담당 주체 / 저장소 | 다루는 데이터와 기능 | 외부 ERP 협의 여부 |
 |---|---|---|---|
-| **Layer A: 확보된 실데이터 (Self-Service)** | OCI 불변 `skulytics.db` + 도메인 규칙 | LG `332`건 / 타사 `195`건 스펙·기준가·설치간극(`clearance_text`)·문서(`documents_json`)·인증(`certifications_json`)·2026 리베이트, 3단계 배송/설치 티어(`drop_ship`/`standard`/`white_glove`), 필수 부자재 체크리스트, MEP/법규 자문 KB | **불필요 (즉시 가동)** |
+| **Layer A: 확보된 실데이터 (Self-Service)** | OCI 불변 `skulytics.db` + 도메인 규칙 | LG `444`건(`APPLIANCE` `382` + OEM `ACCESSORY` `62`, `CORE` `397`/`STUDIO` `18`/`SIGNATURE` `29`) / 타사 `781`건(14개 브랜드, 럭셔리 7종 포함) 스펙·기준가·설치간극(`clearance_text`)·문서(`documents_json`)·인증(`certifications_json`)·2026 리베이트, 3단계 배송/설치 티어(`drop_ship`/`standard`/`white_glove`), 필수 부자재 체크리스트, MEP/법규 자문 KB (`cumulative_api_hits_tracked: 1,690`) | **불필요 (즉시 가동)** |
 | **Layer B: 영업사원 확정 원장 (BSR Interaction)** | **Salesforce Sales Cloud** (`Account`, `Opportunity`, `[UC7-*]` 표준 `Task`) ↔ OCI `partner_ops.db` | 파트너 법인 매핑, 영속 프로젝트(Jobsite), 불변 견적 리비전(`quote_revision_id`), **BSR 확정 단가(SPA)·Price Lock 만료일·확인 납기/리드타임·EOL 대체 SKU 확정·기술/COI/전시/Punch-List 공식 회신** | **최소 (기존 Salesforce Org 내 완결)** |
 | **Layer C: 현 단계 의도적 제외 (Drop-in Slot)** | 향후 LG NA ERP / SAP / WMS / DocuSign | 실시간 RDC 재고 원장, 여신 자동 차감, SAP 인보이스·크레딧 메모 원장, 법적 전자서명 원장 | **현 단계 제외** *(추후 BSR 수동 확정 필드를 API로 점진 대체)* |
 
@@ -126,7 +126,7 @@ Web App에서 검증한 **B2B 파트너 포털 5탭 UI([uc7-partner-shell.mjs](.
 ## 5. Phase 0 백엔드 Strangler 구조, `partner_ops.db` DDL 및 `/uc7/partner/*` API 명세
 
 ### 5.1 Strangler 패키지 분리 (`server/uc7_partner/`)
-기존 [server/uc7_a2ui.py](../server/uc7_a2ui.py)(11,096줄)의 `router` 및 모든 public 심볼은 호환 파사드로 유지해 기존 40개 Pytest를 무중단 통과시키고, 신규 폐쇄형 포털 로직은 아래 패키지로 완전 분리합니다.
+기존 [server/uc7_a2ui.py](../server/uc7_a2ui.py)(11,970줄)의 `router` 및 모든 public 심볼은 호환 파사드로 유지해 기존 `test_uc7_a2ui.py` 및 확장 `test_uc7_partner.py`(합산 **Pytest 58건** / **Node 31건** / **Vitest 1건** / **Apex 12건**)를 무중단 통과시키고, 신규 폐쇄형 포털 로직은 아래 패키지로 완전 분리합니다.
 
 ```text
 server/
@@ -316,7 +316,7 @@ sequenceDiagram
 | **Track 1 — Phase 1** | Web App 검증 샌드박스 완성 | `hostMode: "web"` 콤팩트 2단 헤더(`<= 80px`), 영속 프로젝트/리비전, Tier 1→2 승격 서버 재그라운딩, 부자재(`$0/TBD`)·배송등급 견적, EOL 폭 이하 대체 추천, `SubmittalReadinessBoard` + `BsrCollabRequestComposer`(A2UI 2종 상한), 유통사 이중 내보내기, Web 단독 Demo Rep Simulator (`TECH`/`COI`/`DISP` 비가격 가드 포함)<br>**게이트**: `pytest` + `node --test` 전체 통과 |
 | **Track 2 — Phase 2** | Salesforce App 리패키징 & Sales Cloud 양방향 통신 | `uc7-partner-shell.mjs`(`rootEl` + `destroy()` + `hostMode: "salesforce"` + Polling 제거) Zero-Fork 동기화, `Uc7A2uiProxyRest.cls` 파트너 포털 프록시·`POST /partner/requests`(Callout-before-DML Opp/Task 생성 + `Uc7PartnerLinkQueueable`)·`GET /partner/requests`(Sales Cloud Return Path 병합)<br>**게이트**: `Uc7A2uiProxyRestTest.cls` + Vitest + `asset3-dev` Org 배포 및 E2E 왕복 검증 통과 |
 | **HS B2B — Wave A (0-Hit)** | 기보유 실데이터 자산·3대 버그 수정 & Vendor-Agnostic 어댑터 | `CatalogDomainAdapter` 신설, 3대 버그 수정(ADA +15 복구·인증 화이트리스트 정제·`recommended_packages` 키 일치), `skulytics.db` 0-hit 마이그레이션, `recommended_packages`·`type_relation`·`color_relation` BOM 인라인 스왑(Draft 즉시 갱신 / 동결 `Rev N+1` 분기) + A2UI Action Fast-Path, Submittal 2.0 3상태(`Verified`/`N/A`/`Missing`) + `baba_required` 영속 토글, 실측 물류 합계 & `[UC7-COI]` 자동 첨부, 보증/2026 리베이트 요약, `scripts/deploy-uc7-oci.ps1`<br>**게이트**: Pytest + Node + Vitest + Apex 테스트 + OCI `--migrate-local-only` + `asset3-dev` `PATCH` 실측 검증 통과 |
-| **HS B2B — Wave B (Target Cache)** | 콘솔 실잔여 쿼터 확인 후 오프라인 타겟 캐싱 & 프리미엄·부자재·EOL 확장 | 실측 LG OEM 부자재(`item_role='ACCESSORY'`, 0% 자동 할인 / 누락 시 `$0/TBD` 폴백) + 2-Hop `replaced_sku` EOL 승계(상한 40 SKU, 6 엔드포인트) + `LG Studio`/`LG Signature`(`brand_tier` 격리, Good/Better/Best 업그레이드, 0% 자동 할인, 럭셔리 경쟁사/SKS Zero-Hallucination 가드레일), `pricing_breakdown_json` 3분할 스냅샷 & 유통사 원가 0% 할인 제로 리키지<br>**예상 히트**: `~136~206 hits` (런타임 API 0회 유지) |
+| **HS B2B — Wave B / B+ (Target Cache & Stage 1–2 보강)** | 오프라인 타겟 캐싱 + Stage 0(0-Hit 버그 3건 수정) → Stage 1(15 hits 탐침) → Stage 2(115 hits 타겟 보강) | 실측 LG OEM 부자재(`62`건 `ACCESSORY`, 0% 자동 할인 / 누락 시 `$0/TBD` 폴백) + `replaced_sku` 딕셔너리 정규화(20건)로 `OFFICIAL_SUCCESSOR` 1순위 승계 활성화 + `LG Studio`(`18`)/`LG Signature`(`29`) (`brand_tier` 격리, 동일 `subcategory` 강제 Good/Better/Best 업그레이드, 럭셔리 RFP VE `STUDIO`/`SIGNATURE` 매칭 & `0% Auto / Sales Rep SPA` 적용, SKS·Bosch Benchmark Zero-Hallucination 가드레일)<br>**실측 결과**: Wave B `520 hits` + Stage 1–2 `130 hits` (`15`+`115 <= 500` 캡, `cumulative_api_hits_tracked: 1,690`), `lg_products=444` / `competitor_refs=781`, **Pytest 58 · Node 31 · Vitest 1 · Apex 12 PASS** (런타임 API 0회 유지) |
 
 ---
 
@@ -354,21 +354,20 @@ sequenceDiagram
   - 추측성 트럭 적재율(`%`)을 계산하지 않고 실측 물리 합계(총 중량 lbs, 총 체적 ft³, 체적중량, 박스 수, 최대 통과 치수 `W×H×D`, `Coverage X/Y appliance SKUs` + 미확보 SKU 목록)만 계산합니다(`$0/TBD` 부자재 분모 제외).
   - `[UC7-COI]` 요청 제출 시 `buyer_payload.logistics_summary` 및 Salesforce `Task.Description`에 3~4줄 물류 요약 블록을 자동 첨부하며, **보증(94%) 및 2026 ThinQ 연장보증 리베이트(233 SKU) 요약은 `[UC7-COI]` 본문에 섞지 않고 Projects & BOM·Proposal·Submittal Binder에만 Read-time으로 표시**합니다.
 
-### 8.4 Wave B 상세 명세 (콘솔 쿼터 확인 후 오프라인 타겟 캐싱 · 예상 `~136~206 hits`)
-1. **오프라인 타겟 캐싱 예산 (`~136~206 hits`, `product-reviews` 제외)**:
-   - 실측 LG OEM 부자재(~65 SKUs, 7배치 × 6 엔드포인트 `product+price+specs+status+documents+assets`): **~42 hits**
-   - 단종 70건 1-Hop 백필(`product+status` → `replaced_sku`/`discontinued_at`): **~14 hits**
-   - 후속 `replaced_sku` 2-Hop 보충(미적재 Active `APPLIANCE` 한정, **하드 캡 최대 40 SKUs** × 6 엔드포인트, 재귀 금지): **최대 24 hits**
-   - `LG Studio`(116건) · `LG Signature`(54건) 선별 적재: `/product` 페이지 조회 시 응답 내 `status` 필드 유무를 먼저 확인해 이미 판정 가능할 경우 불필요한 `/status` 중복 호출을 제거하고, 4대 핵심 카테고리 `Active` 완제품만 6 엔드포인트(`documents`+`assets` 포함)로 적재(공기청정기 등 비지원·Discontinued 제외, `WDP5K`/`WD205CK` 등은 `item_role='ACCESSORY'`): **~56~126 hits**
-   - **원천 쿼리 전수 감사**: Wave B 적재 전 [server/uc7_a2ui.py](../server/uc7_a2ui.py) 및 [scripts/sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) 내 모든 `brand_name='LG'` 하드코딩 필터/판별 로직을 `_LG_BRAND_NAMES` (`LG`, `LG Studio`, `LG Signature`) + `brand_tier` 기반으로 통일합니다.
+### 8.4 Wave B / B+ 및 Stage 0–2 전략적 보강 실측 베이스라인 (누적 `1,690 hits`)
+1. **오프라인 타겟 캐싱 & Stage 1–2 전략적 보강 (`product-reviews` 제외, 런타임 API 0회 유지)**:
+   - **Wave B+ 초기 적재 (`520 hits <= 1,000` 캡)**: LG OEM 부자재(`62` SKUs, `item_role='ACCESSORY'`), 단종 1-Hop 백필, `LG Studio`(`18`건) · `LG Signature`(`29`건) 선별 적재, 럭셔리 경쟁사 크로스워크 적재 (`cumulative_api_hits_tracked: 1,560`, `435 LG / 572 Competitor`).
+   - **Stage 0 (0-Hit 버그 3건 선행 수정)**: ① [sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) `_extract_replaced_sku` 도입 및 OCI `successor_sku` 딕셔너리 문자열 20건 0-Hit 정규화, ② [uc7_a2ui.py](../server/uc7_a2ui.py) `resolve_rfp_lines` 럭셔리 티어(`STUDIO`/`SIGNATURE`) 우선 매칭 + `get_competitor_by_brand` 대표 가전 우선 정렬(드로어/`NULL` MSRP 후순위) + `_build_rfp_ve_component` `0% Auto / Sales Rep SPA` 일괄 적용, ③ [catalog_adapter.py](../server/uc7_partner/catalog_adapter.py) `compute_tier_upgrade_preview`의 동일 `subcategory` 일치 강제(Cooktop→Range 오매칭 차단).
+   - **Stage 1 탐침 (`15 hits`) → Stage 2 타겟 보강 (`115 hits`, `--wave-b2-sync`, 합산 `130 hits <= 500` 캡)**: `status=Active` 서버 필터·청크 배치 누적 적재를 통해 미적재 LG 빌트인/컴팩트 `+9`건, 프리미엄 `STUDIO`/`SIGNATURE` 제원 보강 `21`건, 럭셔리 주력 가전 `+209`건을 추가해 **총 `lg_products=444`(`397 CORE / 18 STUDIO / 29 SIGNATURE`, `382 APPLIANCE / 62 ACCESSORY`) · `competitor_refs=781`(14개 브랜드) · `cumulative_api_hits_tracked: 1,690`** 베이스라인을 달성했습니다.
+   - **원천 쿼리 전수 정합화**: [server/uc7_a2ui.py](../server/uc7_a2ui.py), [server/uc7_partner/](../server/uc7_partner/), [scripts/sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) 내 `brand_name='LG'` 필터/판별 로직을 `_LG_BRAND_NAMES` (`LG`, `LG Studio`, `LG Signature`) + `brand_tier` 기반으로 통일했습니다.
 2. **2계층 부자재 & 3분할 가격 엔진 (`pricing_breakdown_json`)**:
    - `pricing_provider.py`는 ① `core_appliances_subtotal_usd`(파트너 참고 할인밴드 적용), ② `premium_appliances_subtotal_usd`(`STUDIO`/`SIGNATURE` 0% 자동 할인 · Sales Rep SPA 확인), ③ `oem_accessories_subtotal_usd`(`item_role='ACCESSORY'` Opt-in 정가 0% 자동 할인) 3분할 소계를 계산하고 동결 시 `pricing_breakdown_json`에 불변 저장합니다.
    - 단가가 `0`/누락인 OEM 부자재는 무료(`$0.00`)로 합산하지 않고 Layer 2(`$0 / TBD — Sales Rep Quote Verification Required`)로 자동 폴백합니다.
    - **유통사 제안서 제로 리키지**: `Client Proposal View` 생성 시 3분할 소계 전체에서 LG 매입원가 및 `0%` 자동 할인 문구·내부 배지를 완전히 제거하고 마크업 적용 판매가만 출력합니다(회귀 테스트 필수).
 3. **Good / Better / Best 업그레이드 매칭 & 럭셔리 경쟁사 가드레일**:
    - 기본 검색·FTS5·VE·Suite BOM은 `item_role='APPLIANCE'` 및 `brand_tier='CORE'` 격리를 기본 유지합니다.
-   - Good(`CORE`) → Better(`STUDIO`) → Best(`SIGNATURE`) 업그레이드 매칭 규칙: **동일 `category`, 동일 `fuel_type`, 동일 `venting_type`, 동일 `installation_depth`(Counter/Standard), `candidate.width_in <= target.width_in`, 기존 ADA 요구(`ada_compliant == 1`) 보존** 조건 하에서 **폭 차이 최소 → 최저 MSRP 순**으로 선택합니다. 대응 Active 모델이 없는 슬롯은 컷아웃 초과 치환 없이 `"No LG Signature equivalent — Kept best available tier"`를 표기합니다.
-   - `SKS(Signature Kitchen Suite)` 및 미보유 럭셔리 경쟁사(`Sub-Zero`·`Thermador`·`Miele`·`Wolf` 등) 요청 시 런타임 API 호출 없이(0회) 기존 17종 A2UI 컴포넌트 범위에서 Zero-Hallucination 안내 카드와 `[UC7-SPA]` 원클릭 전환을 제공합니다.
+   - Good(`CORE`) → Better(`STUDIO`) → Best(`SIGNATURE`) 업그레이드 매칭 규칙: **동일 `category`, 호환 `subcategory` 일치(Cooktop↔Cooktop / Range↔Range), 동일 `fuel_type`, 동일 `venting_type`, 동일 `installation_depth`(Counter/Standard), `candidate.width_in <= target.width_in`, 기존 ADA 요구(`ada_compliant == 1`) 보존** 조건 하에서 **폭 차이 최소 → 최저 MSRP 순**으로 선택합니다. 대응 Active 모델이 없는 슬롯은 컷아웃 초과 치환 없이 `"No LG Signature equivalent — Kept best available tier"`를 표기합니다.
+   - `competitor_refs`에 7개 럭셔리 경쟁사(`Thermador`·`Miele`·`Wolf`·`Sub-Zero`·`JennAir`·`Monogram`·`Viking`)가 확보되어 있으며, **미보유 럭셔리 브랜드(`SKS(Signature Kitchen Suite)` · `Bosch Benchmark`)** 요청 시에만 런타임 API 호출 없이(0회) 기존 17종 A2UI 컴포넌트 범위에서 Zero-Hallucination 안내 카드와 `[UC7-SPA]` 원클릭 전환을 제공합니다.
 4. **EOL 2-Hop 승계**: 1순위 `Official LG Successor`(`replaced_sku`, 폭 초과·ADA 불일치 시 `Verify Cutout / Spec Delta` 경고 병기) / 2순위 `Spec-Matched Alternative` 배지 구분, 미적재·연쇄 단종 시 `successor_sku` 코드 안내 + `[UC7-EOL]` 폴백.
 
 ---

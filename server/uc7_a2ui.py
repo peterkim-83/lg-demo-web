@@ -1068,8 +1068,24 @@ class CatalogRepository:
                 if category:
                     clauses.append("category = ?")
                     params.append(category)
+                is_luxury_brand = target_brand in {b.lower() for b in _LUXURY_COMPETITOR_BRANDS}
+                flagship_order = (
+                    "CASE WHEN msrp_usd IS NOT NULL AND msrp_usd > 0 THEN 0 ELSE 1 END ASC, "
+                    "CASE WHEN LOWER(COALESCE(subcategory, '')) IN "
+                    "('ranges', 'refrigerators', 'ovens', 'cooktops', 'dishwashers', 'washers', 'dryers') "
+                    "AND LOWER(COALESCE(detail_category, '') || ' ' || COALESCE(name, '')) NOT LIKE '%drawer%' "
+                    "THEN 0 ELSE 1 END ASC"
+                )
+                if is_luxury_brand:
+                    order_sql = (
+                        f"{flagship_order}, "
+                        "CASE WHEN width_in IS NOT NULL AND width_in BETWEEN 23.0 AND 42.5 THEN 0 ELSE 1 END ASC, "
+                        "COALESCE(msrp_usd, 0) DESC"
+                    )
+                else:
+                    order_sql = f"{flagship_order}, COALESCE(msrp_usd, 99999) ASC"
                 rows = conn.execute(
-                    f"SELECT * FROM competitor_refs WHERE {' AND '.join(clauses)} ORDER BY COALESCE(msrp_usd, 99999) ASC LIMIT ?",
+                    f"SELECT * FROM competitor_refs WHERE {' AND '.join(clauses)} ORDER BY {order_sql} LIMIT ?",
                     (*params, limit),
                 ).fetchall()
                 out: list[dict[str, Any]] = []
@@ -4868,11 +4884,17 @@ def resolve_rfp_lines(
     units: int,
     repo: CatalogRepository,
     ttl_seconds: int = 0,
+    brand_tiers: list[str] | None = None,
 ) -> dict[str, Any]:
     """Match 2+ competitor SKUs or brands from an architect RFP schedule to LG equivalents + VE deltas."""
     qty = max(1, min(500, int(units or 10)))
     resolved_rows: list[dict[str, Any]] = []
     used_cats: set[str] = set()
+    req_premium_tiers = [
+        str(t).strip().upper()
+        for t in (brand_tiers or [])
+        if str(t).strip().upper() in ("STUDIO", "SIGNATURE")
+    ]
 
     for idx, tgt in enumerate(targets[:6]):
         comp_obj: dict[str, Any] | None = None
@@ -4891,7 +4913,7 @@ def resolve_rfp_lines(
             brand_hits = repo.get_competitor_by_brand(
                 tgt["brand"],
                 category=tgt.get("category") or None,
-                limit=4,
+                limit=8,
                 ttl_seconds=ttl_seconds,
             )
             if brand_hits:
@@ -4911,7 +4933,23 @@ def resolve_rfp_lines(
         cat = comp_obj.get("category") if comp_obj.get("category") in ALLOWED_CATEGORIES else ALLOWED_CATEGORIES[idx % len(ALLOWED_CATEGORIES)]
         used_cats.add(cat)
         w_in = _pos_float(comp_obj.get("width_in"))
-        lg_cands, _ = repo.search_lg_products({"categories": [cat], "width_in": w_in}, limit=5)
+        comp_brand = _clean_str(comp_obj.get("brand_name") or tgt.get("brand"))
+        is_lux_row = comp_brand in _LUXURY_COMPETITOR_BRANDS or bool(req_premium_tiers)
+
+        lg_cands: list[dict[str, Any]] = []
+        if is_lux_row:
+            pref_tiers = req_premium_tiers or ["STUDIO", "SIGNATURE"]
+            lg_cands, _ = repo.search_lg_products(
+                {"categories": [cat], "width_in": w_in, "brand_tiers": pref_tiers},
+                limit=5,
+            )
+            if not lg_cands:
+                lg_cands, _ = repo.search_lg_products(
+                    {"categories": [cat], "brand_tiers": pref_tiers},
+                    limit=5,
+                )
+        if not lg_cands:
+            lg_cands, _ = repo.search_lg_products({"categories": [cat], "width_in": w_in}, limit=5)
         if not lg_cands:
             lg_cands, _ = repo.search_lg_products({"categories": [cat]}, limit=5)
         if not lg_cands:
@@ -4928,6 +4966,19 @@ def resolve_rfp_lines(
         })
 
     return {"units": qty, "rows": resolved_rows}
+
+
+def _lg_brand_tier(prod: dict[str, Any]) -> str:
+    """Resolve normalized LG brand tier (CORE / STUDIO / SIGNATURE)."""
+    explicit = _clean_str(prod.get("brand_tier")).upper()
+    if explicit in ("CORE", "STUDIO", "SIGNATURE"):
+        return explicit
+    bname = _clean_str(prod.get("brand_name")).lower()
+    if "signature" in bname:
+        return "SIGNATURE"
+    if "studio" in bname:
+        return "STUDIO"
+    return "CORE"
 
 
 def _build_rfp_ve_component(
@@ -4951,6 +5002,8 @@ def _build_rfp_ve_component(
     comp_comparable_lg_net = 0.0
     has_comp_prices = False
     lg_package_net = 0.0
+    has_premium_rows = False
+    all_premium_rows = True
 
     for row in raw_rows:
         comp = row.get("competitor") or {}
@@ -4964,8 +5017,15 @@ def _build_rfp_ve_component(
         if lg_prod is None:
             continue
         matched_lg_products.append(lg_prod)
+        lg_tier = _lg_brand_tier(lg_prod)
+        is_premium = lg_tier in ("STUDIO", "SIGNATURE")
+        if is_premium:
+            has_premium_rows = True
+        else:
+            all_premium_rows = False
+        row_disc_rate = 0.0 if is_premium else disc_rate
         lg_list = _effective_price(lg_prod)
-        lg_net = round(lg_list * (1.0 - disc_rate), 2)
+        lg_net = round(lg_list * (1.0 - row_disc_rate), 2)
         lg_package_net += lg_net * qty
 
         comp_price = _pos_float(comp.get("msrp_usd") or comp.get("map_usd") or comp.get("retail_low_usd"))
@@ -4978,6 +5038,9 @@ def _build_rfp_ve_component(
 
         delta = _compute_competitor_delta(lg_prod, comp) or {}
         verdicts: list[dict[str, str]] = []
+        if is_premium:
+            tier_label = "LG Studio" if lg_tier == "STUDIO" else "LG Signature"
+            verdicts.append({"text": f"{tier_label} · 0% Auto / Sales Rep SPA", "tone": "warning"})
         w_diff = delta.get("width_diff_in")
         if w_diff is not None and abs(float(w_diff)) <= 0.75:
             verdicts.append({"text": f'Drop-In Fit ({float(w_diff):+g}")', "tone": "emerald"})
@@ -5019,10 +5082,11 @@ def _build_rfp_ve_component(
                 or alt_prods_map.get(str(asku).upper())
             )
             if ap is not None:
+                ap_disc = 0.0 if _lg_brand_tier(ap) in ("STUDIO", "SIGNATURE") else disc_rate
                 alt_items.append({
                     "sku": ap["sku"],
                     "label": ap["sku"],
-                    "netPriceUsd": round(_effective_price(ap) * (1.0 - disc_rate), 2),
+                    "netPriceUsd": round(_effective_price(ap) * (1.0 - ap_disc), 2),
                 })
 
         ui_rows.append({
@@ -5051,13 +5115,21 @@ def _build_rfp_ve_component(
             "alternatives": alt_items,
         })
 
+    if not ui_rows:
+        all_premium_rows = False
     capex_delta = round(comp_baseline_total - comp_comparable_lg_net, 2) if has_comp_prices else None
+    if has_premium_rows and all_premium_rows:
+        board_badge = "0% Auto · Sales Rep SPA"
+    elif has_premium_rows:
+        board_badge = f"{eff_disc_pct}% Core / 0% Premium SPA"
+    else:
+        board_badge = f"{eff_disc_pct}% Package Tier"
     comp = {
         "id": comp_id,
         "component": "RfpSubstitutionBoard",
         "title": f"Multi-Brand RFP -> LG Package Value Engineering ({len(ui_rows)} Lines × {qty} Units)",
         "subtitle": "Symmetrical cutout, acoustic, and net USD substitution against original architect spec.",
-        "badge": f"{eff_disc_pct}% Package Tier",
+        "badge": board_badge,
         "projectUnits": qty,
         "rows": ui_rows,
         "totals": {
@@ -5066,8 +5138,8 @@ def _build_rfp_ve_component(
             "competitorBaselineUsd": round(comp_baseline_total, 2) if has_comp_prices else None,
             "lgPackageNetUsd": round(lg_package_net, 2),
             "totalCapexDeltaUsd": capex_delta,
-            "discountRatePct": base_tier_pct,
-            "suiteBonusPct": suite_bonus_pct,
+            "discountRatePct": 0 if all_premium_rows else base_tier_pct,
+            "suiteBonusPct": 0 if all_premium_rows else suite_bonus_pct,
             "warrantyConsolidationNote": f"Consolidates {len({r['competitor']['brand'] for r in ui_rows})} external brands under 1 LG Commercial 2026 ThinQ warranty.",
         },
         "actions": [
@@ -9632,7 +9704,12 @@ def _execute_action_fast_path(
         rfp = session_state.get("activeRfp")
         if not isinstance(rfp, dict) or not rfp.get("rows"):
             targets = _extract_multi_competitor_targets("GE GNE27JYMFS Bosch SHV9PCM3N KitchenAid KFED500EBS Whirlpool WFW6605MC", repo=repo)
-            rfp = resolve_rfp_lines(targets, units=int(session_state.get("units") or 40), repo=repo)
+            rfp = resolve_rfp_lines(
+                targets,
+                units=int(session_state.get("units") or 40),
+                repo=repo,
+                brand_tiers=(session_state.get("activeSlots") or {}).get("brand_tiers"),
+            )
         if act_name == "update_rfp_units" and ctx.get("units") is not None:
             rfp["units"] = max(1, min(500, int(ctx["units"])))
         elif act_name == "swap_rfp_row":
@@ -10117,7 +10194,13 @@ async def _prepare_nl_context(
 
     rfp_diag: dict[str, Any] | None = None
     if len(multi_comp_targets) >= 2 or (criteria.get("rfp_hint") and multi_comp_targets):
-        rfp_state = resolve_rfp_lines(multi_comp_targets, criteria.get("units", 40), repo, ttl_seconds=ttl_seconds)
+        rfp_state = resolve_rfp_lines(
+            multi_comp_targets,
+            criteria.get("units", 40),
+            repo,
+            ttl_seconds=ttl_seconds,
+            brand_tiers=criteria.get("brand_tiers"),
+        )
         if rfp_state.get("rows"):
             session_state["activeRfp"] = rfp_state
             rfp_lg_items = [r["lgProduct"] for r in rfp_state["rows"] if isinstance(r.get("lgProduct"), dict)]

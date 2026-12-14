@@ -3450,3 +3450,70 @@ def test_wave_b_tier_isolation_luxury_crosswalk_and_uncached_sks_zero_api_guard(
     assert len(uc7.LG_CUSTOM_COMPONENT_NAMES) == 17
     assert len(uc7.ALL_COMPONENT_NAMES) == 35
 
+
+def test_luxury_rfp_ve_flagship_sorting_tier_matching_and_spa_discount(tmp_path):
+    uc7 = _load_uc7_module()
+    sync_mod = _load_sync_module()
+    db_path = tmp_path / "skulytics.db"
+    sync_mod.seed_builtin_db(db_path)
+
+    conn = sqlite3.connect(str(db_path))
+    # Luxury competitor entries: a cheap warming drawer + unpriced oven + priced flagship double wall oven / fridge
+    conn.execute(
+        "INSERT OR REPLACE INTO competitor_refs (sku, brand_name, name, category, subcategory, detail_category, width_in, msrp_usd, synced_at) "
+        "VALUES ('WD30WC', 'Thermador', '30 in. Warming Drawer', 'Cooking', 'Warming Drawers', 'Warming Drawers', 30.0, 1299.0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO competitor_refs (sku, brand_name, name, category, subcategory, detail_category, width_in, msrp_usd, synced_at) "
+        "VALUES ('POD302LW', 'Thermador', 'Thermador Professional 30 in. Double Wall Oven', 'Cooking', 'Ovens', 'Double Wall Ovens', 29.75, 11399.0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO competitor_refs (sku, brand_name, name, category, subcategory, detail_category, width_in, msrp_usd, synced_at) "
+        "VALUES ('ESW6880', 'Miele', 'Miele 30 in. Gourmet Warming Drawer', 'Cooking', 'Ovens', 'Ovens', 29.5, NULL, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO competitor_refs (sku, brand_name, name, category, subcategory, detail_category, width_in, msrp_usd, synced_at) "
+        "VALUES ('H6580BP', 'Miele', 'Miele 30 in. Convection Single Wall Oven', 'Cooking', 'Ovens', 'Single Wall Ovens', 29.8, 5999.0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO competitor_refs (sku, brand_name, name, category, subcategory, detail_category, width_in, msrp_usd, synced_at) "
+        "VALUES ('DET3650CIIDR', 'Sub-Zero', 'Sub-Zero 36 in. Built-In French Door Refrigerator', 'Refrigeration', 'Refrigerators', 'Built-In Refrigerators', 36.0, 12435.0, '2026-12-14T00:00:00Z')"
+    )
+    # LG STUDIO/SIGNATURE candidates in Cooking + Refrigeration
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, subcategory, width_in, msrp_usd, effective_price_usd, energy_star, ada_compliant, synced_at) "
+        "VALUES ('WSES4728F', 'LG Studio', 'STUDIO', 'APPLIANCE', 'LG Studio Wall Oven', 'Active', 'Cooking', 'Ovens', 29.75, 3599.0, 3599.0, 0, 0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, subcategory, width_in, msrp_usd, effective_price_usd, energy_star, ada_compliant, synced_at) "
+        "VALUES ('LUPXC2386N', 'LG Signature', 'SIGNATURE', 'APPLIANCE', 'LG Signature 36 in. French Door Fridge', 'Active', 'Refrigeration', 'Refrigerators', 35.75, 7499.0, 7499.0, 1, 0, '2026-12-14T00:00:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    repo = uc7.CatalogRepository(db_path)
+    # 1. Luxury flagship sorting puts priced flagship POD302LW ahead of warming drawer, and H6580BP ahead of NULL-MSRP Miele
+    th_hits = repo.get_competitor_by_brand("Thermador", limit=3)
+    assert th_hits[0]["sku"] == "POD302LW"
+    mi_hits = repo.get_competitor_by_brand("Miele", limit=3)
+    assert mi_hits[0]["sku"] == "H6580BP"
+
+    # 2. resolve_rfp_lines matches STUDIO / SIGNATURE instead of locking to CORE
+    rfp_state = uc7.resolve_rfp_lines(
+        [{"kind": "brand", "brand": "Thermador"}, {"kind": "brand", "brand": "Sub-Zero"}],
+        units=40,
+        repo=repo,
+    )
+    matched_tiers = {r["lgProduct"]["brand_tier"] for r in rfp_state["rows"]}
+    assert matched_tiers <= {"STUDIO", "SIGNATURE"}
+    assert len(rfp_state["rows"]) == 2
+
+    # 3. _build_rfp_ve_component enforces 0% auto discount + Sales Rep SPA verdict on STUDIO/SIGNATURE lines
+    board, _ = uc7._build_rfp_ve_component(rfp_state, repo=repo)
+    assert board["badge"] == "0% Auto · Sales Rep SPA"
+    assert board["totals"]["discountRatePct"] == 0
+    for row in board["rows"]:
+        assert row["lgMatch"]["netPriceUsd"] == row["lgMatch"]["listPriceUsd"]
+        assert any("0% Auto / Sales Rep SPA" in v["text"] for v in row["verdicts"])
+
+

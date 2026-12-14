@@ -1034,3 +1034,48 @@ def test_wave_b_3way_pricing_oem_isolation_eol_2hop_and_tier_upgrades(tmp_path, 
     assert eol_chain["successor_fallback"]["recommended_request_type"] == "EOL"
 
 
+def test_stage0_replaced_sku_dict_normalization_and_tier_subcategory_isolation(tmp_path, monkeypatch):
+    uc7_a2ui, _partner_db, _pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)
+    sync_mod = importlib.import_module("scripts.sync_skulytics_sqlite")
+
+    assert sync_mod._extract_replaced_sku({"product_id": 114744, "sku": "WM6500HBA", "status": "ACTIVE"}) == "WM6500HBA"
+    assert sync_mod._extract_replaced_sku("{'PRODUCT_ID': 114744, 'SKU': 'WM6500HBA', 'ALTERNATE_SKU': NONE, 'STATUS': 'ACTIVE'}") == "WM6500HBA"
+    assert sync_mod._extract_replaced_sku("LSIL6336XE") == "LSIL6336XE"
+    assert sync_mod._extract_replaced_sku("") is None
+
+    conn = sqlite3.connect(str(sk_db))
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, subcategory, detail_category, width_in, fuel_type, msrp_usd, effective_price_usd, ada_compliant, discontinued_at, successor_sku, synced_at) "
+        "VALUES ('WM3900HBA', 'LG', 'CORE', 'APPLIANCE', 'LG Front Load Washer', 'Discontinued', 'Washers & Dryers', 'Washers', 'Front Load Washers', 27.0, 'Electric', 1199.0, 1199.0, 0, '11/23/2026 9:00 PM', \"{'PRODUCT_ID': 114744, 'SKU': 'WM6500HBA', 'ALTERNATE_SKU': NONE, 'STATUS': 'ACTIVE'}\", '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, subcategory, detail_category, width_in, fuel_type, msrp_usd, effective_price_usd, ada_compliant, synced_at) "
+        "VALUES ('WM6500HBA', 'LG', 'CORE', 'APPLIANCE', 'LG Mega Front Load Washer', 'Active', 'Washers & Dryers', 'Washers', 'Front Load Washers', 27.0, 'Electric', 1599.0, 1599.0, 0, '2026-12-14T00:00:00Z')"
+    )
+    # 30" Gas Cooktop (CORE) + 30" Gas Range (STUDIO) -> MUST NOT upgrade Cooktop -> Range!
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, subcategory, detail_category, width_in, fuel_type, msrp_usd, effective_price_usd, ada_compliant, synced_at) "
+        "VALUES ('CBGJ3023S', 'LG', 'CORE', 'APPLIANCE', '30 Inch Gas Cooktop', 'Active', 'Cooking', 'Cooktops', 'Gas Cooktops', 30.0, 'Gas', 1149.0, 1149.0, 0, '2026-12-14T00:00:00Z')"
+    )
+    conn.execute(
+        "INSERT OR REPLACE INTO lg_products (sku, brand_name, brand_tier, item_role, name, status, category, subcategory, detail_category, width_in, fuel_type, msrp_usd, effective_price_usd, ada_compliant, synced_at) "
+        "VALUES ('LSGS6338N', 'LG Studio', 'STUDIO', 'APPLIANCE', 'LG Studio 30 Inch Gas Range', 'Active', 'Cooking', 'Ranges', 'Slide-In Ranges', 29.87, 'Gas', 3399.0, 3399.0, 0, '2026-12-14T00:00:00Z')"
+    )
+    conn.commit()
+    conn.close()
+
+    mig = sync_mod.migrate_local_catalog_zero_hit(sk_db)
+    assert mig["successor_sku_normalized"] == 1
+
+    repo = uc7_a2ui.CatalogRepository(sk_db)
+    svc = collab_service.PartnerCollabService(partner_db_path, repo)
+    eol = svc.find_eol_substitutes({"sku": "WM3900HBA"})
+    assert eol["candidates"][0]["sku"] == "WM6500HBA"
+    assert eol["candidates"][0]["match_tier"] == "OFFICIAL_SUCCESSOR"
+
+    studio_prev = svc.adapter.compute_tier_upgrade_preview([{"sku": "CBGJ3023S", "qty": 1}], "STUDIO")
+    assert studio_prev["slots"][0]["candidate_sku"] == "CBGJ3023S"
+    assert studio_prev["slots"][0]["status"] == "GAP_KEPT_BEST_AVAILABLE"
+
+
+

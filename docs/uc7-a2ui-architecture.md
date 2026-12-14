@@ -1,7 +1,7 @@
 # UC7 LG North America B2B A2UI v1.0 Studio — 시스템 아키텍처
 
-> **기준 시점**: `2026-12-14` (실코드 & OCI 라이브 헬스 실측 동기화 기준)  
-> **기준 커밋 (`lg-demo-web` `main`)**: `c42c190` (Phase 1A scaffold flash 제거, 단일 페인트 SSE 하이드레이션), `dd51120` / `ee18779` (Pre-UI `ADVISORY` 분기 및 워크플로우 브리지)  
+> **기준 시점**: `2026-12-14` (Stage 0–2 전략적 보강 & OCI/Salesforce 실측 동기화 기준)  
+> **기준 커밋 (`lg-demo-web` `main`)**: `1c80572` 이후 Stage 0–2 반영 (`replaced_sku` 딕셔너리 정규화, 럭셔리 RFP VE `STUDIO`/`SIGNATURE`+`0% SPA`, Good/Better/Best `subcategory` 일치, `--wave-b2-sync` 타겟 보강)  
 > **Web Studio 호스팅**: Firebase Hosting `peter-demo-web` ([https://peter-demo-3a387.web.app](https://peter-demo-3a387.web.app))  
 > **Salesforce 연동**: UI Bundle + Apex REST Proxy (`Uc7A2uiProxyRest` / Named Credential `UC7_OCI_FastAPI`)  
 > **백엔드 API 엔드포인트**: OCI OpenResty(NPM) + Docker `fastapi-app` (Gunicorn 4-워커) — [https://api.peter-n8n.duckdns.org/uc7/a2ui/health](https://api.peter-n8n.duckdns.org/uc7/a2ui/health)
@@ -70,7 +70,7 @@ flowchart LR
 | **호스팅 타겟** | `peter-demo-web` (`peter-demo-3a387.web.app`) + Salesforce UI Bundle | `voice-poc` 타겟 절대 미배포 |
 | **CSS/HTML 스코프** | `#view-uc7`, `public/uc7-a2ui.css` | `public/style.css` 및 UC1–UC6 DOM·스타일 절대 미수정 |
 | **시크릿** | OCI `/run/secrets/uc7/a2ui.json` (호스트 `/home/ubuntu/.secrets/uc7`) | `llm`, `decisionLlm`, `skulytics`, `serviceApiKey`, `streamTokenSecret`, `allowedStreamOrigins` 보관 — Git·번들 완전 분리 |
-| **데이터 영속성** | `/data/uc7-a2ui/skulytics.db` (`lg_products=332`, `competitor_refs=195`) | `DROP`/`TRUNCATE`/일괄 `DELETE` 금지, 누적 `UPSERT` 전용, `persistLiveLookups=true`, 기본 `dataRetentionTtlSeconds=0` |
+| **데이터 영속성** | `/data/uc7-a2ui/skulytics.db` (`lg_products=444`, `competitor_refs=781`) + `/data/uc7-a2ui/partner_ops.db` | 카탈로그 DB는 `DROP`/`TRUNCATE`/일괄 `DELETE` 금지, 누적 `UPSERT` 전용(`persistLiveLookups=true`, 기본 `dataRetentionTtlSeconds=0`); 파트너 운영 원장(`partner_ops.db`)은 물리 분리 |
 
 ---
 
@@ -139,9 +139,9 @@ sequenceDiagram
 
 1. **A2UI v1.0 (`@a2ui/web_core` + `@a2ui/lit`)**:
    - 브라우저는 `public/vendor/a2ui-v1.mjs` 번들의 `MessageProcessor`와 `BasicCatalog`에 커스텀 B2B 카탈로그 `lgB2bCatalog`(`https://lge.com/a2ui/v1_0/catalogs/lg-b2b/catalog.json`)를 병합 등록합니다.
-   - 모든 서버/프론트엔드 메시지는 4가지 v1.0 Envelope 연산(`createSurface`, `updateDataModel`, `updateComponents`, `deleteSurface`)과 **33종 허용 컴포넌트**만 통과시키며, v0.8 레거시 키(`beginRendering`, `surfaceUpdate`, `dataModelUpdate`, `literalString`, `usageHint`)를 차단합니다.
+   - 모든 서버/프론트엔드 메시지는 4가지 v1.0 Envelope 연산(`createSurface`, `updateDataModel`, `updateComponents`, `deleteSurface`)과 **35종 허용 컴포넌트**만 통과시키며, v0.8 레거시 키(`beginRendering`, `surfaceUpdate`, `dataModelUpdate`, `literalString`, `usageHint`)를 차단합니다.
      - **`BASIC_COMPONENT_NAMES` (18종)**: `Text`, `Image`, `Icon`, `Video`, `AudioPlayer`, `Row`, `Column`, `List`, `Card`, `Tabs`, `Modal`, `Divider`, `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`
-     - **`LG_CUSTOM_COMPONENT_NAMES` (15종)**: `SectionHeader`, `KpiStrip`, `SpecTable`, `BadgeGroup`, `ProductCard`, `ComparisonMatrix`, `InteractivePromptGrid`, `CrosswalkSplitCard`, `ClearanceFitDiagram`, `TcoBarChart`, `ComplianceCallout`, `UnitMixSuiteMatrix`, `RfpSubstitutionBoard`, `TradeoffParetoExplorer`, `SuiteElevationBoard`
+     - **`LG_CUSTOM_COMPONENT_NAMES` (17종)**: `SectionHeader`, `KpiStrip`, `SpecTable`, `BadgeGroup`, `ProductCard`, `ComparisonMatrix`, `InteractivePromptGrid`, `CrosswalkSplitCard`, `ClearanceFitDiagram`, `TcoBarChart`, `ComplianceCallout`, `UnitMixSuiteMatrix`, `RfpSubstitutionBoard`, `TradeoffParetoExplorer`, `SuiteElevationBoard`, `SubmittalReadinessBoard`, `BsrCollabRequestComposer`
 2. **Hybrid SSE 이벤트 계약 (`POST /uc7/a2ui/turn`)**:
    - 주력 경로 이벤트: `status`, `stream_block`, `a2ui_message`, `chat_delta`, `reply`, `done` (`gpt-6-luna` 폴백 경로에서는 `stream_progress` 추가 방출).
    - `ADVISORY` 턴에서는 `ui_action: "preserve"`와 `advisory_bridges`(최대 3개, `preferred_template` 라우팅)를 반환해 기존 작업 캔버스를 보존합니다.
@@ -156,15 +156,15 @@ SQLite DB([sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py))는 WA
 
 | 테이블 | 역할 | 주요 컬럼 / 실측 현황 |
 |---|---|---|
-| `lg_products` | LG B2B 마스터 상품 (라이브 실측 **`332`건**) | `sku`, `category`, `msrp_usd`, `map_usd`, `retail_low_usd`, `effective_price_usd`, `width_in`/`depth_in`/`height_in`, `door_open_*`, `clearance_text`, `energy_kwh_yr`, `shipping_weight_lbs`, `cubic_feet`, `energy_star`, `ada_compliant`, 파생 컬럼 `noise_dba` · `fuel_type` · `venting_type` |
+| `lg_products` | LG B2B 마스터 상품 (라이브 실측 **`444`건**, `CORE` `397` / `STUDIO` `18` / `SIGNATURE` `29`, `APPLIANCE` `382` + OEM `ACCESSORY` `62`) | `sku`, `brand_name`, `brand_tier`, `item_role`, `category`, `msrp_usd`, `map_usd`, `retail_low_usd`, `effective_price_usd`, `width_in`/`depth_in`/`height_in`, `door_open_*`, `clearance_text`, `energy_kwh_yr`, `shipping_weight_lbs`, `cubic_feet`, `energy_star`, `ada_compliant`, `upc`, `discontinued_at`, `successor_sku`, 파생 컬럼 `noise_dba` · `fuel_type` · `venting_type` |
 | `lg_product_specs` | 상세 제원 키-값 | `(sku, section, spec, value)` |
 | `lg_product_filters` | Skulytics 필터 패싯 | `(sku, field, value)` — `Venting Type`, `Heating Element`, `Ventilation` 등 |
 | `lg_product_details` | 리치 JSON 메타데이터 | `features_json`, `assets_json`, `documents_json`, `certifications_json`, `rebates_json`, `relations_json` (`color_relation`, `recommended_packages`) |
 | `lg_rebates` | 2026 ThinQ / 프로모션 리베이트 | `rebate_id`, `name`, `promo_message`, `end_date`, `sku_list_json` |
-| `competitor_refs` | 타사 비교 기준 마스터 (라이브 실측 **`195`건**, 7개 브랜드) | `GE`, `GE Profile`, `Samsung`, `Bosch`, `Whirlpool`, `Frigidaire`, `KitchenAid` — 4대 카테고리 규격·MSRP |
+| `competitor_refs` | 타사 비교 기준 마스터 (라이브 실측 **`781`건**, 14개 브랜드) | `GE`, `GE Profile`, `Samsung`, `Bosch`, `Whirlpool`, `Frigidaire`, `KitchenAid` + 럭셔리 7개 브랜드(`Thermador` `131`, `Miele` `127`, `Wolf` `113`, `Sub-Zero` `91`, `JennAir` `61`, `Monogram` `51`, `Viking` `12`) 규격·MSRP |
 | `lg_products_fts` | SQLite FTS5 전문 검색 인덱스 | `sku`, `name`, `category`, `subcategory`, `detail_category`, `color`, `search_text` |
 | `uc7_ephemeral_kv` | 멀티워커 영속 상태 스토어 (`SharedTTLStore`) | `(namespace, key, value_json, expires_at)` — Gunicorn 4-워커 간 `sessions`(TTL 1800s) 및 `quotes`/예약(TTL 7200s) 공유 |
-| `sync_meta` | 동기화 이력 메타 | 마지막 동기화 시각 및 쿼터 추적 |
+| `sync_meta` | 동기화 이력 메타 (`cumulative_api_hits_tracked: 1,690`) | 마지막 동기화 시각 및 누적 API 히트 추적 |
 
 ### Cache-First Write-Through 수명주기 & 무중단 폴백
 - **조회 우선순위**: SQLite 조회 → (미존재 && `allow_live_skulytics=true`일 때만) Skulytics v3 Live API 호출 → `persistLiveLookups=true`(기본값) 시 `lg_products` 또는 `competitor_refs`에 누적 `UPSERT` 저장.
@@ -177,24 +177,27 @@ SQLite DB([sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py))는 WA
 
 | 영역 | 로컬 경로 (`d:\dev\lg-demo-web`) | OCI / 배포 경로 | 규모 | 핵심 책임 |
 |---|---|---|---:|---|
-| **백엔드 라우터** | [uc7_a2ui.py](../server/uc7_a2ui.py) | `fastapi/app/uc7/uc7_a2ui.py` | `11,096 lines` | FastAPI 5개 라우트, 3중 인증/Stream Token, Multi-Model 오케스트레이션, SQLite 검색·스코어링, A2UI 10종 블루프린트/Fast-Path, 견적·예약 엔진 |
-| **패키지 마커** | — | `fastapi/app/uc7/__init__.py` | `54 bytes` | OCI Python 패키지 임포트 |
-| **동기화/스키마** | [sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) | `fastapi/scripts/sync_skulytics_sqlite.py` | `2,049 lines` | SQLite DDL(9테이블), 파생 속성 추출(`derive_domain_attributes`), Skulytics v3 동기화, 내장 시드 DB |
-| **커스텀 카탈로그** | [uc7-a2ui-catalog.mjs](../public/uc7-a2ui-catalog.mjs) | *(Firebase Hosting 배포)* | `5,366 lines` | 15개 Lit 커스텀 컴포넌트 + 영문 전용 `LgEnglishDateTimeInput` (`lgB2bCatalog`) |
-| **스튜디오 컨트롤러** | [uc7-a2ui-demo.mjs](../public/uc7-a2ui-demo.mjs) | *(Firebase Hosting 배포)* | `1,511 lines` | SSE 클라이언트 루프, 단일 페인트/점진적 렌더링, `chat_delta` 스트리밍, Inspector, 이미지 줌 |
-| **프리셋·로컬 엔진** | [uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs) | *(Firebase Hosting 배포)* | `4,178 lines` | Local Preset 카탈로그, Surface 빌더, `createUc7LocalEngine`, `parseUc7SseBuffer`, `createUc7LiveClient` |
-| **내보내기 컴파일러** | [uc7-a2ui-export.mjs](../public/uc7-a2ui-export.mjs) | *(Firebase Hosting 배포)* | `732 lines` | A2UI 표면을 Gmail/Outlook 안전 HTML 테이블, Plain Text, 독립 Quick Page(`.html`)로 직렬화 |
-| **전용 스타일시트** | [uc7-a2ui.css](../public/uc7-a2ui.css) | *(Firebase Hosting 배포)* | `1,452 lines` | `#view-uc7` 스코프 라이트 테마, `.is-inspector-open` 반응형 토큰, A2UI v1.0 CSS 변수 |
+| **백엔드 라우터** | [uc7_a2ui.py](../server/uc7_a2ui.py) | `fastapi/app/uc7/uc7_a2ui.py` | `11,970 lines` | FastAPI 라우트, 3중 인증/Stream Token, Multi-Model 오케스트레이션, SQLite 검색·스코어링, A2UI 블루프린트/Action Fast-Path, 럭셔리 RFP VE |
+| **파트너 포털 패키지** | [uc7_partner/](../server/uc7_partner/) | `fastapi/app/uc7/uc7_partner/` | `7 files (4,245 lines)` | `partner_db.py`, `catalog_adapter.py`, `pricing_provider.py`, `submittal_audit.py`, `collab_service.py`, `partner_router.py`, `__init__.py` (`partner_ops.db`, 3분할 견적, `subcategory` 강제 Tier 업그레이드, Submittal 2.0, 협조 요청) |
+| **동기화/스키마** | [sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) | `fastapi/scripts/sync_skulytics_sqlite.py` | `3,484 lines` | SQLite DDL, `_extract_replaced_sku`, Skulytics v3 `--wave-b-sync`/`--wave-b2-sync` (`--max-api-hits`), 0-Hit `--migrate-local-only` |
+| **커스텀 카탈로그** | [uc7-a2ui-catalog.mjs](../public/uc7-a2ui-catalog.mjs) | *(Firebase / Salesforce UI Bundle)* | `5,576 lines` | 17개 Lit 커스텀 컴포넌트 + 영문 전용 `LgEnglishDateTimeInput` (`lgB2bCatalog`) |
+| **스튜디오 컨트롤러** | [uc7-a2ui-demo.mjs](../public/uc7-a2ui-demo.mjs) | *(Firebase / Salesforce UI Bundle)* | `1,668 lines` | SSE 클라이언트 루프, 단일 페인트/점진적 렌더링, `chat_delta` 스트리밍, Inspector, `workspace_context` 라우팅 |
+| **파트너 셸/트랜스포트** | [uc7-partner-shell.mjs](../public/uc7-partner-shell.mjs), [uc7-partner-transport.mjs](../public/uc7-partner-transport.mjs) | *(Firebase / Salesforce UI Bundle)* | `1,309 + 197 lines` | Zero-Fork `hostMode` 5탭 파트너 셸(`My Desk`/`Projects & BOM`/`Submittals`/`Requests`/`A2UI Workspace`) 및 Firebase/Salesforce 전송 어댑터 |
+| **프리셋·로컬 엔진** | [uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs) | *(Firebase / Salesforce UI Bundle)* | `4,179 lines` | Local Preset 카탈로그, Surface 빌더, `createUc7LocalEngine`, `parseUc7SseBuffer`, `createUc7LiveClient` |
+| **내보내기 컴파일러** | [uc7-a2ui-export.mjs](../public/uc7-a2ui-export.mjs) | *(Firebase / Salesforce UI Bundle)* | `1,069 lines` | A2UI 표면, Internal Cost View, 원가 마스킹된 Client Proposal View, Submittal Binder HTML/Plain Text 직렬화 |
+| **전용 스타일시트** | [uc7-a2ui.css](../public/uc7-a2ui.css) | *(Firebase / Salesforce UI Bundle)* | `2,118 lines` | `#view-uc7` 스코프 라이트 테마, 2단 헤더, `.is-inspector-open` 반응형 토큰, A2UI v1.0 CSS 변수 |
 | **호스트 마크업** | [index.html](../public/index.html#L741-L875) | *(Firebase Hosting 배포)* | `L741–875` | `#view-uc7` 뷰 쉘, Foldable Admin Bar, `<textarea id="uc7-chatInput">`, Stream Inspector, 모달 |
-| **Salesforce Apex 프록시** | [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls) | *(Salesforce Org 배포)* | `302 lines` | Named Credential 기반 OCI `/health`, `/auth/stream-token`, `/turn`, `/sessions` 프록시 및 CRM Account/Opportunity 조회·생성 |
-| **Salesforce 클라이언트 브리지** | [uc7ApexProxy.ts](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/api/uc7ApexProxy.ts) | *(Salesforce UI Bundle)* | `382 lines` | `uc7sf.*` Stream Token 획득 후 OCI Direct SSE 연결 및 Apex 프록시 폴백 |
-| **백엔드 테스트** | [test_uc7_a2ui.py](../tests/test_uc7_a2ui.py) | `fastapi/tests/uc7/test_uc7_a2ui.py` | `3,372 lines` | FastAPI 라우트, 인증/Stream Token, Blueprint, Suite BOM/RFP/Pareto/Elevation, Advisory 단위/통합 테스트 (`40`건) |
-| **프론트엔드 테스트** | [uc7-a2ui-demo.test.mjs](../tests/uc7-a2ui-demo.test.mjs) | — | `992 lines` | 실제 A2UI v1.0 `STRICT_VALIDATION`, Blueprint/Wave/Advisory preserve 계약/내보내기/UX 패턴 검증 (`21`건) |
+| **Salesforce Apex 프록시** | [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls), [Uc7PartnerLinkQueueable.cls](../salesforce-app/force-app/main/default/classes/Uc7PartnerLinkQueueable.cls) | *(Salesforce Org `asset3-dev`)* | `1,008 + 89 lines` | Named Credential 기반 `/uc7/*` 프록시, `Opportunity`/`Task` Callout-before-DML 생성, Queueable 역기록 및 Return Path 병합 |
+| **Salesforce 클라이언트 브리지** | [uc7ApexProxy.ts](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/api/uc7ApexProxy.ts), [Uc7StudioPage.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/pages/Uc7StudioPage.tsx) | *(Salesforce UI Bundle)* | `406 + 1,448 lines` | `uc7sf.*` Stream Token 획득, OCI Direct SSE 연결, Partner Portal 호스트 페이지 |
+| **백엔드 테스트** | [test_uc7_a2ui.py](../tests/test_uc7_a2ui.py), [test_uc7_partner.py](../tests/test_uc7_partner.py) | `fastapi/tests/uc7/` | `3,519 + 1,081 lines` | A2UI/라우트/럭셔리 RFP VE + Partner DB/3분할 견적/EOL 정규화/Submittal 2.0/협조 요청 통합 테스트 (**`58`건**) |
+| **프론트엔드·Apex 테스트** | [uc7-a2ui-demo.test.mjs](../tests/uc7-a2ui-demo.test.mjs), [uc7-partner-transport.test.mjs](../tests/uc7-partner-transport.test.mjs), [Uc7PartnerShellHost.test.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/components/uc7/Uc7PartnerShellHost.test.tsx), [Uc7A2uiProxyRestTest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRestTest.cls) | — | `1,230 + 456 + 122 + 530 lines` | A2UI v1.0 `STRICT_VALIDATION`·내보내기·트랜스포트(**Node `31`건**), SF 호스트(**Vitest `1`건**), Apex 프록시·Queueable(**Apex `12`건**) |
 
 ---
 
-## 7. 검증 베이스라인 (`2026-12-14` 실측)
+## 7. 검증 베이스라인 (`2026-12-14` Stage 0–2 배포 기준)
 
-- **백엔드 (Pytest)**: `pytest tests/test_uc7_a2ui.py -q` — **40 / 40 PASS**
-- **프론트엔드 (Node Test Runner)**: `node --test tests/uc7-a2ui-demo.test.mjs` — **21 / 21 PASS**
-- **실서버 라이브 헬스**: `GET https://api.peter-n8n.duckdns.org/uc7/a2ui/health` — `status: "ok"`, `protocol: "a2ui-1.0"`, `decisionModel: "Decision-1"`, `slotModel: "gpt-5.4-mini"`, `uiComposerModel: "gpt-5.4-mini"`, `streamTokenSupported: true`, `lg_products: 332`, `competitor_refs: 195` 확인
+- **백엔드 (Pytest)**: `pytest tests/test_uc7_a2ui.py tests/test_uc7_partner.py -q` — **58 / 58 PASS**
+- **프론트엔드 (Node Test Runner)**: `node --test tests/uc7-a2ui-demo.test.mjs tests/uc7-partner-transport.test.mjs` — **31 / 31 PASS**
+- **Salesforce UI Bundle (Vitest)**: `npx vitest run -c vitest.config.ts` (`Uc7PartnerShellHost.test.tsx`) — **1 / 1 PASS**
+- **Salesforce Apex (`asset3-dev`)**: `Uc7A2uiProxyRestTest` — **12 / 12 PASS**
+- **실서버 라이브 헬스 & 카탈로그**: `GET https://api.peter-n8n.duckdns.org/uc7/a2ui/health` — `status: "ok"`, `protocol: "a2ui-1.0"`, `decisionModel: "Decision-1"`, `slotModel: "gpt-5.4-mini"`, `uiComposerModel: "gpt-5.4-mini"`, `streamTokenSupported: true`, `lg_products: 444` (`CORE` `397` / `STUDIO` `18` / `SIGNATURE` `29`; `APPLIANCE` `382` / `ACCESSORY` `62`), `competitor_refs: 781` (14개 브랜드), `cumulative_api_hits_tracked: 1,690` 확인

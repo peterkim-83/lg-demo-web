@@ -1014,9 +1014,40 @@ class CatalogDomainAdapter:
                 "proposed_line_items": [],
             }
 
+        def _norm_subcat(prod: dict[str, Any]) -> str:
+            sub = _clean_str(prod.get("subcategory")).lower()
+            aliases = {
+                "wall ovens": "ovens",
+                "slide-in ranges": "ranges",
+                "freestanding ranges": "ranges",
+                "built-in dishwashers": "dishwashers",
+                "ventilation": "vent hoods",
+                "range hoods": "vent hoods",
+            }
+            if sub in aliases:
+                return aliases[sub]
+            if sub:
+                return sub
+            det = _clean_str(prod.get("detail_category")).lower()
+            for kw, mapped in (
+                ("cooktop", "cooktops"),
+                ("range", "ranges"),
+                ("oven", "ovens"),
+                ("microwave", "microwaves"),
+                ("hood", "vent hoods"),
+                ("refrigerator", "refrigerators"),
+                ("dishwasher", "dishwashers"),
+                ("washer", "washers"),
+                ("dryer", "dryers"),
+            ):
+                if kw in det:
+                    return mapped
+            return ""
+
         def _find_match(src: dict[str, Any], pool: list[dict[str, Any]]) -> dict[str, Any] | None:
             src_sku = _clean_str(src.get("sku")).upper()
             src_cat = _clean_str(src.get("category"))
+            src_sub = _norm_subcat(src)
             src_fuel = _clean_str(src.get("fuel_type")).lower()
             src_vent = _clean_str(src.get("venting_type")).lower()
             src_depth = extract_installation_depth(src)
@@ -1033,6 +1064,9 @@ class CatalogDomainAdapter:
                 if _clean_str(cand.get("status") or _VALID_STATUS_ACTIVE).lower() != "active":
                     continue
                 if src_cat and _clean_str(cand.get("category")) != src_cat:
+                    continue
+                c_sub = _norm_subcat(cand)
+                if src_sub and c_sub and src_sub != c_sub:
                     continue
                 c_fuel = _clean_str(cand.get("fuel_type")).lower()
                 if src_fuel and c_fuel != src_fuel:
