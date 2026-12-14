@@ -219,11 +219,8 @@ body.uc7-active #view-uc7 {
     padding: 8px 16px;
     gap: 8px;
   }
-  #view-uc7 .uc7-canvas-stage {
-    position: relative;
-  }
-  #view-uc7.is-inspector-open .uc7-canvas-stage.has-drawer {
-    grid-template-columns: minmax(0, 1fr);
+  #view-uc7.is-inspector-open .uc7-workspace {
+    grid-template-columns: var(--uc7-chat-width) minmax(0, 1fr);
   }
   #view-uc7.is-inspector-open .uc7-inspector-drawer {
     position: absolute;
@@ -454,8 +451,9 @@ body.uc7-active #view-uc7 {
   color: var(--uc7-ink);
 }
 
-/* Split Workspace: Slim 340px Copilot Rail + Wide Decision Canvas */
+/* Split Workspace: Slim 340px Copilot Rail + Wide Decision Canvas (+ Optional Stream Drawer) */
 #view-uc7 .uc7-workspace {
+  position: relative;
   flex: 1;
   min-height: 0;
   display: grid;
@@ -463,6 +461,10 @@ body.uc7-active #view-uc7 {
   grid-template-rows: minmax(0, 1fr);
   transition: grid-template-columns 180ms cubic-bezier(0.2, 0, 0, 1);
   overflow: hidden;
+}
+
+#view-uc7.is-inspector-open .uc7-workspace {
+  grid-template-columns: var(--uc7-chat-width) minmax(0, 1fr) clamp(260px, 23vw, 350px);
 }
 
 #view-uc7 .uc7-chat-pane {
@@ -1123,7 +1125,7 @@ body.uc7-active #view-uc7 {
   white-space: nowrap;
 }
 
-/* Canvas Stage + Optional Right Live Stream Drawer */
+/* Canvas Stage (Stream Drawer is docked at .uc7-workspace level so it stays visible across all Partner Portal tabs) */
 #view-uc7 .uc7-canvas-stage {
   flex: 1;
   min-height: 0;
@@ -1131,10 +1133,6 @@ body.uc7-active #view-uc7 {
   grid-template-columns: minmax(0, 1fr);
   grid-template-rows: minmax(0, 1fr);
   overflow: hidden;
-}
-
-#view-uc7 .uc7-canvas-stage.has-drawer {
-  grid-template-columns: minmax(0, 1fr) clamp(260px, 23vw, 350px);
 }
 
 #view-uc7 .uc7-surface-scroll {

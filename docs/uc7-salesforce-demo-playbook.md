@@ -46,7 +46,7 @@
    - **관전 포인트:** GE·Bosch·KitchenAid·Whirlpool 4개 경쟁사 모델이 검증된 LG 동급/우위 모델로 매칭되며, 단가·절감액·규격 델타가 보드로 즉시 렌더링됩니다.
 
 3. **럭셔리 경쟁사 VE + `0% Auto · Sales Rep SPA` 정책 시연 (복붙 입력)**
-   - 좌측 하단 입력창(`Ask about LG models, specs, or quotes...`)에 아래 프롬프트를 입력하고 **`→`**(Send) 클릭:
+   - 좌측 하단 입력창(`Ask LG specs or quotes...`)에 아래 프롬프트를 입력하고 **`→`**(Send) 클릭:
      ```text
      Value-engineer our 20-unit luxury penthouse schedule: Thermador T42BT120NS, Sub-Zero CL4250UFDIDST, and Miele KM6360 into LG Studio or LG Signature
      ```

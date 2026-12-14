@@ -21,6 +21,7 @@ import {
 } from '@/uc7/vendor/a2ui-v1.mjs';
 import { lgB2bCatalog } from '@/uc7/uc7-a2ui-catalog.mjs';
 import {
+  UC7_COPILOT_UI_CONFIG,
   UC7_PRESET_PROMPTS,
   UC7_SURFACE_ID,
   buildUc7ConciergeSurface,
@@ -287,7 +288,7 @@ function formatDecisionTraceLine(trace: Record<string, unknown>): string {
 const WELCOME_MSG: ChatItem = {
   id: 'welcome',
   role: 'assistant',
-  text: 'Choose a procurement workflow on the canvas or ask any question about LG commercial specs, competitor equivalents, rebates, or USD quotes.'
+  text: UC7_COPILOT_UI_CONFIG.welcomeMessage
 };
 
 let stylesInjectedOnce = false;
@@ -1242,7 +1243,11 @@ export default function Uc7StudioPage() {
       <div ref={partnerHeaderRef} className="uc7-partner-header" data-uc7-partner-header hidden />
 
       <div className="uc7-workspace">
-        <aside className="uc7-chat-pane" aria-label="AI Procurement Assistant">
+        <aside className="uc7-chat-pane" aria-label="AI Procurement Copilot">
+          <div className="uc7-chat-header">
+            <span className="uc7-chat-header-title">{UC7_COPILOT_UI_CONFIG.headerTitle}</span>
+            <span className="uc7-chat-header-meta">{UC7_COPILOT_UI_CONFIG.headerMeta}</span>
+          </div>
           <div className="uc7-chat-scroll" ref={chatScrollRef}>
             <div className="uc7-chat-feed" aria-live="polite">
               {chatItems.map((item) => (
@@ -1275,25 +1280,57 @@ export default function Uc7StudioPage() {
                   )}
                 </div>
               ))}
+              {chatItems.length === 1 && chatItems[0]?.id === 'welcome' && (
+                <div className="uc7-empty-starters">
+                  <div className="uc7-empty-starters-label">{UC7_COPILOT_UI_CONFIG.shortcutsLabel}</div>
+                  {UC7_COPILOT_UI_CONFIG.shortcutPromptIndices.map((idx) => {
+                    const preset = UC7_PRESET_PROMPTS[idx];
+                    if (!preset) return null;
+                    return (
+                      <button
+                        key={preset.id}
+                        type="button"
+                        className="uc7-starter-card"
+                        disabled={busy}
+                        onClick={() => {
+                          void handleTurn({ message: preset.prompt, userEcho: preset.prompt });
+                        }}
+                      >
+                        <span className="uc7-starter-title">{preset.label.replace(/^\d+\.\s*/, '')}</span>
+                        <span className="uc7-starter-prompt">{preset.prompt}</span>
+                      </button>
+                    );
+                  })}
+                </div>
+              )}
             </div>
           </div>
 
           <div className="uc7-chat-dock">
             <details className="uc7-prompts-disclosure" ref={promptsDetailsRef}>
-              <summary className="uc7-prompts-summary">+ Example B2B prompts</summary>
+              <summary className="uc7-prompts-summary">{UC7_COPILOT_UI_CONFIG.promptsSummary}</summary>
               <div className="uc7-preset-strip">
-                {UC7_PRESET_PROMPTS.map((preset) => (
-                  <button
-                    key={preset.id}
-                    type="button"
-                    className="uc7-preset-chip"
-                    onClick={() => {
-                      if (promptsDetailsRef.current) promptsDetailsRef.current.open = false;
-                      void handleTurn({ message: preset.prompt, userEcho: preset.prompt });
-                    }}
-                  >
-                    {preset.label}
-                  </button>
+                {UC7_COPILOT_UI_CONFIG.promptGroups.map((group) => (
+                  <div key={group.label} className="uc7-preset-group">
+                    <div className="uc7-preset-group-label">{group.label}</div>
+                    {group.indices.map((idx) => {
+                      const preset = UC7_PRESET_PROMPTS[idx];
+                      if (!preset) return null;
+                      return (
+                        <button
+                          key={preset.id}
+                          type="button"
+                          className="uc7-preset-chip"
+                          onClick={() => {
+                            if (promptsDetailsRef.current) promptsDetailsRef.current.open = false;
+                            void handleTurn({ message: preset.prompt, userEcho: preset.prompt });
+                          }}
+                        >
+                          {preset.label}
+                        </button>
+                      );
+                    })}
+                  </div>
                 ))}
               </div>
             </details>
@@ -1304,7 +1341,7 @@ export default function Uc7StudioPage() {
                 className="uc7-chat-input"
                 rows={1}
                 value={inputText}
-                placeholder="Ask about LG models, specs, or quotes..."
+                placeholder={UC7_COPILOT_UI_CONFIG.inputPlaceholder}
                 autoComplete="off"
                 onChange={(e) => {
                   setInputText(e.target.value);
@@ -1398,26 +1435,26 @@ export default function Uc7StudioPage() {
                 </div>
               </div>
             </div>
-
-            {inspectorOpen && (
-              <aside className="uc7-inspector-drawer" aria-label="A2UI Stream Inspector">
-                <div className="uc7-inspector-tabs">
-                  {(['stream', 'messages', 'model', 'actions'] as const).map((tab) => (
-                    <button
-                      key={tab}
-                      type="button"
-                      className={`uc7-inspector-tab${inspectorTab === tab ? ' is-active' : ''}`}
-                      onClick={() => setInspectorTab(tab)}
-                    >
-                      {tab === 'stream' ? 'Live Stream' : tab === 'messages' ? 'Messages' : tab === 'model' ? 'DataModel' : 'Actions'}
-                    </button>
-                  ))}
-                </div>
-                <pre className="uc7-inspector-output">{inspectorOutput}</pre>
-              </aside>
-            )}
           </div>
         </div>
+
+        {inspectorOpen && (
+          <aside className="uc7-inspector-drawer" aria-label="A2UI Stream Inspector">
+            <div className="uc7-inspector-tabs">
+              {(['stream', 'messages', 'model', 'actions'] as const).map((tab) => (
+                <button
+                  key={tab}
+                  type="button"
+                  className={`uc7-inspector-tab${inspectorTab === tab ? ' is-active' : ''}`}
+                  onClick={() => setInspectorTab(tab)}
+                >
+                  {tab === 'stream' ? 'Live Stream' : tab === 'messages' ? 'Messages' : tab === 'model' ? 'DataModel' : 'Actions'}
+                </button>
+              ))}
+            </div>
+            <pre className="uc7-inspector-output">{inspectorOutput}</pre>
+          </aside>
+        )}
       </div>
 
       {imageModal.open && (

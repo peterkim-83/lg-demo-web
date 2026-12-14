@@ -9,6 +9,7 @@
   "scripts": {
     "dev": "vite",
     "dev:design": "vite --mode design",
+    "prebuild": "npm run sync:uc7 && npm run audit:uc7",
     "build": "tsc -b && vite build",
     "build:e2e": "npm run build && node scripts/rewrite-e2e-assets.mjs",
     "lint": "eslint .",
@@ -16,7 +17,8 @@
     "test": "vitest",
     "graphql:codegen": "graphql-codegen",
     "graphql:schema": "node scripts/get-graphql-schema.mjs",
-    "sync:uc7": "node ../../../../../scripts/sync-uc7-from-public.mjs"
+    "sync:uc7": "node ../../../../../scripts/sync-uc7-from-public.mjs",
+    "audit:uc7": "node ../../../../../../scripts/audit-uc7-drift.mjs"
   },
   "dependencies": {
     "@salesforce/platform-sdk": "^10.6.0",

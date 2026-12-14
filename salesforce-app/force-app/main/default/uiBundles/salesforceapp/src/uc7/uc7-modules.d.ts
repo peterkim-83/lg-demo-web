@@ -52,8 +52,23 @@ declare module '@/uc7/uc7-a2ui-presets.mjs' {
     event: string;
     data: Record<string, unknown>;
   }
+  export interface Uc7CopilotPromptGroup {
+    label: string;
+    indices: readonly number[];
+  }
+  export interface Uc7CopilotUiConfig {
+    headerTitle: string;
+    headerMeta: string;
+    welcomeMessage: string;
+    shortcutsLabel: string;
+    shortcutPromptIndices: readonly number[];
+    promptsSummary: string;
+    inputPlaceholder: string;
+    promptGroups: readonly Uc7CopilotPromptGroup[];
+  }
   export const UC7_SURFACE_ID: string;
-  export const UC7_PRESET_PROMPTS: Uc7PresetPrompt[];
+  export const UC7_PRESET_PROMPTS: readonly Uc7PresetPrompt[];
+  export const UC7_COPILOT_UI_CONFIG: Uc7CopilotUiConfig;
   export function buildUc7ConciergeSurface(surfaceId?: string, stats?: Record<string, unknown> | null): Record<string, unknown>[];
   export function createUc7LocalEngine(): Uc7LocalEngine;
   export function parseUc7SseBuffer(buffer: string, onEvent: (ev: Uc7SseEvent) => void): string;

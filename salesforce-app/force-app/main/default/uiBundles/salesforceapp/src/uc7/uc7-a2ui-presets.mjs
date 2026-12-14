@@ -1245,6 +1245,23 @@ export const UC7_PRESET_PROMPTS = Object.freeze([
   }
 ]);
 
+export const UC7_COPILOT_UI_CONFIG = Object.freeze({
+  headerTitle: 'Procurement Copilot',
+  headerMeta: 'B2B Spec & Quote',
+  welcomeMessage:
+    'Select a commercial workflow on the canvas or ask directly about LG specifications, competitor crosswalks, ADA compliance, or USD quotes.',
+  shortcutsLabel: 'Direct Copilot Shortcuts',
+  shortcutPromptIndices: Object.freeze([0, 6]),
+  promptsSummary: '+ Example B2B prompts',
+  inputPlaceholder: 'Ask LG specs or quotes...',
+  promptGroups: Object.freeze([
+    Object.freeze({ label: 'Scoping & Compliance', indices: Object.freeze([0, 1, 2, 3, 4]) }),
+    Object.freeze({ label: 'Crosswalk & Value Engineering', indices: Object.freeze([6, 11]) }),
+    Object.freeze({ label: 'Multi-Unit BOM & USD Quote', indices: Object.freeze([7, 10, 12]) }),
+    Object.freeze({ label: 'Engineering & Consultation', indices: Object.freeze([5, 8, 9, 13]) }),
+  ]),
+});
+
 function effectiveUnitPrice(productOrMsrp) {
   if (typeof productOrMsrp === 'number') return Math.max(0, productOrMsrp);
   const p = productOrMsrp || {};

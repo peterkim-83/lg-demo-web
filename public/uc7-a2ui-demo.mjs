@@ -9,6 +9,7 @@ import { getFirebaseBrowserAuthClient, signInWithGoogle } from './firebase-auth-
 import { lgB2bCatalog } from './uc7-a2ui-catalog.mjs';
 import {
   UC7_B2B_CATALOG_ID,
+  UC7_COPILOT_UI_CONFIG,
   UC7_PRESET_PROMPTS,
   UC7_SURFACE_ID,
   buildUc7ConciergeSurface,
@@ -1204,12 +1205,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   // Render collapsible starter prompt chips grouped into 4 B2B categories
   if (dom.presetStrip) {
     dom.presetStrip.replaceChildren();
-    const groups = [
-      { label: 'Scoping & Compliance', indices: [0, 1, 2, 3, 4] },
-      { label: 'Crosswalk & Value Engineering', indices: [6, 11] },
-      { label: 'Multi-Unit BOM & USD Quote', indices: [7, 10, 12] },
-      { label: 'Engineering & Consultation', indices: [5, 8, 9, 13] }
-    ];
+    const groups = UC7_COPILOT_UI_CONFIG.promptGroups;
     groups.forEach((group) => {
       const box = document.createElement('div');
       box.className = 'uc7-preset-group';
@@ -1291,9 +1287,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     wrap.id = 'uc7-emptyStarters';
     const lbl = document.createElement('div');
     lbl.className = 'uc7-empty-starters-label';
-    lbl.textContent = 'Direct Copilot Shortcuts';
+    lbl.textContent = UC7_COPILOT_UI_CONFIG.shortcutsLabel;
     wrap.appendChild(lbl);
-    [0, 6].forEach((idx) => {
+    UC7_COPILOT_UI_CONFIG.shortcutPromptIndices.forEach((idx) => {
       const preset = UC7_PRESET_PROMPTS[idx];
       if (!preset) return;
       const card = document.createElement('button');
@@ -1325,7 +1321,7 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
       dom.chatFeed.replaceChildren();
       appendChatMessage(
         'assistant',
-        'Select a commercial workflow on the canvas or ask directly about LG specifications, competitor crosswalks, ADA compliance, or USD quotes.'
+        UC7_COPILOT_UI_CONFIG.welcomeMessage
       );
       renderEmptyChatStarters();
     }

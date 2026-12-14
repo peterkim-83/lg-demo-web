@@ -279,16 +279,67 @@ function checkSalesforceHostLeakage() {
   return { name: '4. Salesforce Host Leakage', ok: issues.length === 0, issues };
 }
 
+function checkCopilotAndStreamDrawerParity() {
+  const issues = [];
+  const demoPath = resolve(PUBLIC_DIR, 'uc7-a2ui-demo.mjs');
+  const sfPagePath = resolve(SF_BUNDLE_SRC, 'pages', 'Uc7StudioPage.tsx');
+  const pubCssPath = resolve(PUBLIC_DIR, 'uc7-a2ui.css');
+  const sfCssPath = resolve(SF_BUNDLE_SRC, 'uc7-sf.css');
+
+  const demoSrc = readFileSync(demoPath, 'utf8');
+  const sfPageSrc = readFileSync(sfPagePath, 'utf8');
+  const pubCss = readFileSync(pubCssPath, 'utf8');
+  const sfCss = readFileSync(sfCssPath, 'utf8');
+
+  if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(demoSrc)) {
+    issues.push('public/uc7-a2ui-demo.mjs does not consume shared UC7_COPILOT_UI_CONFIG');
+  }
+  if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(sfPageSrc)) {
+    issues.push('Uc7StudioPage.tsx does not consume shared UC7_COPILOT_UI_CONFIG');
+  }
+  if (/Choose a procurement workflow|Ask about LG models, specs, or quotes/i.test(sfPageSrc)) {
+    issues.push('Uc7StudioPage.tsx still contains divergent hardcoded Copilot welcome/placeholder strings');
+  }
+
+  const copilotClasses = [
+    'uc7-chat-header',
+    'uc7-chat-header-title',
+    'uc7-chat-header-meta',
+    'uc7-empty-starters',
+    'uc7-empty-starters-label',
+    'uc7-starter-card',
+    'uc7-starter-title',
+    'uc7-starter-prompt',
+    'uc7-preset-group',
+    'uc7-preset-group-label',
+  ];
+  for (const cls of copilotClasses) {
+    const re = new RegExp(`\\.${escapeRegExp(cls)}(?![a-zA-Z0-9_-])`);
+    if (!re.test(pubCss)) issues.push(`Copilot class .${cls} missing in public/uc7-a2ui.css`);
+    if (!re.test(sfCss)) issues.push(`Copilot class .${cls} missing in salesforceapp/src/uc7-sf.css`);
+  }
+
+  if (!/#view-uc7\.is-inspector-open\s+\.uc7-workspace\b/.test(pubCss)) {
+    issues.push('public/uc7-a2ui.css missing #view-uc7.is-inspector-open .uc7-workspace rule (Stream Drawer must dock at workspace level)');
+  }
+  if (!/#view-uc7\.is-inspector-open\s+\.uc7-workspace\b/.test(sfCss)) {
+    issues.push('uc7-sf.css missing #view-uc7.is-inspector-open .uc7-workspace rule (Stream Drawer must dock at workspace level)');
+  }
+
+  return { name: '5. Left Copilot & Stream Drawer Parity', ok: issues.length === 0, issues };
+}
+
 function main() {
   const checks = [
     checkZeroForkParity(),
     checkCssDrift(),
     checkStringsEnumsAndJargon(),
     checkSalesforceHostLeakage(),
+    checkCopilotAndStreamDrawerParity(),
   ];
 
   let allOk = true;
-  console.log('[audit-uc7-drift] Running 4 static UC7 consistency & drift checks...');
+  console.log('[audit-uc7-drift] Running 5 static UC7 consistency & drift checks...');
   for (const chk of checks) {
     console.log(`  ${chk.ok ? 'PASS' : 'FAIL'} - ${chk.name}`);
     if (!chk.ok) {
@@ -303,7 +354,7 @@ function main() {
     console.error('[audit-uc7-drift] Drift detected. Run `npm --prefix salesforce-app run sync:uc7` or fix reported issues.');
     process.exit(1);
   }
-  console.log('[audit-uc7-drift] All 4 static gates passed with zero drift.');
+  console.log('[audit-uc7-drift] All 5 static gates passed with zero drift.');
 }
 
 main();
