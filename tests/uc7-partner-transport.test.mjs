@@ -454,3 +454,87 @@ test('Partner Shell renders Good/Better/Best upgrade bar, Layer 1 OEM checkboxes
   shell.destroy();
 });
 
+test('createUc7PartnerShell.activate() immediately hides canvasStage with loading pill and parallelizes loadAll()', async () => {
+  const headerEl = makeEl();
+  const paneEl = makeEl();
+  paneEl.hidden = true;
+  const prepended = [];
+  let activeOverlay = null;
+  paneEl.prepend = (node) => {
+    prepended.push(node);
+    activeOverlay = node;
+  };
+  paneEl.querySelector = (sel) => {
+    if (sel === '.uc7-pp-loading-overlay') return activeOverlay;
+    if (sel.startsWith('[data-uc7-')) return makeEl();
+    return null;
+  };
+  const canvasStageEl = makeEl();
+  canvasStageEl.hidden = false;
+  const streamBannerEl = makeEl();
+  streamBannerEl.hidden = false;
+
+  const prevDoc = globalThis.document;
+  globalThis.document = {
+    createElement() {
+      return {
+        className: '',
+        innerHTML: '',
+        querySelector() { return null; },
+        remove() { activeOverlay = null; },
+      };
+    },
+  };
+
+  try {
+    const dispatched = [];
+    const resolvers = {};
+    const transport = {
+      kind: 'firebase_rest',
+      request(_method, subPath) {
+        dispatched.push(subPath);
+        return new Promise((resolve) => {
+          resolvers[subPath] = resolve;
+        });
+      },
+    };
+
+    const shell = createUc7PartnerShell({
+      headerEl,
+      paneEl,
+      canvasStageEl,
+      streamBannerEl,
+      transport,
+      portalRole: 'buyer',
+      hostMode: 'web',
+    });
+
+    const activatePromise = shell.activate();
+    // Before ANY response resolves: static pane is visible with loading pill, A2UI canvas is hidden,
+    // and all 3 initial endpoints (/me, /projects, /requests) have already been dispatched in parallel!
+    assert.equal(paneEl.hidden, false);
+    assert.equal(canvasStageEl.hidden, true);
+    assert.equal(streamBannerEl.hidden, true);
+    assert.equal(prepended.length, 1);
+    assert.match(prepended[0].innerHTML, /Loading Partner Portal\.\.\./);
+    assert.deepEqual(dispatched, ['/me', '/projects', '/requests']);
+
+    resolvers['/me']({
+      portalRole: 'buyer',
+      partnerAccount: { company_name: 'Summit Ridge', partner_type: 'Multi-Family Builder', assigned_bsr_name: 'Marcus Vance' },
+      counts: { projects: 1, openRequests: 0, confirmedRequests: 0 },
+    });
+    resolvers['/projects']({ projects: [] });
+    resolvers['/requests']({ requests: [] });
+
+    await activatePromise;
+    assert.equal(activeOverlay, null);
+    assert.equal(paneEl.hidden, false);
+    assert.equal(canvasStageEl.hidden, true);
+    shell.destroy();
+  } finally {
+    if (prevDoc === undefined) delete globalThis.document;
+    else globalThis.document = prevDoc;
+  }
+});
+

@@ -21,7 +21,8 @@
     "prettier:verify": "prettier --check \"**/*.{cls,cmp,component,css,html,js,json,md,page,trigger,xml,yaml,yml}\"",
     "precommit": "lint-staged",
     "setup": "node scripts/org-setup.mjs",
-    "sync:uc7": "node scripts/sync-uc7-from-public.mjs"
+    "sync:uc7": "node scripts/sync-uc7-from-public.mjs",
+    "audit:uc7": "node ../scripts/audit-uc7-drift.mjs"
   },
   "devDependencies": {
     "@lwc/eslint-plugin-lwc": "^3.3.0",

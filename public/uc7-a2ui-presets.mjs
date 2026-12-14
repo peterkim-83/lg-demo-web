@@ -1637,7 +1637,7 @@ export function buildUc7ConciergeSurface(surfaceId = UC7_SURFACE_ID, stats = nul
         {
           title: 'Historic Retrofit: No Dryer Ducts',
           badge: 'Ventless · MEP',
-          description: 'Translate no-duct building constraints into 17 verified Heat Pump & Ventless laundry units.',
+          description: `Translate no-duct building constraints into ${ventlessCnt} verified Heat Pump & Ventless laundry units.`,
           prompt: UC7_PRESET_PROMPTS[1].prompt
         },
         {

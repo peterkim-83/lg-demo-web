@@ -7899,17 +7899,17 @@ def compile_plan_to_a2ui_messages(
         reb_summary = (
             f"{rebates[0].get('name', 'Active Rebate')} (Ends {rebates[0].get('end_date') or 'N/A'})"
             if rebates and isinstance(rebates[0], dict)
-            else "No active rebate listed in SQLite"
+            else "No active rebate listed"
         )
         spec_rows: list[dict[str, Any]] = [
             {"label": "List Price (USD)", "value": f"${_effective_price(p):,.0f} USD", "mono": True},
             {"label": "Retail Benchmark", "value": _street_low_label(p), "tone": "positive" if p.get("retail_low_usd") else ""},
             {"label": "Dimensions (W × D × H)", "value": f"{_fmt_in(p.get('width_in'))} × {_fmt_in(p.get('depth_in'))} × {_fmt_in(p.get('height_in'))}", "mono": True},
             {"label": "90° Door Open (W / D)", "value": f"{_fmt_in(p.get('door_open_width_in'))} / {_fmt_in(p.get('door_open_depth_in'))}", "mono": True},
-            {"label": "Installation Clearances", "value": str(p.get("clearance_text") or "Not specified in SQLite — check Spec PDF")},
-            {"label": "Shipping Weight", "value": f"{float(p['shipping_weight_lbs']):g} lbs" if p.get("shipping_weight_lbs") else "Not specified in SQLite", "mono": True},
-            {"label": "Shipping Volume", "value": f"{float(p['cubic_feet']):g} ft³" if p.get("cubic_feet") else "Not specified in SQLite", "mono": True},
-            {"label": "Annual Energy Draw", "value": f"{int(round(float(p['energy_kwh_yr'])))} kWh/yr" if p.get("energy_kwh_yr") else "Not specified in SQLite"},
+            {"label": "Installation Clearances", "value": str(p.get("clearance_text") or "Not specified in catalog — check Spec PDF")},
+            {"label": "Shipping Weight", "value": f"{float(p['shipping_weight_lbs']):g} lbs" if p.get("shipping_weight_lbs") else "Not specified in catalog", "mono": True},
+            {"label": "Shipping Volume", "value": f"{float(p['cubic_feet']):g} ft³" if p.get("cubic_feet") else "Not specified in catalog", "mono": True},
+            {"label": "Annual Energy Draw", "value": f"{int(round(float(p['energy_kwh_yr'])))} kWh/yr" if p.get("energy_kwh_yr") else "Not specified in catalog"},
             *(
                 [{"label": "Noise Rating", "value": f"{float(p['noise_dba']):g} dBA", "mono": True}]
                 if isinstance(p.get("noise_dba"), (int, float)) and float(p["noise_dba"]) > 0
@@ -7932,7 +7932,7 @@ def compile_plan_to_a2ui_messages(
             "id": "inspSpecs",
             "component": "SpecTable",
             "title": f"{p['sku']} — Verified Technical Specifications & Rebates",
-            "badge": "SQLite Verified",
+            "badge": "Catalog Verified",
             "badgeTone": "emerald",
             "rows": spec_rows,
             "actions": [
@@ -10607,7 +10607,7 @@ def build_submittal_readiness_surface(
                         "title": f"Submittal Readiness Audit ({len(audited_items)} SKUs)",
                         "subtitle": f"Project {proj_id} · Verified specifications, clearances, and LG Sales Rep verification gaps.",
                         "badge": f"{readiness}% Attached",
-                        "badgeTone": "emerald" if readiness >= 75 else "amber",
+                        "badgeTone": "emerald" if readiness >= 75 else "warning",
                     },
                     {
                         "id": "submittalBoard",
@@ -10665,7 +10665,7 @@ def build_uncached_luxury_surface(
                 "are not fabricated at runtime. Grounded LG Studio & LG Signature alternatives are shown below."
             ),
             "badge": "0% Auto-Discount · SPA Required",
-            "badgeTone": "amber",
+            "badgeTone": "warning",
         },
         {
             "id": "luxNotice",
@@ -10888,13 +10888,13 @@ def _finalize_nl_turn(
         sub_intent = nl_ctx.get("collab_sub_intent") or "bsr_request"
         ws_ctx = nl_ctx.get("workspace_context") or {}
         if sub_intent == "submittal":
-            reply_txt = "Generated Submittal Readiness Gap Audit grounded in skulytics.db. Missing items can be routed directly as a [UC7-TECH] BSR sign-off request."
+            reply_txt = "Generated Submittal Readiness Gap Audit from the verified LG commercial catalog. Missing items can be routed directly as a [UC7-TECH] Sales Rep sign-off request."
             msgs = build_submittal_readiness_surface(items, workspace_context=ws_ctx)
             surface_type = "Submittal Audit"
         else:
-            reply_txt = "Prepared structured BSR collaboration composer with frozen revision reference and $0 / TBD installation kit checklist."
+            reply_txt = "Prepared structured Sales Rep collaboration composer with frozen revision reference and $0 / TBD installation kit checklist."
             msgs = build_bsr_collab_composer_surface(items, workspace_context=ws_ctx, user_message=user_message)
-            surface_type = "BSR Collaboration"
+            surface_type = "Sales Rep Collaboration"
         session_state["stage"] = "discover"
         _record_history(session_state, user_message, "discover", reply_txt)
         _SESSION_STORE.set(session_id, session_state, cfg["sessionTtlSeconds"], sqlite_path=sqlite_path)

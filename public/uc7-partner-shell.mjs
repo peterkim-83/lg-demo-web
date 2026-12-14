@@ -174,6 +174,7 @@ export function createUc7PartnerShell({
   }
 
   function renderLoadingOverlay() {
+    if (destroyed) return;
     resolvedHeaderEl?.classList?.toggle('is-loading', loadingCount > 0);
     if (!resolvedPaneEl || typeof resolvedPaneEl.querySelector !== 'function' || typeof document === 'undefined') return;
     const existing = resolvedPaneEl.querySelector('.uc7-pp-loading-overlay');
@@ -189,7 +190,9 @@ export function createUc7PartnerShell({
     const overlay = document.createElement('div');
     overlay.className = 'uc7-pp-loading-overlay';
     overlay.innerHTML = `<div class="uc7-pp-loading-pill" role="status" aria-live="polite"><span class="uc7-pp-spinner" aria-hidden="true"></span><span data-uc7-loading-label>${escapeHtml(loadingMessage || 'Syncing workspace...')}</span></div>`;
-    resolvedPaneEl.prepend(overlay);
+    if (typeof resolvedPaneEl.prepend === 'function') {
+      resolvedPaneEl.prepend(overlay);
+    }
   }
 
   async function withLoading(message, fn) {
@@ -242,10 +245,14 @@ export function createUc7PartnerShell({
 
   async function loadAll({ preserveProjectId = true } = {}) {
     if (!apiClient || destroyed) return;
-    meData = await apiClient.getMe();
-    const projRes = await apiClient.listProjects();
+    const [meRes, projRes, reqRes] = await Promise.all([
+      apiClient.getMe(),
+      apiClient.listProjects(),
+      apiClient.listRequests(),
+    ]);
+    if (destroyed || !active) return;
+    meData = meRes;
     projects = Array.isArray(projRes?.projects) ? projRes.projects : [];
-    const reqRes = await apiClient.listRequests();
     requests = Array.isArray(reqRes?.requests) ? reqRes.requests : [];
 
     const targetId = preserveProjectId && activeProject?.project_id
@@ -1254,7 +1261,20 @@ export function createUc7PartnerShell({
   async function activate() {
     if (!apiClient || active || destroyed) return;
     active = true;
-    await loadAll({ preserveProjectId: false });
+    if (activeTab !== 'a2ui_canvas') {
+      showStaticPane(true);
+    }
+    try {
+      await withLoading('Loading Partner Portal...', async () => {
+        await loadAll({ preserveProjectId: false });
+      });
+    } catch (err) {
+      if (!meData) {
+        active = false;
+        showStaticPane(false);
+      }
+      throw err;
+    }
   }
 
   function deactivate() {
@@ -1271,6 +1291,8 @@ export function createUc7PartnerShell({
   function destroy() {
     destroyed = true;
     active = false;
+    loadingCount = 0;
+    loadingMessage = '';
     headerAbort?.abort();
     paneAbort?.abort();
     headerAbort = null;

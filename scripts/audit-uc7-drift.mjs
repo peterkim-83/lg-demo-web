@@ -1,0 +1,309 @@
+#!/usr/bin/env node
+/**
+ * Static Drift & Hygiene Audit Gate for UC7 (Web App <-> Salesforce UIBundle <-> FastAPI).
+ * Checks:
+ *   1. Zero-Fork file parity (public/uc7-*.mjs + vendor/a2ui-v1.mjs vs salesforceapp/src/uc7/)
+ *   2. CSS class drift across public/uc7-partner-shell.mjs, public/uc7-a2ui.css, and uc7-sf.css
+ *   3. Hardcoded catalog counts, unformatted raw enums, legacy BSR labels, dev jargon, invalid badgeTone
+ *   4. Salesforce host leakage (Local Preset, Google login, Demo Rep Simulator)
+ */
+import { createHash } from 'node:crypto';
+import { existsSync, readdirSync, readFileSync, statSync } from 'node:fs';
+import { dirname, join, relative, resolve } from 'node:path';
+import { fileURLToPath } from 'node:url';
+
+const __filename = fileURLToPath(import.meta.url);
+const __dirname = dirname(__filename);
+const REPO_ROOT = resolve(__dirname, '..');
+
+const PUBLIC_DIR = resolve(REPO_ROOT, 'public');
+const SF_BUNDLE_SRC = resolve(
+  REPO_ROOT,
+  'salesforce-app',
+  'force-app',
+  'main',
+  'default',
+  'uiBundles',
+  'salesforceapp',
+  'src'
+);
+const SF_UC7_DIR = resolve(SF_BUNDLE_SRC, 'uc7');
+
+const SYNCED_FILES = [
+  'uc7-a2ui-catalog.mjs',
+  'uc7-a2ui-presets.mjs',
+  'uc7-a2ui-export.mjs',
+  'uc7-partner-transport.mjs',
+  'uc7-partner-shell.mjs',
+  'vendor/a2ui-v1.mjs',
+];
+
+function sha256(filePath) {
+  return createHash('sha256').update(readFileSync(filePath)).digest('hex');
+}
+
+function walkFiles(dir) {
+  const out = [];
+  if (!existsSync(dir)) return out;
+  for (const ent of readdirSync(dir, { withFileTypes: true })) {
+    const full = join(dir, ent.name);
+    if (ent.isDirectory()) out.push(...walkFiles(full));
+    else out.push(full);
+  }
+  return out;
+}
+
+function escapeRegExp(str) {
+  return str.replace(/[.*+?^${}()|[\]\\]/g, '\\$&');
+}
+
+function checkZeroForkParity() {
+  const issues = [];
+  for (const rel of SYNCED_FILES) {
+    const src = resolve(PUBLIC_DIR, rel);
+    const dst = resolve(SF_UC7_DIR, rel);
+    if (!existsSync(src)) {
+      issues.push(`Missing source file: ${relative(REPO_ROOT, src)}`);
+      continue;
+    }
+    if (!existsSync(dst)) {
+      issues.push(`Missing synced SF file: ${relative(REPO_ROOT, dst)}`);
+      continue;
+    }
+    const srcBytes = statSync(src).size;
+    const dstBytes = statSync(dst).size;
+    const srcHash = sha256(src);
+    const dstHash = sha256(dst);
+    if (srcBytes !== dstBytes || srcHash !== dstHash) {
+      issues.push(
+        `Parity mismatch for ${rel}: public (${srcBytes}B, ${srcHash.slice(0, 12)}) != sf (${dstBytes}B, ${dstHash.slice(0, 12)})`
+      );
+    }
+  }
+  return { name: '1. Zero-Fork File Parity', ok: issues.length === 0, issues };
+}
+
+function checkCssDrift() {
+  const issues = [];
+  const shellPath = resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs');
+  const pubCssPath = resolve(PUBLIC_DIR, 'uc7-a2ui.css');
+  const sfCssPath = resolve(SF_BUNDLE_SRC, 'uc7-sf.css');
+
+  const shell = readFileSync(shellPath, 'utf8');
+  const pubCss = readFileSync(pubCssPath, 'utf8');
+  const sfCss = readFileSync(sfCssPath, 'utf8');
+
+  const usedClasses = new Set();
+  for (const m of shell.matchAll(/class="([^"]+)"/g)) {
+    const clean = m[1].replace(/\$\{[^}]+\}/g, ' ');
+    for (const tok of clean.split(/\s+/)) {
+      if (tok && /^[a-zA-Z_-][a-zA-Z0-9_-]*$/.test(tok)) {
+        usedClasses.add(tok);
+      }
+    }
+  }
+  for (const m of shell.matchAll(/className\s*=\s*['"]([^'"]+)['"]/g)) {
+    for (const tok of m[1].split(/\s+/)) {
+      if (tok) usedClasses.add(tok);
+    }
+  }
+  for (const m of shell.matchAll(/classList\.(?:add|toggle|remove)\(\s*['"]([^'"]+)['"]/g)) {
+    usedClasses.add(m[1]);
+  }
+  for (const m of shell.matchAll(/['"]((?:is|uc7)-[a-z0-9_-]+)['"]/g)) {
+    usedClasses.add(m[1]);
+  }
+
+  for (const cls of [...usedClasses].sort()) {
+    if (cls.endsWith('-')) continue;
+    const re = new RegExp(`\\.${escapeRegExp(cls)}(?![a-zA-Z0-9_-])`);
+    const inPub = re.test(pubCss);
+    const inSf = re.test(sfCss);
+    if (!inPub) issues.push(`CSS class .${cls} used in uc7-partner-shell.mjs is missing in public/uc7-a2ui.css`);
+    if (!inSf) issues.push(`CSS class .${cls} used in uc7-partner-shell.mjs is missing in salesforceapp/src/uc7-sf.css`);
+  }
+
+  const partnerPrefixes = [
+    'uc7-ph-',
+    'uc7-pp-',
+    'uc7-bom-',
+    'uc7-desk-',
+    'uc7-sub-',
+    'uc7-tier-',
+    'uc7-eol-',
+    'uc7-pkg-',
+    'uc7-acc-',
+    'uc7-req-',
+    'uc7-partner-',
+  ];
+  const extractSelectors = (css) => {
+    const set = new Set();
+    for (const m of css.matchAll(/\.(uc7-[a-z0-9_-]+)/g)) {
+      if (partnerPrefixes.some((p) => m[1].startsWith(p))) set.add(m[1]);
+    }
+    return set;
+  };
+  const pubSel = extractSelectors(pubCss);
+  const sfSel = extractSelectors(sfCss);
+  for (const s of [...pubSel].sort()) {
+    if (!sfSel.has(s)) issues.push(`Partner selector .${s} exists in public/uc7-a2ui.css but is missing in uc7-sf.css`);
+  }
+  for (const s of [...sfSel].sort()) {
+    if (!pubSel.has(s)) issues.push(`Partner selector .${s} exists in uc7-sf.css but is missing in public/uc7-a2ui.css`);
+  }
+
+  return { name: '2. CSS Class & Selector Parity', ok: issues.length === 0, issues };
+}
+
+function checkStringsEnumsAndJargon() {
+  const issues = [];
+  const targets = [
+    resolve(PUBLIC_DIR, 'uc7-a2ui-catalog.mjs'),
+    resolve(PUBLIC_DIR, 'uc7-a2ui-presets.mjs'),
+    resolve(PUBLIC_DIR, 'uc7-a2ui-export.mjs'),
+    resolve(PUBLIC_DIR, 'uc7-a2ui-demo.mjs'),
+    resolve(PUBLIC_DIR, 'uc7-partner-transport.mjs'),
+    resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs'),
+    resolve(SF_BUNDLE_SRC, 'pages', 'Uc7StudioPage.tsx'),
+    resolve(SF_BUNDLE_SRC, 'layout', 'appLayout.tsx'),
+    resolve(REPO_ROOT, 'server', 'uc7_a2ui.py'),
+  ];
+
+  const hardcodedCountRe = /\b(?:332|195|435|261|139)\s*(?:LG|Comp|SKU|Models|Refs|Verified|Active)\b|\b17\s+verified\b|\b7\s+Brands\b/i;
+  const devJargonRe = /["'`][^"'`\n]*(?:Not specified in SQLite|No active rebate listed in SQLite|SQLite Verified|grounded in skulytics\.db|UC7_OCI_FastAPI_Cred|Stage 2\s*\(Named Credential|Live Apex Proxy Error)[^"'`\n]*["'`]/i;
+  const invalidBadgeToneRe = /["']badgeTone["']\s*:\s*["']amber["']/;
+  const bsrSanitizeStripRe = /\b(?:PENDING_BSR|BSR_CONFIRMED|bsr_requests|bsr_response|bsr_response_json|bsr_comment|bsr_decision|bsr_note|submit_bsr_request|AWAITING_BSR|demoBsrSimulatorEnabled|uc7-ph-bsr|uc7-bsr|bsrRequests|build_bsr_collab_composer_surface)\b/g;
+
+  for (const filePath of targets) {
+    if (!existsSync(filePath)) continue;
+    const rel = relative(REPO_ROOT, filePath);
+    const isPy = filePath.endsWith('.py');
+    const lines = readFileSync(filePath, 'utf8').split(/\r?\n/);
+    let inPyDocstring = false;
+
+    lines.forEach((line, idx) => {
+      const t = line.trim();
+      if (!t) return;
+      if (isPy) {
+        const tripleMatches = (t.match(/"""|'''/g) || []).length;
+        if (inPyDocstring) {
+          if (tripleMatches % 2 === 1) inPyDocstring = false;
+          return;
+        }
+        if (t.startsWith('"""') || t.startsWith("'''")) {
+          if (tripleMatches === 1) inPyDocstring = true;
+          return;
+        }
+        if (t.startsWith('#')) return;
+      } else {
+        if (t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) return;
+      }
+
+      if (hardcodedCountRe.test(line)) {
+        issues.push(`[hardcoded-count] ${rel}:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+      if (devJargonRe.test(line)) {
+        issues.push(`[dev-jargon] ${rel}:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+      if (invalidBadgeToneRe.test(line)) {
+        issues.push(`[invalid-badge-tone] ${rel}:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+
+      // Check user-facing BSR literals (skip regex literals and test files)
+      const cleaned = line.replace(bsrSanitizeStripRe, '');
+      const hasQuotedBsr = /['"`>][^'"`<]*\bBSR\b[^'"`<]*['"`<]/.test(cleaned);
+      const isSanitizerRegex = /\/[^/\n]*BSR[^/\n]*\/[gimuy]*/.test(cleaned) || /\.replace\(\/\\bBSR\\b/.test(line);
+      const isPayloadKeyOrInternal = /requested_by|assigned_bsr|data-uc7|demo_bsr/i.test(cleaned);
+      if (hasQuotedBsr && !isSanitizerRegex && !isPayloadKeyOrInternal) {
+        issues.push(`[legacy-bsr-copy] ${rel}:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+    });
+  }
+
+  // Raw enums interpolated directly into HTML template in uc7-partner-shell.mjs without formatter
+  const shellPath = resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs');
+  const shellLines = readFileSync(shellPath, 'utf8').split(/\r?\n/);
+  const rawEnumTokenRe = /\b(?:REFERENCE_ESTIMATE|BSR_CONFIRMED|PENDING_SF|RECONCILE_NEEDED|PRICE_LOCK_EXPIRED|COUNTER_OFFERED|PENDING_BSR)\b/;
+  shellLines.forEach((line, idx) => {
+    const t = line.trim();
+    if (!t || t.startsWith('//') || t.startsWith('*')) return;
+    if (/\$\{[^}]*(?:status|pricing_status|sync_status|effective_status|effective_pricing_status|request_type)[^}]*\}/.test(line)) {
+      const okWrapped = /format(?:ProjectStatus|PricingStatus|SyncStatus|RequestDecision|BrandTier|UserFacing)|statusLabel|BadgeClass|st-\$\{|\?\s*['"]is-/.test(line);
+      const isSafeCheck = /===|!==/.test(line) && !/>[^<]*\$\{[^}]*status[^}]*\}[^<]*</.test(line);
+      const isRawAuditStatus = /chk\.status|r\.sf_task_status/.test(line);
+      if (!okWrapped && !isSafeCheck && !isRawAuditStatus) {
+        issues.push(`[unformatted-enum-interp] public/uc7-partner-shell.mjs:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+    }
+    if (rawEnumTokenRe.test(line)) {
+      const allowedContext = /if\s*\(|===|!==|<option\s+value=|data-uc7-|\?\s*['"]|case\s+['"]|\bfilter\(/.test(line);
+      if (!allowedContext) {
+        issues.push(`[raw-enum-literal] public/uc7-partner-shell.mjs:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+    }
+  });
+
+  return { name: '3. Hardcoded Counts, Raw Enums, BSR & Jargon', ok: issues.length === 0, issues };
+}
+
+function checkSalesforceHostLeakage() {
+  const issues = [];
+  const shell = readFileSync(resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs'), 'utf8');
+  if (!/const\s+showSim\s*=\s*normalizedHostMode\s*===\s*['"]web['"]/.test(shell)) {
+    issues.push('uc7-partner-shell.mjs missing strict normalizedHostMode === "web" gate for showSim');
+  }
+  if (!/showSim\s*&&\s*isActionable/.test(shell)) {
+    issues.push('uc7-partner-shell.mjs Demo Rep Review button is not gated behind showSim');
+  }
+
+  const sfSrcFiles = walkFiles(SF_BUNDLE_SRC).filter((fp) => {
+    const norm = fp.replace(/\\/g, '/');
+    if (norm.includes('/src/uc7/')) return false;
+    if (/\.test\.[tj]sx?$/.test(norm)) return false;
+    return /\.(tsx?|mjs|css)$/.test(norm);
+  });
+
+  const leakRe = /Local Preset|Sign in with Google|Demo Rep Review|UC7_OCI_FastAPI_Cred|Stage 2\s*\(Named Credential/i;
+  for (const fp of sfSrcFiles) {
+    const rel = relative(REPO_ROOT, fp);
+    const lines = readFileSync(fp, 'utf8').split(/\r?\n/);
+    lines.forEach((line, idx) => {
+      const t = line.trim();
+      if (!t || t.startsWith('//') || t.startsWith('/*') || t.startsWith('*')) return;
+      if (leakRe.test(line)) {
+        issues.push(`[sf-host-leak] ${rel}:${idx + 1}: ${t.slice(0, 120)}`);
+      }
+    });
+  }
+
+  return { name: '4. Salesforce Host Leakage', ok: issues.length === 0, issues };
+}
+
+function main() {
+  const checks = [
+    checkZeroForkParity(),
+    checkCssDrift(),
+    checkStringsEnumsAndJargon(),
+    checkSalesforceHostLeakage(),
+  ];
+
+  let allOk = true;
+  console.log('[audit-uc7-drift] Running 4 static UC7 consistency & drift checks...');
+  for (const chk of checks) {
+    console.log(`  ${chk.ok ? 'PASS' : 'FAIL'} - ${chk.name}`);
+    if (!chk.ok) {
+      allOk = false;
+      for (const issue of chk.issues) {
+        console.error(`    * ${issue}`);
+      }
+    }
+  }
+
+  if (!allOk) {
+    console.error('[audit-uc7-drift] Drift detected. Run `npm --prefix salesforce-app run sync:uc7` or fix reported issues.');
+    process.exit(1);
+  }
+  console.log('[audit-uc7-drift] All 4 static gates passed with zero drift.');
+}
+
+main();

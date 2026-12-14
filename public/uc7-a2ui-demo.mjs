@@ -986,6 +986,9 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
     try {
       const client = await getFirebaseBrowserAuthClient();
       state.authClient = client;
+      if (typeof client.auth?.authStateReady === 'function') {
+        await client.auth.authStateReady();
+      }
       state.user = client.auth.currentUser || null;
       client.authMod.onAuthStateChanged(client.auth, (user) => {
         state.user = user || null;

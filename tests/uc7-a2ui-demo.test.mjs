@@ -1235,6 +1235,8 @@ test('UC7 Concierge & OOS surfaces dynamically bind counts in Preset & Live mode
   assert.doesNotMatch(presetJson, /332 SKUs|332 LG|195 SKUs|195 Comp|261 Active/);
   assert.match(presetJson, /Offline Preview/);
   assert.match(presetJson, /Curated Offline Preview/);
+  assert.doesNotMatch(presetJson, /17 verified Heat Pump & Ventless/i);
+  assert.match(presetJson, /3 verified Heat Pump & Ventless/);
 
   const oosJson = JSON.stringify(buildUc7OutOfScopeSurface('Commercial TV'));
   assert.doesNotMatch(oosJson, /195 Refs|7 Brands/);
@@ -1254,4 +1256,5 @@ test('UC7 Concierge & OOS surfaces dynamically bind counts in Preset & Live mode
   assert.match(liveJson, /444 LG · 781 Comp SKUs/);
   assert.match(liveJson, /14 Brands/);
   assert.match(liveJson, /359 Active/);
+  assert.match(liveJson, /19 verified Heat Pump & Ventless/);
 });

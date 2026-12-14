@@ -726,9 +726,9 @@ export default function Uc7StudioPage() {
           role: 'assistant',
           text:
             engineMode === 'live'
-              ? `Live Apex Proxy Error: ${msg}. Verify External Credential UC7_OCI_FastAPI_Cred ApiKey parameter or switch to Local Preset.`
+              ? `Unable to reach LG Commercial services (${msg}). Please retry or contact your LG commercial administrator.`
               : `Error: ${msg}`,
-          badge: 'Proxy Error'
+          badge: 'Service Notice'
         }
       ]);
       setStatusIsError(true);
