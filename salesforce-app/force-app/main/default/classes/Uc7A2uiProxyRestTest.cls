@@ -444,11 +444,6 @@ private class Uc7A2uiProxyRestTest {
         System.assertEquals(200, RestContext.response.statusCode);
         System.assert(mock.lastEndpoint.endsWith('/uc7/partner/projects/PRJ-1/submittal-audit?persona=builder_vp'));
 
-        setupRestContext('POST', '/services/apexrest/uc7/a2ui/partner/demo/reset', '{}');
-        Uc7A2uiProxyRest.handlePost();
-        System.assertEquals(200, RestContext.response.statusCode);
-        System.assert(mock.lastEndpoint.endsWith('/uc7/partner/demo/reset'));
-
         setupRestContext('POST', '/services/apexrest/uc7/a2ui/partner/projects?persona=contract_dist', '{"project_name":"New Project"}');
         Uc7A2uiProxyRest.handlePost();
         System.assertEquals(200, RestContext.response.statusCode);
@@ -526,5 +521,82 @@ private class Uc7A2uiProxyRestTest {
         Uc7A2uiProxyRest.handlePost();
         System.assertEquals(404, RestContext.response.statusCode);
         Test.stopTest();
+    }
+
+    @IsTest
+    static void testPartnerDemoResetDeletesOnlyUc7DemoRecords() {
+        Opportunity uc7Opp = new Opportunity(
+            Name = '[PRJ-DEMO-BLD-DRAFT][UC7] Austin',
+            StageName = 'Prospecting',
+            CloseDate = Date.today().addDays(30)
+        );
+        Opportunity unrelatedOpp = new Opportunity(
+            Name = 'Standard Commercial Deal',
+            StageName = 'Prospecting',
+            CloseDate = Date.today().addDays(30)
+        );
+        insert new List<Opportunity>{ uc7Opp, unrelatedOpp };
+
+        Task uc7Task = new Task(
+            Subject = '[REQ-2026-1001][UC7-SPA] Austin',
+            WhatId = uc7Opp.Id,
+            Status = 'Not Started'
+        );
+        Task unrelatedTask = new Task(
+            Subject = 'Follow up call',
+            WhatId = unrelatedOpp.Id,
+            Status = 'Not Started'
+        );
+        insert new List<Task>{ uc7Task, unrelatedTask };
+
+        MockHttp mock = new MockHttp(200, '{"reset":true,"projects":9}');
+        Test.setMock(HttpCalloutMock.class, mock);
+        setupRestContext('POST', '/services/apexrest/uc7/a2ui/partner/demo/reset', '{}');
+
+        Test.startTest();
+        Uc7A2uiProxyRest.handlePost();
+        Test.stopTest();
+
+        System.assertEquals(200, RestContext.response.statusCode);
+        System.assert(mock.lastEndpoint.endsWith('/uc7/partner/demo/reset'));
+        Map<String, Object> parsed = (Map<String, Object>) JSON.deserializeUntyped(RestContext.response.responseBody.toString());
+        System.assertEquals(true, parsed.get('reset'));
+        System.assertEquals(1, Integer.valueOf(String.valueOf(parsed.get('sf_deleted_tasks'))));
+        System.assertEquals(1, Integer.valueOf(String.valueOf(parsed.get('sf_deleted_opportunities'))));
+
+        System.assertEquals(0, [SELECT COUNT() FROM Task WHERE Id = :uc7Task.Id]);
+        System.assertEquals(0, [SELECT COUNT() FROM Opportunity WHERE Id = :uc7Opp.Id]);
+        System.assertEquals(1, [SELECT COUNT() FROM Task WHERE Id = :unrelatedTask.Id]);
+        System.assertEquals(1, [SELECT COUNT() FROM Opportunity WHERE Id = :unrelatedOpp.Id]);
+    }
+
+    @IsTest
+    static void testPartnerDemoResetOciFailurePerformsZeroDml() {
+        Opportunity uc7Opp = new Opportunity(
+            Name = '[PRJ-DEMO-FAIL][UC7] Houston',
+            StageName = 'Prospecting',
+            CloseDate = Date.today().addDays(30)
+        );
+        insert uc7Opp;
+        Task uc7Task = new Task(
+            Subject = '[REQ-2026-9999][UC7-TECH] Houston',
+            WhatId = uc7Opp.Id,
+            Status = 'Not Started'
+        );
+        insert uc7Task;
+
+        MockHttp mock = new MockHttp(500, '{"detail":"OCI error"}');
+        Test.setMock(HttpCalloutMock.class, mock);
+        setupRestContext('POST', '/services/apexrest/uc7/a2ui/partner/demo/reset', '{}');
+
+        Test.startTest();
+        Uc7A2uiProxyRest.handlePost();
+        Integer dmls = Limits.getDmlStatements();
+        Test.stopTest();
+
+        System.assertEquals(500, RestContext.response.statusCode);
+        System.assertEquals(0, dmls);
+        System.assertEquals(1, [SELECT COUNT() FROM Task WHERE Id = :uc7Task.Id]);
+        System.assertEquals(1, [SELECT COUNT() FROM Opportunity WHERE Id = :uc7Opp.Id]);
     }
 }

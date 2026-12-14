@@ -495,6 +495,73 @@ global with sharing class Uc7A2uiProxyRest {
         writeJson(200, bodyMap);
     }
 
+    // Unified Demo Reset: Callout OCI reset FIRST, then clean up UC7 demo Tasks & Opportunities in Sales Cloud
+    private static void handlePartnerDemoResetWithSalesCloudCleanup(Map<String, Object> payload) {
+        String sfUser = getAuthoritativeSfUser();
+
+        HttpRequest req = new HttpRequest();
+        req.setEndpoint(NAMED_CREDENTIAL + '/uc7/partner/demo/reset');
+        req.setMethod('POST');
+        req.setHeader('Content-Type', 'application/json');
+        req.setHeader('Accept', 'application/json');
+        req.setHeader('X-Salesforce-User', sfUser);
+        req.setHeader('X-Salesforce-Org-Id', UserInfo.getOrganizationId());
+        req.setTimeout(30000);
+        req.setBody(JSON.serialize(payload != null ? payload : new Map<String, Object>()));
+
+        HttpResponse resp;
+        try {
+            resp = new Http().send(req);
+        } catch (System.CalloutException e) {
+            writeJson(502, new Map<String, Object>{ 'error' => e.getMessage(), 'code' => 'CALLOUT_ERROR' });
+            return;
+        }
+        if (resp.getStatusCode() < 200 || resp.getStatusCode() >= 300) {
+            writeRawJson(resp.getStatusCode(), resp.getBody());
+            return;
+        }
+
+        Map<String, Object> outMap = new Map<String, Object>{ 'reset' => true };
+        try {
+            Object parsed = String.isBlank(resp.getBody()) ? null : JSON.deserializeUntyped(resp.getBody());
+            if (parsed instanceof Map<String, Object>) {
+                outMap = (Map<String, Object>) parsed;
+            }
+        } catch (Exception e) {
+            outMap.put('rawBody', resp.getBody());
+        }
+
+        Integer deletedTasks = 0;
+        Integer deletedOpps = 0;
+        try {
+            List<Task> uc7Tasks = [
+                SELECT Id
+                FROM Task
+                WHERE Subject LIKE '[REQ-%' OR Subject LIKE '%[UC7-%'
+            ];
+            if (!uc7Tasks.isEmpty()) {
+                delete uc7Tasks;
+                deletedTasks = uc7Tasks.size();
+            }
+
+            List<Opportunity> uc7Opps = [
+                SELECT Id
+                FROM Opportunity
+                WHERE Name LIKE '[PRJ-%' OR Name LIKE '%[UC7]%'
+            ];
+            if (!uc7Opps.isEmpty()) {
+                delete uc7Opps;
+                deletedOpps = uc7Opps.size();
+            }
+        } catch (Exception dmlEx) {
+            outMap.put('sf_cleanup_warning', dmlEx.getMessage());
+        }
+
+        outMap.put('sf_deleted_tasks', deletedTasks);
+        outMap.put('sf_deleted_opportunities', deletedOpps);
+        writeJson(resp.getStatusCode(), outMap);
+    }
+
     // Partner -> Sales Cloud Outbound Path (Callout-before-DML + single Queueable /link-sf)
     private static void handlePartnerCreateRequestWithSalesCloudSync(Map<String, Object> payload) {
         String sfUser = getAuthoritativeSfUser();
@@ -891,7 +958,7 @@ global with sharing class Uc7A2uiProxyRest {
 
         // Strict Method + Path Allowlist for Partner Portal POST routes
         if (subPathLower == 'partner/demo/reset') {
-            forwardPartnerCall('POST', '/uc7/partner/demo/reset', payload);
+            handlePartnerDemoResetWithSalesCloudCleanup(payload);
             return;
         }
         if (subPathLower == 'partner/projects') {
