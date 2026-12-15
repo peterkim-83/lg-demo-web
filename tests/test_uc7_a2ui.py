@@ -2527,10 +2527,11 @@ def test_true_3phase_progressive_hydration_scaffold_order(tmp_path, monkeypatch)
     a2ui_msgs = [dt for ev, dt in events if ev == "a2ui_message"]
     assert sum(1 for m in a2ui_msgs if "deleteSurface" in m) == 0
     assert sum(1 for m in a2ui_msgs if "createSurface" in m) == 1
-    assert sum(1 for m in a2ui_msgs if "updateComponents" in m) == 2
+    assert sum(1 for m in a2ui_msgs if "updateComponents" in m) >= 2
+    assert any(ev == "stream_block" and dt.get("blockIndex") == 1 for ev, dt in events)
     uc_indices = [i for i, m in enumerate(a2ui_msgs) if "updateComponents" in m]
     cs_indices = [i for i, m in enumerate(a2ui_msgs) if "createSurface" in m]
-    assert cs_indices[0] < uc_indices[0] < uc_indices[1]
+    assert cs_indices[0] < uc_indices[0] < uc_indices[-1]
     assert events[done_idx][1]["count"] == len(a2ui_msgs)
 
 
@@ -3530,5 +3531,58 @@ def test_luxury_rfp_ve_flagship_sorting_tier_matching_and_spa_discount(tmp_path)
     oos_json = json.dumps(uc7.build_out_of_scope_surface("TV signage", facets, counts=counts))
     assert "139 SKUs" not in oos_json
     assert f'{counts["competitor_refs"]} SKUs' in oos_json
+
+
+def test_parse_commentary_response_strips_glued_a2ui_patch_marker():
+    uc7 = _load_uc7_module()
+    glued = (
+        "For senior living, I found one LG dishwasher matching your ADA cap; "
+        "please verify clearance details on the official spec sheet for any gaps not shown in the entry.A2UI_PATCH---\n"
+        '{"eyebrow":"Senior Living","title":"ADA Dishwasher","subtitle":"1 verified match"}'
+    )
+    prose, patch = uc7._parse_commentary_response(glued)
+    assert "A2UI_PATCH" not in prose
+    assert not prose.endswith("---")
+    assert prose.endswith("in the entry.")
+    assert isinstance(patch, dict)
+    assert patch["subtitle"] == "1 verified match"
+
+    partial_glued = "Concise B2B executive summary.A2UI_PATCH---"
+    prose_only, no_patch = uc7._parse_commentary_response(partial_glued)
+    assert prose_only == "Concise B2B executive summary."
+    assert no_patch is None
+
+
+def test_split_a2ui_messages_into_waves_emits_block_metadata_and_preserves_validity():
+    uc7 = _load_uc7_module()
+    msgs = [
+        {"version": "1.0", "createSurface": {"surfaceId": uc7.DEFAULT_SURFACE_ID, "catalogId": uc7.LG_B2B_CATALOG_ID}},
+        {"version": "1.0", "updateDataModel": {"surfaceId": uc7.DEFAULT_SURFACE_ID, "path": "/", "value": {"stage": "discover"}}},
+        {
+            "version": "1.0",
+            "updateComponents": {
+                "surfaceId": uc7.DEFAULT_SURFACE_ID,
+                "components": [
+                    {"id": "root", "component": "Column", "children": ["hdr", "c1", "steps"]},
+                    {"id": "hdr", "component": "SectionHeader", "title": "ADA Dishwashers"},
+                    {"id": "c1", "component": "ProductCard", "title": "ADFD5448AT"},
+                    {"id": "steps", "component": "Row", "children": ["s1"]},
+                    {"id": "s1", "component": "Text", "text": "Compare"},
+                ],
+            },
+        },
+    ]
+    waves = uc7._split_a2ui_messages_into_waves(msgs)
+    assert len(waves) == 4  # setup + 3 root children
+    assert waves[0][0] is None
+    assert len(waves[0][1]) == 2  # createSurface + updateDataModel
+
+    assert waves[1][0] == {"component": "SectionHeader", "id": "hdr", "blockIndex": 1, "totalBlocks": 3}
+    assert waves[2][0] == {"component": "ProductCard", "id": "c1", "blockIndex": 2, "totalBlocks": 3}
+    assert waves[3][0] == {"component": "Row", "id": "steps", "blockIndex": 3, "totalBlocks": 3}
+
+    final_comps = waves[3][1][0]["updateComponents"]["components"]
+    assert {c["id"] for c in final_comps} == {"root", "hdr", "c1", "steps", "s1"}
+
 
 

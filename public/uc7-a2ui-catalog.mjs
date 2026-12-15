@@ -5151,6 +5151,316 @@ class LgDeferredTextField extends A2uiLitElement {
   }
 }
 
+export function validateSliderNumericInput(rawText, min = 0, max = 100) {
+  const trimmed = String(rawText ?? '').trim();
+  const minVal = Number.isFinite(Number(min)) ? Number(min) : 0;
+  const maxVal = Number.isFinite(Number(max)) ? Number(max) : 100;
+  if (!trimmed) {
+    return {
+      valid: false,
+      value: null,
+      error: `Enter a number between ${minVal} and ${maxVal}.`
+    };
+  }
+  const num = Number(trimmed);
+  if (!Number.isFinite(num)) {
+    return {
+      valid: false,
+      value: null,
+      error: 'Enter a valid number.'
+    };
+  }
+  if (num > maxVal) {
+    return {
+      valid: false,
+      value: null,
+      error: `Exceeds max cap (${maxVal}). Enter a value up to ${maxVal}.`
+    };
+  }
+  if (num < minVal) {
+    return {
+      valid: false,
+      value: null,
+      error: `Below minimum (${minVal}). Enter a value between ${minVal} and ${maxVal}.`
+    };
+  }
+  return { valid: true, value: num, error: '' };
+}
+
+class LgNumericSlider extends A2uiLitElement {
+  static tagName = 'lg-a2ui-slider';
+  static styles = [
+    SHARED_STYLES,
+    litCss`
+      :host {
+        display: block;
+        width: 100%;
+      }
+      .slider-wrap {
+        display: flex;
+        flex-direction: column;
+        gap: 8px;
+        width: 100%;
+      }
+      .slider-head {
+        display: flex;
+        align-items: center;
+        justify-content: space-between;
+        gap: 12px;
+      }
+      .lbl {
+        font-size: 12.5px;
+        font-weight: 600;
+        color: #141619;
+      }
+      .num-box {
+        display: inline-flex;
+        align-items: center;
+        gap: 6px;
+        flex-shrink: 0;
+      }
+      .num-input {
+        box-sizing: border-box;
+        width: 84px;
+        min-height: 30px;
+        padding: 4px 8px;
+        border: 1px solid #87837A;
+        border-radius: 6px;
+        background: #FFFFFF;
+        color: #141619;
+        font-family: 'IBM Plex Sans', -apple-system, BlinkMacSystemFont, sans-serif;
+        font-variant-numeric: tabular-nums;
+        font-size: 13px;
+        font-weight: 600;
+        text-align: right;
+        outline: none;
+        transition: border-color 150ms cubic-bezier(0.2, 0, 0, 1), box-shadow 150ms cubic-bezier(0.2, 0, 0, 1), background-color 150ms cubic-bezier(0.2, 0, 0, 1);
+      }
+      .num-input:hover {
+        border-color: #3E434D;
+      }
+      .num-input:focus {
+        border-color: #A50034;
+        box-shadow: 0 0 0 2px rgba(165, 0, 52, 0.14);
+      }
+      .num-input.invalid {
+        background: #FDF2F4;
+        border-color: #B91C1C;
+        color: #991B1B;
+        box-shadow: 0 0 0 2px rgba(185, 28, 28, 0.12);
+      }
+      .cap-hint {
+        font-size: 11.5px;
+        font-weight: 500;
+        color: #6C6960;
+        font-variant-numeric: tabular-nums;
+      }
+      .slider-range {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 100%;
+        height: 6px;
+        border-radius: 9999px;
+        background: linear-gradient(
+          to right,
+          #A50034 0%,
+          #A50034 var(--pct, 0%),
+          #E5E3DC var(--pct, 0%),
+          #E5E3DC 100%
+        );
+        border: 1px solid #D6D4CE;
+        outline: none;
+        cursor: pointer;
+      }
+      .slider-range::-webkit-slider-thumb {
+        -webkit-appearance: none;
+        appearance: none;
+        width: 16px;
+        height: 16px;
+        border-radius: 9999px;
+        background: #A50034;
+        border: 2px solid #FFFFFF;
+        box-shadow: 0 1px 4px rgba(20, 22, 25, 0.28);
+        cursor: pointer;
+        transition: transform 120ms ease;
+      }
+      .slider-range::-webkit-slider-thumb:hover {
+        transform: scale(1.1);
+      }
+      .slider-range::-moz-range-thumb {
+        width: 16px;
+        height: 16px;
+        border-radius: 9999px;
+        background: #A50034;
+        border: 2px solid #FFFFFF;
+        box-shadow: 0 1px 4px rgba(20, 22, 25, 0.28);
+        cursor: pointer;
+      }
+      .err-list {
+        font-size: 12px;
+        font-weight: 500;
+        line-height: 16px;
+        color: #B91C1C;
+      }
+    `
+  ];
+
+  constructor() {
+    super();
+    this._draftText = '';
+    this._localError = '';
+    this._isFocused = false;
+    this._submitAttempted = false;
+    this._lastPropValue = undefined;
+    this._onSubmitAttempt = () => {
+      this._submitAttempted = true;
+      const p = this.controller?.props;
+      if (p) {
+        const min = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
+        const max = Number.isFinite(Number(p.max)) ? Number(p.max) : 100;
+        const check = validateSliderNumericInput(this._draftText || String(p.value ?? min), min, max);
+        if (!check.valid) this._localError = check.error;
+      }
+      this.requestUpdate();
+    };
+  }
+
+  get hasValidationError() {
+    return Boolean(this._localError);
+  }
+
+  connectedCallback() {
+    super.connectedCallback?.();
+    if (typeof document !== 'undefined') {
+      document.addEventListener('uc7-form-submit-attempt', this._onSubmitAttempt);
+    }
+  }
+
+  disconnectedCallback() {
+    if (typeof document !== 'undefined') {
+      document.removeEventListener('uc7-form-submit-attempt', this._onSubmitAttempt);
+    }
+    super.disconnectedCallback?.();
+  }
+
+  render() {
+    const p = this.controller?.props;
+    if (!p) return '';
+
+    const min = Number.isFinite(Number(p.min)) ? Number(p.min) : 0;
+    const max = Number.isFinite(Number(p.max)) ? Number(p.max) : 100;
+    const rawStep = (typeof p.steps === 'number' && p.steps > 0 && max > min)
+      ? (max - min) / p.steps
+      : 1;
+    const stepAttr = Number.isInteger(rawStep) ? rawStep : Number(rawStep.toFixed(4));
+    const currentNum = Number.isFinite(Number(p.value)) ? Number(p.value) : min;
+    const clampedNum = Math.min(max, Math.max(min, currentNum));
+
+    if (!this._isFocused && !this._localError && this._lastPropValue !== currentNum) {
+      this._lastPropValue = currentNum;
+      this._draftText = String(currentNum);
+    } else if (!this._draftText && !this._isFocused) {
+      this._lastPropValue = currentNum;
+      this._draftText = String(currentNum);
+    }
+
+    const displayDraft = this._draftText;
+    const pct = max > min ? Math.min(100, Math.max(0, ((clampedNum - min) / (max - min)) * 100)) : 0;
+    const rangeId = `${this.domId}-range`;
+    const numId = `${this.domId}-num`;
+    const errId = `${this.domId}-err`;
+
+    const modelErrors = (p.isValid === false && Array.isArray(p.validationErrors))
+      ? p.validationErrors
+      : [];
+    const errorMsg = this._localError || (this._submitAttempted && modelErrors.length ? modelErrors.join(' · ') : '');
+    const showError = Boolean(errorMsg);
+
+    const onNumberFocus = () => {
+      this._isFocused = true;
+    };
+
+    const onNumberInput = (ev) => {
+      const raw = ev.target.value;
+      this._draftText = raw;
+      const check = validateSliderNumericInput(raw, min, max);
+      if (check.valid) {
+        this._localError = '';
+        this._lastPropValue = check.value;
+        p.setValue?.(check.value);
+      } else {
+        this._localError = check.error;
+      }
+      this.requestUpdate();
+    };
+
+    const onNumberBlur = () => {
+      this._isFocused = false;
+      const check = validateSliderNumericInput(this._draftText, min, max);
+      if (check.valid) {
+        this._localError = '';
+        this._draftText = String(check.value);
+        this._lastPropValue = check.value;
+        p.setValue?.(check.value);
+      } else {
+        this._localError = check.error;
+      }
+      this.requestUpdate();
+    };
+
+    const onRangeInput = (ev) => {
+      const next = Number(ev.target.value);
+      if (!Number.isFinite(next)) return;
+      this._localError = '';
+      this._draftText = String(next);
+      this._lastPropValue = next;
+      p.setValue?.(next);
+      this.requestUpdate();
+    };
+
+    return litHtml`
+      <div class="slider-wrap">
+        <div class="slider-head">
+          ${p.label ? litHtml`<label class="lbl" for=${rangeId}>${p.label}</label>` : litHtml`<span class="lbl"></span>`}
+          <div class="num-box">
+            <input
+              id=${numId}
+              type="number"
+              class="num-input ${showError ? 'invalid' : ''}"
+              min=${min}
+              max=${max}
+              step=${stepAttr}
+              inputmode="numeric"
+              aria-label=${`${p.accessibility?.label || p.label || 'Value'} numeric input`}
+              aria-invalid=${showError ? 'true' : 'false'}
+              aria-describedby=${showError ? errId : ''}
+              .value=${displayDraft}
+              @focus=${onNumberFocus}
+              @input=${onNumberInput}
+              @blur=${onNumberBlur}
+            />
+            <span class="cap-hint">/ ${max}</span>
+          </div>
+        </div>
+        <input
+          id=${rangeId}
+          type="range"
+          class="slider-range"
+          min=${min}
+          max=${max}
+          step=${stepAttr}
+          style=${`--pct:${pct.toFixed(2)}%`}
+          aria-label=${p.accessibility?.label || p.label || 'Range slider'}
+          aria-invalid=${showError ? 'true' : 'false'}
+          .value=${String(clampedNum)}
+          @input=${onRangeInput}
+        />
+        ${showError ? litHtml`<div id=${errId} class="err-list" role="alert">${errorMsg}</div>` : ''}
+      </div>
+    `;
+  }
+}
+
 class LgSubmittalReadinessBoard extends A2uiLitElement {
   static tagName = 'lg-a2ui-submittal-readiness';
   static styles = [
@@ -5543,12 +5853,16 @@ const CUSTOM_COMPONENT_DEFS = [
 
 const basicDateTimeDef = basicCatalog.components.get('DateTimeInput');
 const basicTextFieldDef = basicCatalog.components.get('TextField');
+const basicSliderDef = basicCatalog.components.get('Slider');
 const OVERRIDDEN_BASIC_COMPONENTS = [...basicCatalog.components.values()].map((def) => {
   if (def?.name === 'DateTimeInput' && basicDateTimeDef) {
     return { ...basicDateTimeDef, tagName: LgEnglishDateTimeInput.tagName, element: LgEnglishDateTimeInput };
   }
   if (def?.name === 'TextField' && basicTextFieldDef) {
     return { ...basicTextFieldDef, tagName: LgDeferredTextField.tagName, element: LgDeferredTextField };
+  }
+  if (def?.name === 'Slider' && basicSliderDef) {
+    return { ...basicSliderDef, tagName: LgNumericSlider.tagName, element: LgNumericSlider };
   }
   return def;
 });
@@ -5559,6 +5873,9 @@ if (typeof customElements !== 'undefined') {
   }
   if (!customElements.get(LgDeferredTextField.tagName)) {
     customElements.define(LgDeferredTextField.tagName, LgDeferredTextField);
+  }
+  if (!customElements.get(LgNumericSlider.tagName)) {
+    customElements.define(LgNumericSlider.tagName, LgNumericSlider);
   }
   for (const def of CUSTOM_COMPONENT_DEFS) {
     if (!customElements.get(def.tagName)) {

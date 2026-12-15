@@ -8085,10 +8085,17 @@ async def call_structured_planner_llm(
 
 _PATCH_DELIMITER = "---A2UI_PATCH---"
 _MAX_CHAT_DELTA_CHARS = 700
+_STRIP_PATCH_TAIL_RE = re.compile(r"\s*(?:---\s*)?A2UI[_\s-]?PATCH[\s\S]*$", re.IGNORECASE)
 _PATCH_BOUNDARY_RE = re.compile(
-    r"(?:\r?\n)?\s*---\s*A2UI[_\s-]?PATCH\s*---|(?:\r?\n\s*(?:```(?:json)?\s*)?|\A\s*(?:```(?:json)?\s*)?)\{\s*\"(?:eyebrow|title|subtitle|productNotes|nextSteps)\"",
+    r"(?:\r?\n)?\s*(?:---\s*)?A2UI[_\s-]?PATCH(?:\s*---)?|(?:\r?\n\s*(?:```(?:json)?\s*)?|\A\s*(?:```(?:json)?\s*)?)\{\s*\"(?:eyebrow|title|subtitle|productNotes|nextSteps)\"",
     re.IGNORECASE,
 )
+
+
+def _strip_patch_markers(text: str) -> str:
+    """Remove any partial or un-hyphenated A2UI_PATCH delimiter leaked in LLM prose."""
+    cleaned = _STRIP_PATCH_TAIL_RE.sub("", str(text or "")).strip()
+    return re.sub(r"\s*-{3,}\s*$", "", cleaned).strip()
 
 _COMMENTARY_SYSTEM = f"""You are the LG North America Commercial B2B Executive Advisor.
 The A2UI visual components (ProductCard, ComparisonMatrix, CrosswalkSplitCard, ClearanceFitDiagram, TcoBarChart) are ALREADY rendered deterministically from SQLite.
@@ -8135,7 +8142,7 @@ def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | No
         return "", None
     if _PATCH_DELIMITER in raw:
         prose_part, json_part = raw.split(_PATCH_DELIMITER, 1)
-        prose = prose_part.strip()
+        prose = _strip_patch_markers(prose_part)
         cleaned_json = _strip_code_fence(json_part.strip())
         try:
             patch = json.loads(cleaned_json)
@@ -8144,7 +8151,7 @@ def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | No
             return prose, None
     m = _PATCH_BOUNDARY_RE.search(raw)
     if m:
-        prose = raw[: m.start()].strip()
+        prose = _strip_patch_markers(raw[: m.start()])
         tail = raw[m.start() :]
         brace_idx = tail.find("{")
         if brace_idx != -1:
@@ -8152,7 +8159,7 @@ def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | No
             try:
                 patch = json.loads(cleaned_json)
                 if isinstance(patch, dict):
-                    return prose or _clean_str(patch.get("subtitle")), patch
+                    return prose or _strip_patch_markers(_clean_str(patch.get("subtitle"))), patch
             except ValueError:
                 pass
         return prose, None
@@ -8161,10 +8168,10 @@ def _parse_commentary_response(full_text: str) -> tuple[str, dict[str, Any] | No
         try:
             obj = json.loads(_strip_code_fence(raw))
             if isinstance(obj, dict):
-                return _clean_str(obj.get("reply") or obj.get("subtitle")), obj
+                return _strip_patch_markers(_clean_str(obj.get("reply") or obj.get("subtitle"))), obj
         except ValueError:
             pass
-    return raw, None
+    return _strip_patch_markers(raw), None
 
 
 async def stream_commentary_llm(
@@ -8329,8 +8336,8 @@ async def stream_commentary_llm(
 
     if not found_marker and pending.strip():
         m_tail = _PATCH_BOUNDARY_RE.search(pending)
-        tail_prose = pending[: m_tail.start()] if m_tail else pending
-        if tail_prose.strip() and not tail_prose.lstrip().startswith(("{", "```")):
+        tail_prose = _strip_patch_markers(pending[: m_tail.start()] if m_tail else pending)
+        if tail_prose and not tail_prose.lstrip().startswith(("{", "```")):
             rem = max(0, _MAX_CHAT_DELTA_CHARS - emitted_chars)
             if rem > 0 and on_chat_delta:
                 await on_chat_delta(tail_prose[:rem])
@@ -8341,7 +8348,7 @@ async def stream_commentary_llm(
     if stream_meta is not None:
         stream_meta["composerModel"] = model
         stream_meta["surfaceType"] = blueprint.get("surfaceType")
-    return prose or _clean_str((patch or {}).get("subtitle")) or "Grounded LG B2B workspace updated.", patch
+    return _strip_patch_markers(prose) or _strip_patch_markers(_clean_str((patch or {}).get("subtitle"))) or "Grounded LG B2B workspace updated.", patch
 
 
 async def fetch_commentary_patch_llm(
@@ -11534,6 +11541,91 @@ async def uc7_mint_stream_token(request: Request):
     return JSONResponse(mint_uc7_stream_token(cfg, sf_user, org_id), status_code=200, headers=_NO_STORE_HEADERS)
 
 
+def _collect_subtree_ids_server(comp_map: dict[str, dict[str, Any]], root_id: str, visited: set[str]) -> None:
+    if not root_id or root_id in visited:
+        return
+    visited.add(root_id)
+    comp = comp_map.get(root_id)
+    if not isinstance(comp, dict):
+        return
+    children = comp.get("children")
+    if isinstance(children, list):
+        for child_id in children:
+            if isinstance(child_id, str):
+                _collect_subtree_ids_server(comp_map, child_id, visited)
+    child_ref = comp.get("child")
+    if isinstance(child_ref, str):
+        _collect_subtree_ids_server(comp_map, child_ref, visited)
+
+
+def _split_a2ui_messages_into_waves(
+    messages: list[dict[str, Any]],
+) -> list[tuple[dict[str, Any] | None, list[dict[str, Any]]]]:
+    """Split a full A2UI surface batch into cumulative block-by-block SSE waves."""
+    if not messages:
+        return []
+    setup_msgs: list[dict[str, Any]] = []
+    comp_msgs: list[dict[str, Any]] = []
+    other_msgs: list[dict[str, Any]] = []
+    for msg in messages:
+        if not isinstance(msg, dict):
+            continue
+        if "deleteSurface" in msg or "createSurface" in msg or "updateDataModel" in msg:
+            setup_msgs.append(msg)
+        elif "updateComponents" in msg:
+            comp_msgs.append(msg)
+        else:
+            other_msgs.append(msg)
+
+    waves: list[tuple[dict[str, Any] | None, list[dict[str, Any]]]] = []
+    if setup_msgs:
+        waves.append((None, setup_msgs))
+
+    for cmsg in comp_msgs:
+        uc = cmsg.get("updateComponents") or {}
+        surface_id = uc.get("surfaceId") or DEFAULT_SURFACE_ID
+        all_comps = [c for c in (uc.get("components") or []) if isinstance(c, dict) and isinstance(c.get("id"), str)]
+        comp_map = {str(c["id"]): c for c in all_comps}
+        root_comp = comp_map.get("root")
+        root_children = [c for c in (root_comp.get("children") or []) if isinstance(c, str)] if isinstance(root_comp, dict) else []
+        if not root_comp or len(root_children) <= 1:
+            waves.append((None, [cmsg]))
+            continue
+        cumulative_ids: set[str] = {"root"}
+        total_blocks = len(root_children)
+        for idx, child_id in enumerate(root_children):
+            _collect_subtree_ids_server(comp_map, child_id, cumulative_ids)
+            wave_root = {**root_comp, "children": root_children[: idx + 1]}
+            wave_comps = [
+                wave_root if comp["id"] == "root" else comp
+                for comp in all_comps
+                if comp["id"] in cumulative_ids
+            ]
+            child_comp = comp_map.get(child_id) or {}
+            meta = {
+                "component": str(child_comp.get("component") or "Block"),
+                "id": child_id,
+                "blockIndex": idx + 1,
+                "totalBlocks": total_blocks,
+            }
+            waves.append((meta, [{"version": "1.0", "updateComponents": {"surfaceId": surface_id, "components": wave_comps}}]))
+
+    if other_msgs:
+        waves.append((None, other_msgs))
+    return waves
+
+
+def _format_user_facing_status_source(raw_source: str) -> str:
+    src = str(raw_source or "").strip()
+    if "crosswalk" in src.lower() or "competitor" in src.lower():
+        return "LG Spec & Crosswalk"
+    if "live skulytics" in src.lower() or "live catalog" in src.lower():
+        return "LG Verified Catalog (Live)"
+    if "advisory" in src.lower():
+        return "LG B2B Advisory"
+    return "LG Commercial Catalog"
+
+
 @router.get("/uc7/a2ui/health")
 async def uc7_health():
     cfg = load_uc7_config()
@@ -11755,7 +11847,7 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
         if _is_deterministic_turn(nl_ctx) or nl_ctx.get("turn_mode") == "NARROW_WITH_PREVIEW":
             result = _finalize_nl_turn(cfg, session_id, session_state, nl_ctx, None, None)
             surface_type = _clean_str(result.get("surfaceType")) or STAGE_SURFACE_TYPES.get(result["stage"], "Workspace")
-            yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": f"Source: {result['data_source']}"})
+            yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": _format_user_facing_status_source(result["data_source"])})
             yield _sse_event("reply", {
                 "session_id": result["session_id"],
                 "stage": result["stage"],
@@ -11768,13 +11860,20 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "timings_ms": nl_ctx.get("timings_ms"),
                 "reply": result["reply"],
             })
-            for msg in result["a2ui_messages"]:
-                if scaffold_surface_created:
-                    emitted_count += 1
-                    yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
-                    scaffold_surface_created = False
+            if scaffold_surface_created:
                 emitted_count += 1
-                yield _sse_event("a2ui_message", msg)
+                yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
+                scaffold_surface_created = False
+            det_waves = _split_a2ui_messages_into_waves(result["a2ui_messages"])
+            det_pause = 0.055 if len(det_waves) > 2 else 0.0
+            for w_idx, (w_meta, w_msgs) in enumerate(det_waves):
+                if w_meta:
+                    yield _sse_event("stream_block", {**w_meta, "stage": result["stage"], "surfaceType": surface_type})
+                for msg in w_msgs:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", msg)
+                if det_pause and w_meta and w_idx + 1 < len(det_waves):
+                    await asyncio.sleep(det_pause)
             yield _sse_event("done", {"session_id": result["session_id"], "count": emitted_count})
             return
 
@@ -11805,13 +11904,20 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                 "surfaceType": bp_surface_type,
                 "timings_ms": nl_ctx.get("timings_ms"),
             })
-            for msg in phase1_msgs:
-                if scaffold_surface_created:
-                    emitted_count += 1
-                    yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
-                    scaffold_surface_created = False
+            if scaffold_surface_created:
                 emitted_count += 1
-                yield _sse_event("a2ui_message", msg)
+                yield _sse_event("a2ui_message", {"version": "1.0", "deleteSurface": {"surfaceId": DEFAULT_SURFACE_ID}})
+                scaffold_surface_created = False
+            p1_waves = _split_a2ui_messages_into_waves(phase1_msgs)
+            p1_pause = 0.055 if len(p1_waves) > 2 else 0.0
+            for w_idx, (w_meta, w_msgs) in enumerate(p1_waves):
+                if w_meta:
+                    yield _sse_event("stream_block", {**w_meta, "stage": bp_stage, "surfaceType": bp_surface_type})
+                for msg in w_msgs:
+                    emitted_count += 1
+                    yield _sse_event("a2ui_message", msg)
+                if p1_pause and w_meta and w_idx + 1 < len(p1_waves):
+                    await asyncio.sleep(p1_pause)
 
             delta_queue: asyncio.Queue[str] = asyncio.Queue()
 
@@ -11906,7 +12012,7 @@ async def uc7_turn(body: Uc7TurnRequest, request: Request, _user: dict = Depends
                     yield _sse_event("a2ui_message", pmsg)
 
             surface_type = _resolve_surface_type(result.get("stage", ""), stream_meta.get("surfaceType") or bp_surface_type)
-            yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": f"Source: {result['data_source']}"})
+            yield _sse_event("status", {"stage": result["stage"], "surfaceType": surface_type, "message": _format_user_facing_status_source(result["data_source"])})
             yield _sse_event("reply", {
                 "session_id": result["session_id"],
                 "stage": result["stage"],

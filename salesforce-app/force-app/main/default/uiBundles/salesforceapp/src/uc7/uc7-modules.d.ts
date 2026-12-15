@@ -26,6 +26,11 @@ declare module '@/uc7/uc7-a2ui-catalog.mjs' {
   export const UC7_B2B_CATALOG_ID: string;
   export const UC7_CUSTOM_COMPONENT_NAMES: readonly string[];
   export const lgB2bCatalog: unknown;
+  export function validateSliderNumericInput(
+    rawText: string,
+    min?: number,
+    max?: number
+  ): { valid: boolean; value: number | null; error: string };
 }
 
 declare module '@/uc7/uc7-a2ui-presets.mjs' {

@@ -32,22 +32,33 @@ $prepB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($prep
 $prepB64 | ssh -o BatchMode=yes -o ConnectTimeout=15 $SshHost "tr -d '\r\n' | base64 -d | bash"
 if ($LASTEXITCODE -ne 0) { throw "Failed preparing remote OCI directories" }
 
-foreach ($item in $FilesToCopy) {
-    if (-not (Test-Path $item.Local)) {
-        throw "Missing local file: $($item.Local)"
-    }
-    $bytes = [System.IO.File]::ReadAllBytes($item.Local)
-    $b64 = [Convert]::ToBase64String($bytes)
-    if ($item.Target -eq "scripts") {
-        $remoteScript = "tr -d '\r\n' | base64 -d > '$PrimaryScripts/$($item.Rel)'"
-    } else {
-        $rel = $item.Rel
-        $remoteScript = "tr -d '\r\n' | base64 -d > '$PrimaryUc7/$rel' && { [ -d '$TeamRunUc7' ] && cp '$PrimaryUc7/$rel' '$TeamRunUc7/$rel' || true; }"
-    }
-    Write-Host "[deploy-uc7-oci] Syncing $($item.Rel)..."
-    $b64 | ssh -o BatchMode=yes -o ConnectTimeout=15 $SshHost $remoteScript
-    if ($LASTEXITCODE -ne 0) { throw "Failed syncing $($item.Rel)" }
+$SshOpts = @("-o", "BatchMode=yes", "-o", "ConnectTimeout=15", "-o", "ServerAliveInterval=10")
+$Uc7MainPy = Join-Path $RepoRoot "server\uc7_a2ui.py"
+$SyncPy = Join-Path $RepoRoot "scripts\sync_skulytics_sqlite.py"
+$PartnerPyFiles = @(Get-ChildItem -Path $PartnerDir -Filter "*.py" | ForEach-Object { $_.FullName })
+
+foreach ($reqPath in (@($Uc7MainPy, $SyncPy) + $PartnerPyFiles)) {
+    if (-not (Test-Path $reqPath)) { throw "Missing local file: $reqPath" }
 }
+
+Write-Host "[deploy-uc7-oci] Syncing uc7_a2ui.py via compressed scp..."
+& scp -C @SshOpts $Uc7MainPy "${SshHost}:$PrimaryUc7/uc7_a2ui.py"
+if ($LASTEXITCODE -ne 0) { throw "Failed syncing uc7_a2ui.py" }
+
+Write-Host "[deploy-uc7-oci] Syncing sync_skulytics_sqlite.py via compressed scp..."
+& scp -C @SshOpts $SyncPy "${SshHost}:$PrimaryScripts/sync_skulytics_sqlite.py"
+if ($LASTEXITCODE -ne 0) { throw "Failed syncing sync_skulytics_sqlite.py" }
+
+if ($PartnerPyFiles.Count -gt 0) {
+    Write-Host "[deploy-uc7-oci] Syncing $($PartnerPyFiles.Count) uc7_partner/*.py files in 1 batch..."
+    & scp -C @SshOpts @PartnerPyFiles "${SshHost}:$PrimaryUc7/uc7_partner/"
+    if ($LASTEXITCODE -ne 0) { throw "Failed syncing uc7_partner modules" }
+}
+
+$mirrorCmd = "if [ -d '$TeamRunUc7' ]; then cp '$PrimaryUc7/uc7_a2ui.py' '$TeamRunUc7/uc7_a2ui.py' && cp -r '$PrimaryUc7/uc7_partner/'*.py '$TeamRunUc7/uc7_partner/'; fi"
+$mirrorB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($mirrorCmd))
+$mirrorB64 | ssh @SshOpts $SshHost "tr -d '\r\n' | base64 -d | bash"
+if ($LASTEXITCODE -ne 0) { throw "Failed mirroring files to $TeamRunUc7" }
 
 if ($RunLocalMigrate) {
     Write-Host "[deploy-uc7-oci] Running 0-hit --migrate-local-only inside fastapi-app..."

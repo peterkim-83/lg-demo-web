@@ -1310,3 +1310,58 @@ test('UC7 studio-app pure ESM direct import & Progressive Replay scheduler wave 
   const cancelRes = await pendingPromise;
   assert.equal(cancelRes.cancelled, true);
 });
+
+test('UC7 stream delimiter stripping, 0ms shimmer overlay CSS/DOM, and Salesforce top-offset calculation', async () => {
+  installMinimalDomShim();
+  const { stripInternalStreamMarkers } = await import('../public/uc7-studio-app.mjs');
+  const [studioAppSrc, coreCss, sfHostCss, sfPageSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
+    readFile(new URL('../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/uc7-sf-host.css', import.meta.url), 'utf8'),
+    readFile(new URL('../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/pages/Uc7StudioPage.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  assert.equal(
+    stripInternalStreamMarkers('See spec sheet in the entry.A2UI_PATCH---\n{"subtitle":"ok"}'),
+    'See spec sheet in the entry.'
+  );
+  assert.equal(stripInternalStreamMarkers('Partial chunk.A2UI_PAT'), 'Partial chunk.');
+  assert.equal(stripInternalStreamMarkers('Normal text with $1,049 USD.'), 'Normal text with $1,049 USD.');
+
+  assert.match(studioAppSrc, /id="uc7-shimmerOverlay"/);
+  assert.match(studioAppSrc, /showThinkingBubble/);
+  assert.match(studioAppSrc, /\[fftv\] first interactive UI in/);
+  assert.match(coreCss, /#view-uc7 \.uc7-shimmer-overlay\s*\{/);
+  assert.match(coreCss, /@keyframes uc7Shimmer/);
+  assert.match(sfHostCss, /--uc7-top-offset,\s*40px/);
+  assert.match(sfPageSrc, /getBoundingClientRect\(\)\.top/);
+  assert.match(sfPageSrc, /--uc7-top-offset/);
+});
+
+test('UC7 custom LgNumericSlider supports bidirectional numeric key-in, max-cap errors, and slim Salesforce layout', async () => {
+  installMinimalDomShim();
+  const [{ lgB2bCatalog, validateSliderNumericInput }, appLayoutSrc] = await Promise.all([
+    import('../public/uc7-a2ui-catalog.mjs'),
+    readFile(new URL('../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/appLayout.tsx', import.meta.url), 'utf8'),
+  ]);
+
+  const sliderDef = lgB2bCatalog.components.get('Slider');
+  assert.equal(sliderDef.tagName, 'lg-a2ui-slider');
+
+  const ok = validateSliderNumericInput('60', 1, 100);
+  assert.deepEqual(ok, { valid: true, value: 60, error: '' });
+
+  const overCap = validateSliderNumericInput('150', 1, 100);
+  assert.equal(overCap.valid, false);
+  assert.equal(overCap.value, null);
+  assert.match(overCap.error, /Exceeds max cap \(100\)/);
+
+  const belowMin = validateSliderNumericInput('0', 1, 100);
+  assert.equal(belowMin.valid, false);
+  assert.match(belowMin.error, /Below minimum \(1\)/);
+
+  const emptyVal = validateSliderNumericInput('  ', 1, 100);
+  assert.equal(emptyVal.valid, false);
+
+  assert.equal(/<nav\b|LG Commercial Partner Portal/.test(appLayoutSrc), false);
+});

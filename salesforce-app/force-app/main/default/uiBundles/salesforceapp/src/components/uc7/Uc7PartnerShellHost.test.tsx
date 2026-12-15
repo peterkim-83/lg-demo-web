@@ -160,7 +160,10 @@ describe('Uc7PartnerShell in Salesforce hostMode', () => {
 
     const toggleBtn = container.querySelector('#uc7-inspectorToggleBtn') as HTMLButtonElement;
     const backdrop = container.querySelector('#uc7-drawerBackdrop') as HTMLElement;
+    const shimmerOverlay = container.querySelector('#uc7-shimmerOverlay') as HTMLElement;
     expect(backdrop.hidden).toBe(true);
+    expect(shimmerOverlay).not.toBeNull();
+    expect(shimmerOverlay.hidden).toBe(true);
 
     fireEvent.click(toggleBtn);
     expect(rootEl.classList.contains('is-inspector-open')).toBe(true);

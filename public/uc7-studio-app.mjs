@@ -27,6 +27,16 @@ import { createUc7PartnerShell } from './uc7-partner-shell.mjs';
 
 const A2UI_MARKDOWN_CONTEXT = Symbol.for('A2UIMarkdown');
 
+/**
+ * Strip leaked internal LLM patch delimiters (including un-hyphenated `A2UI_PATCH---` or mid-token tails).
+ */
+export function stripInternalStreamMarkers(rawText = '') {
+  let out = String(rawText ?? '');
+  out = out.replace(/\s*(?:---\s*)?A2UI[_\s-]?PATCH[\s\S]*$/i, '');
+  out = out.replace(/\s*(?:---\s*)?(?:A2UI[_\s-]?(?:P|PA|PAT|PATC)?|A2U|A2)\s*-{0,3}$/i, '');
+  return out.replace(/\s*-{3,}\s*$/, '');
+}
+
 function escapeHtml(raw) {
   return String(raw ?? '')
     .replace(/&/g, '&amp;')
@@ -435,6 +445,32 @@ function buildStudioShellMarkup({ title, eyebrow }) {
           <div class="uc7-partner-pane" id="uc7-partnerPane" data-uc7-partner-pane hidden></div>
 
           <div class="uc7-canvas-stage" id="uc7-canvasStage" data-uc7-canvas-stage>
+            <div class="uc7-shimmer-overlay" id="uc7-shimmerOverlay" hidden aria-live="polite">
+              <div class="uc7-shimmer-card-shell">
+                <div class="uc7-shimmer-top">
+                  <span class="uc7-stream-dot" aria-hidden="true"></span>
+                  <span class="uc7-shimmer-label" id="uc7-shimmerLabel">Analyzing request &amp; checking LG commercial catalog...</span>
+                  <span class="uc7-shimmer-elapsed" id="uc7-shimmerElapsed">0.0s</span>
+                </div>
+                <div class="uc7-shimmer-bar is-title"></div>
+                <div class="uc7-shimmer-bar is-sub"></div>
+                <div class="uc7-shimmer-kpis">
+                  <div class="uc7-shimmer-kpi"></div>
+                  <div class="uc7-shimmer-kpi"></div>
+                  <div class="uc7-shimmer-kpi"></div>
+                </div>
+                <div class="uc7-shimmer-cards">
+                  <div class="uc7-shimmer-card">
+                    <div class="uc7-shimmer-bar is-card"></div>
+                    <div class="uc7-shimmer-bar is-short"></div>
+                  </div>
+                  <div class="uc7-shimmer-card">
+                    <div class="uc7-shimmer-bar is-card"></div>
+                    <div class="uc7-shimmer-bar is-short"></div>
+                  </div>
+                </div>
+              </div>
+            </div>
             <div class="uc7-surface-scroll">
               <div class="uc7-surface-inner">
                 <div class="uc7-surface-host a2ui-light" id="uc7-surfaceHost"></div>
@@ -577,6 +613,9 @@ export function mountUc7Studio({
     partnerHeader: rootEl.querySelector('#uc7-partnerHeader'),
     partnerPane: rootEl.querySelector('#uc7-partnerPane'),
     canvasStage: rootEl.querySelector('#uc7-canvasStage'),
+    shimmerOverlay: rootEl.querySelector('#uc7-shimmerOverlay'),
+    shimmerLabel: rootEl.querySelector('#uc7-shimmerLabel'),
+    shimmerElapsed: rootEl.querySelector('#uc7-shimmerElapsed'),
     surfaceHost: rootEl.querySelector('#uc7-surfaceHost'),
     copyEmailBtn: rootEl.querySelector('#uc7-copyEmailBtn'),
     exportHtmlBtn: rootEl.querySelector('#uc7-exportHtmlBtn'),
@@ -614,9 +653,70 @@ export function mountUc7Studio({
   };
 
   const localEngine = createUc7LocalEngine();
+  let shimmerTimerId = null;
+  let thinkingBubbleEl = null;
+
+  function removeThinkingBubble() {
+    if (thinkingBubbleEl) {
+      thinkingBubbleEl.remove();
+      thinkingBubbleEl = null;
+    }
+  }
+
+  function showThinkingBubble() {
+    if (destroyed || !dom.chatFeed || typeof document === 'undefined') return;
+    removeThinkingBubble();
+    clearEmptyStarters();
+    const item = document.createElement('div');
+    item.className = 'uc7-msg uc7-msg-assistant uc7-msg-thinking';
+    const bubble = document.createElement('div');
+    bubble.className = 'uc7-msg-bubble';
+    const dots = document.createElement('div');
+    dots.className = 'uc7-thinking-dots';
+    dots.setAttribute('aria-label', 'Preparing response');
+    dots.innerHTML = '<span></span><span></span><span></span>';
+    bubble.appendChild(dots);
+    item.appendChild(bubble);
+    dom.chatFeed.appendChild(item);
+    thinkingBubbleEl = item;
+    scrollChatToBottom({ force: true });
+  }
+
+  function hideTurnShimmer() {
+    clearTrackedTimeout(shimmerTimerId);
+    shimmerTimerId = null;
+    if (dom.shimmerOverlay) dom.shimmerOverlay.hidden = true;
+    dom.surfaceHost?.classList.remove('is-pending-hydration');
+  }
+
+  function updateTurnShimmer(label) {
+    if (destroyed || !dom.shimmerLabel || !label) return;
+    dom.shimmerLabel.textContent = sanitizeStatusBannerText(label) || label;
+  }
+
+  function showTurnShimmer(label) {
+    if (destroyed || !dom.shimmerOverlay) return;
+    clearTrackedTimeout(shimmerTimerId);
+    shimmerTimerId = null;
+    const startedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+    updateTurnShimmer(label || 'Analyzing request & checking LG commercial catalog...');
+    if (dom.shimmerElapsed) dom.shimmerElapsed.textContent = '0.0s';
+    dom.shimmerOverlay.hidden = false;
+    const tick = () => {
+      if (destroyed || !dom.shimmerOverlay || dom.shimmerOverlay.hidden) return;
+      const now = typeof performance !== 'undefined' ? performance.now() : Date.now();
+      if (dom.shimmerElapsed) {
+        dom.shimmerElapsed.textContent = `${((now - startedAt) / 1000).toFixed(1)}s`;
+      }
+      shimmerTimerId = trackTimeout(tick, 100);
+    };
+    shimmerTimerId = trackTimeout(tick, 100);
+  }
 
   function abortActiveTurn() {
     replayScheduler.cancelAll();
+    hideTurnShimmer();
+    removeThinkingBubble();
     if (activeTurnAbort) {
       activeTurnAbort.abort();
       activeTurnAbort = null;
@@ -777,7 +877,7 @@ export function mountUc7Studio({
     dom.surfaceHost.replaceChildren(surfaceEl);
   }
 
-  function revealAndCheckSurfaceFormValidation() {
+  function revealAndCheckSurfaceFormValidation({ includeSlidersOnly = false } = {}) {
     if (typeof document !== 'undefined') {
       document.dispatchEvent(new CustomEvent('uc7-form-submit-attempt'));
     }
@@ -785,7 +885,9 @@ export function mountUc7Studio({
     const walkShadow = (root) => {
       if (!root?.querySelectorAll) return;
       for (const el of root.querySelectorAll('*')) {
-        if (el.tagName === 'LG-A2UI-TEXTFIELD' && el.controller?.props?.isValid === false) {
+        if (!includeSlidersOnly && el.tagName === 'LG-A2UI-TEXTFIELD' && el.controller?.props?.isValid === false) {
+          invalidFields.push(el);
+        } else if (el.tagName === 'LG-A2UI-SLIDER' && el.hasValidationError) {
           invalidFields.push(el);
         }
         if (el.shadowRoot) walkShadow(el.shadowRoot);
@@ -793,9 +895,14 @@ export function mountUc7Studio({
     };
     walkShadow(dom.surfaceHost);
     if (invalidFields.length > 0) {
-      const firstInput = invalidFields[0].shadowRoot?.querySelector('input, textarea');
+      const firstInput = invalidFields[0].shadowRoot?.querySelector('input.num-input, input, textarea');
       firstInput?.focus?.();
-      setStatus('Please complete the required consultation fields highlighted below.', true);
+      setStatus(
+        includeSlidersOnly
+          ? 'Please enter a valid number within the allowed min/max cap before recalculating.'
+          : 'Please complete the required consultation fields highlighted below.',
+        true
+      );
       return false;
     }
     return true;
@@ -827,6 +934,12 @@ export function mountUc7Studio({
         return;
       }
       if (actionPayload.name === 'submit_booking' && !revealAndCheckSurfaceFormValidation()) return;
+      if (
+        (actionPayload.name === 'recalculate_quote' || actionPayload.name === 'apply_filters')
+        && !revealAndCheckSurfaceFormValidation({ includeSlidersOnly: true })
+      ) {
+        return;
+      }
       await handleTurn({ action: actionPayload, userEcho: `[Action] ${actionPayload.name}` });
     },
     {
@@ -1055,8 +1168,11 @@ export function mountUc7Studio({
   function finalizeStreamingChatBubble(ref, text, badge = '', bridges = []) {
     if (!ref || destroyed) return;
     ref.item.classList.remove('is-streaming-chat');
-    if (text) {
-      ref.body.textContent = text;
+    const cleanText = stripInternalStreamMarkers(text);
+    if (cleanText) {
+      ref.body.textContent = cleanText;
+    } else if (ref.body.textContent) {
+      ref.body.textContent = stripInternalStreamMarkers(ref.body.textContent);
     }
     if (badge && !ref.item.querySelector('.uc7-msg-badge')) {
       const tag = document.createElement('span');
@@ -1073,6 +1189,7 @@ export function mountUc7Studio({
   function appendChatMessage(role, text, badge = '', bridges = []) {
     if (destroyed || !dom.chatFeed) return;
     clearEmptyStarters();
+    if (role === 'assistant') removeThinkingBubble();
     const item = document.createElement('div');
     item.className = `uc7-msg uc7-msg-${role}`;
 
@@ -1086,7 +1203,7 @@ export function mountUc7Studio({
     const bubble = document.createElement('div');
     bubble.className = 'uc7-msg-bubble';
     const body = document.createElement('p');
-    body.textContent = text;
+    body.textContent = role === 'assistant' ? stripInternalStreamMarkers(text) : text;
     bubble.appendChild(body);
     item.appendChild(bubble);
 
@@ -1306,9 +1423,30 @@ export function mountUc7Studio({
           throw new Error('Live turn service is unavailable.');
         }
         state.lastTurnMessages = [];
+        const turnStartedAt = typeof performance !== 'undefined' ? performance.now() : Date.now();
+        let firstVisualLogged = false;
+        let rawStreamedChat = '';
+        const preTurnPartnerTab = partnerShell?.isActive() ? partnerShell.getActiveTab() : null;
+
+        const restorePreTurnPartnerTab = () => {
+          if (preTurnPartnerTab && preTurnPartnerTab !== 'a2ui_canvas') {
+            if (dom.partnerPane) dom.partnerPane.hidden = false;
+            if (dom.canvasStage) dom.canvasStage.hidden = true;
+            if (dom.streamBanner) dom.streamBanner.hidden = true;
+          }
+        };
+
+        if (preTurnPartnerTab && preTurnPartnerTab !== 'a2ui_canvas') {
+          if (dom.partnerPane) dom.partnerPane.hidden = true;
+          if (dom.canvasStage) dom.canvasStage.hidden = false;
+          if (dom.streamBanner) dom.streamBanner.hidden = false;
+        }
+
         setStatus('Generating LG commercial recommendation...');
         dom.surfaceHost?.classList.add('is-pending-hydration');
         setPipelinePhase('routing');
+        showTurnShimmer('Analyzing request & checking LG commercial catalog...');
+        showThinkingBubble();
         showStreamBanner('Analyzing request & checking LG commercial catalog...', 'Live', true);
         appendStreamLogLine('> POST /uc7/a2ui/turn');
 
@@ -1331,19 +1469,23 @@ export function mountUc7Studio({
             if (destroyed || turnAbort.signal?.aborted) return;
             if (ev.event === 'status' && ev.data?.message) {
               setStatus(ev.data.message);
+              updateTurnShimmer(ev.data.message);
               if (ev.data.ui_action === 'preserve') {
-                dom.surfaceHost?.classList.remove('is-pending-hydration');
+                hideTurnShimmer();
+                restorePreTurnPartnerTab();
+                partnerShell?.onA2uiTurnResult({ isPreserve: true });
               } else if (ev.data.stage !== 'routing' && ev.data.stage !== 'action' && (ev.data.stage || ev.data.surfaceType)) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
               }
               if (ev.data.phase === 'grounding') setPipelinePhase('scaffold');
               else if (ev.data.stage === 'routing') setPipelinePhase('routing');
               showStreamBanner(ev.data.message, `${state.latestComponentsMap.size || 0} blocks`, true);
-              appendStreamLogLine(`[status] ${ev.data.message}`);
+              appendStreamLogLine(`[status] ${sanitizeStatusBannerText(ev.data.message) || ev.data.message}`);
             } else if (ev.event === 'stream_progress') {
               const chars = Number(ev.data?.chars || 0);
               const label = ev.data?.message || 'Generating UI components...';
               setPipelinePhase('composing');
+              updateTurnShimmer(label);
               showStreamBanner(label, chars > 0 ? `${chars} chars` : 'streaming', true);
             } else if (ev.event === 'stream_block') {
               if (ev.data?.surfaceType && ev.data.surfaceType !== 'Concierge') {
@@ -1368,11 +1510,14 @@ export function mountUc7Studio({
               }
             } else if (ev.event === 'chat_delta' && typeof ev.data?.delta === 'string') {
               setPipelinePhase('composing');
-              if (!streamingBubble) {
+              removeThinkingBubble();
+              rawStreamedChat += ev.data.delta;
+              const visibleText = stripInternalStreamMarkers(rawStreamedChat);
+              if (visibleText && !streamingBubble) {
                 streamingBubble = createStreamingChatBubble();
               }
               if (streamingBubble) {
-                streamingBubble.body.textContent += ev.data.delta;
+                streamingBubble.body.textContent = visibleText;
                 scrollChatToBottom();
               }
             } else if (ev.event === 'reply') {
@@ -1390,7 +1535,8 @@ export function mountUc7Studio({
               }
               const isPreserve = ev.data?.ui_action === 'preserve';
               if (isPreserve) {
-                dom.surfaceHost?.classList.remove('is-pending-hydration');
+                hideTurnShimmer();
+                restorePreTurnPartnerTab();
                 partnerShell?.onA2uiTurnResult({ isPreserve: true });
               } else if (ev.data?.stage || ev.data?.surfaceType) {
                 updateTurnType(ev.data.stage, ev.data.surfaceType);
@@ -1398,6 +1544,7 @@ export function mountUc7Studio({
               const bridges = Array.isArray(ev.data?.advisory_bridges) ? ev.data.advisory_bridges.slice(0, 3) : [];
               if (ev.data?.reply && !replyRendered) {
                 replyRendered = true;
+                removeThinkingBubble();
                 const badgeLabel = formatUserFacingSource(ev.data.data_source, { isPreserve });
                 if (streamingBubble) {
                   finalizeStreamingChatBubble(streamingBubble, ev.data.reply, badgeLabel, bridges);
@@ -1407,7 +1554,12 @@ export function mountUc7Studio({
               }
             } else if (ev.event === 'a2ui_message') {
               streamedA2uiCount += 1;
-              dom.surfaceHost?.classList.remove('is-pending-hydration');
+              hideTurnShimmer();
+              if (!firstVisualLogged) {
+                firstVisualLogged = true;
+                const fftvMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - turnStartedAt);
+                appendStreamLogLine(`[fftv] first interactive UI in ${fftvMs}ms`);
+              }
               state.lastTurnMessages.push(ev.data);
               applyA2uiMessages([ev.data]);
               partnerShell?.onA2uiTurnResult({ isPreserve: false });
@@ -1422,6 +1574,9 @@ export function mountUc7Studio({
 
         if (destroyed || turnAbort.signal?.aborted) return;
 
+        if (result?._transport) {
+          appendStreamLogLine(`[transport] ${result._transport}`);
+        }
         const meta = streamedReply || result;
         if (meta?.session_id) state.sessionId = meta.session_id;
         if (!streamedReply && result?.decision_trace) {
@@ -1442,16 +1597,26 @@ export function mountUc7Studio({
 
         // Non-SSE / Apex synchronous fallback: progressively replay buffered waves into Stream & Canvas
         if (streamedA2uiCount === 0 && bufferedMsgs.length > 0) {
+          hideTurnShimmer();
+          if (!firstVisualLogged) {
+            firstVisualLogged = true;
+            const fftvMs = Math.round((typeof performance !== 'undefined' ? performance.now() : Date.now()) - turnStartedAt);
+            appendStreamLogLine(`[fftv] first interactive UI in ${fftvMs}ms`);
+          }
           if (meta?.stage || meta?.surfaceType) {
             updateTurnType(meta.stage, meta.surfaceType);
           }
           await replayBufferedTurn(bufferedMsgs, { isPreserve, signal: turnAbort.signal });
           if (destroyed || turnAbort.signal?.aborted) return;
-        } else if (isPreserve) {
-          dom.surfaceHost?.classList.remove('is-pending-hydration');
-          partnerShell?.onA2uiTurnResult({ isPreserve: true });
+        } else {
+          hideTurnShimmer();
+          if (isPreserve) {
+            restorePreTurnPartnerTab();
+            partnerShell?.onA2uiTurnResult({ isPreserve: true });
+          }
         }
 
+        removeThinkingBubble();
         const metaBridges = Array.isArray(meta?.advisory_bridges) ? meta.advisory_bridges.slice(0, 3) : [];
         const metaSourceLabel = formatUserFacingSource(meta?.data_source, { isPreserve });
         if (meta?.reply && !replyRendered) {
@@ -1476,6 +1641,8 @@ export function mountUc7Studio({
       }
     } catch (err) {
       if (destroyed || turnAbort.signal?.aborted) return;
+      hideTurnShimmer();
+      removeThinkingBubble();
       const msg = err?.message || 'Request failed';
       appendChatMessage('assistant', `Error: ${msg}`, 'Error');
       setStatus(msg, true);
@@ -1484,6 +1651,8 @@ export function mountUc7Studio({
       lifecycleController.signal?.removeEventListener?.('abort', onLifecycleAbort);
       if (activeTurnAbort === turnAbort) activeTurnAbort = null;
       if (!destroyed) {
+        hideTurnShimmer();
+        removeThinkingBubble();
         dom.surfaceHost?.classList.remove('is-pending-hydration', 'is-streaming');
         dom.streamBanner?.classList.remove('is-streaming');
         setPipelinePhase('done');

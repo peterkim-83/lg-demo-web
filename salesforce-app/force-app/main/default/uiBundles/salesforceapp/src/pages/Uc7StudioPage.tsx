@@ -25,6 +25,14 @@ export function Uc7StudioPage() {
     const rootEl = rootRef.current;
     if (!rootEl) return undefined;
 
+    const syncTopOffset = () => {
+      const topOffset = Math.max(0, Math.round(rootEl.getBoundingClientRect().top + window.scrollY));
+      rootEl.style.setProperty('--uc7-top-offset', `${topOffset}px`);
+    };
+    syncTopOffset();
+    const rafId = window.requestAnimationFrame(syncTopOffset);
+    window.addEventListener('resize', syncTopOffset);
+
     let cancelled = false;
     const studio: Uc7StudioInstance | null = mountUc7Studio({
       rootEl,
@@ -60,7 +68,10 @@ export function Uc7StudioPage() {
               if (!cancelled) onEvent?.({ event: 'a2ui_message', data });
             },
           });
-          return execution.response as unknown as Record<string, unknown>;
+          return {
+            ...(execution.response as unknown as Record<string, unknown>),
+            _transport: execution.transport,
+          };
         },
         async deleteSession(sessionId) {
           if (!sessionId) return;
@@ -102,6 +113,8 @@ export function Uc7StudioPage() {
 
     return () => {
       cancelled = true;
+      window.cancelAnimationFrame(rafId);
+      window.removeEventListener('resize', syncTopOffset);
       studio?.destroy();
       clearUc7StreamTokenCache();
     };
