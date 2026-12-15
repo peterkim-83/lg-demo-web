@@ -1333,9 +1333,11 @@ test('UC7 stream delimiter stripping, 0ms shimmer overlay CSS/DOM, and Salesforc
   assert.match(studioAppSrc, /\[fftv\] first interactive UI in/);
   assert.match(coreCss, /#view-uc7 \.uc7-shimmer-overlay\s*\{/);
   assert.match(coreCss, /@keyframes uc7Shimmer/);
-  assert.match(sfHostCss, /--uc7-top-offset,\s*40px/);
+  assert.match(sfHostCss, /--uc7-top-offset,\s*38px/);
   assert.match(sfPageSrc, /getBoundingClientRect\(\)\.top/);
   assert.match(sfPageSrc, /--uc7-top-offset/);
+  assert.match(sfPageSrc, /MutationObserver/);
+  assert.match(sfPageSrc, /SFDC_ENV/);
 });
 
 test('UC7 custom LgNumericSlider supports bidirectional numeric key-in, max-cap errors, and slim Salesforce layout', async () => {

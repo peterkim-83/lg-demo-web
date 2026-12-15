@@ -1,9 +1,10 @@
 /* Salesforce UIBundle Host Overrides ONLY (paired with synced @/uc7/uc7-studio-core.css) */
 
 #view-uc7.uc7-sf-root {
-  --uc7-root-height: calc(100dvh - var(--uc7-top-offset, 40px));
-  height: calc(100vh - var(--uc7-top-offset, 40px));
+  --uc7-root-height: calc(100dvh - var(--uc7-top-offset, 38px));
+  height: calc(100vh - var(--uc7-top-offset, 38px));
   height: var(--uc7-root-height);
+  max-height: var(--uc7-root-height);
   min-height: 480px;
   box-sizing: border-box;
   overflow: hidden;

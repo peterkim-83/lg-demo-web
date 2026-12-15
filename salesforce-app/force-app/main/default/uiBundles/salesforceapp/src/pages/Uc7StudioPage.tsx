@@ -25,13 +25,51 @@ export function Uc7StudioPage() {
     const rootEl = rootRef.current;
     if (!rootEl) return undefined;
 
+    const isSfHost = Boolean((globalThis as Record<string, unknown>).SFDC_ENV)
+      || (typeof window !== 'undefined' && window.self !== window.top)
+      || /(?:salesforce|force)\.com$/i.test(window.location?.hostname || '');
+
     const syncTopOffset = () => {
-      const topOffset = Math.max(0, Math.round(rootEl.getBoundingClientRect().top + window.scrollY));
-      rootEl.style.setProperty('--uc7-top-offset', `${topOffset}px`);
+      const localTop = Math.max(0, Math.round(rootEl.getBoundingClientRect().top + window.scrollY));
+      let frameTop = 0;
+      try {
+        frameTop = window.frameElement
+          ? Math.max(0, Math.round((window.frameElement as HTMLElement).getBoundingClientRect().top))
+          : 0;
+      } catch {
+        frameTop = 0;
+      }
+      let siblingBannerH = 0;
+      for (const child of Array.from(document.body?.children || [])) {
+        if (child.id === 'root' || child.contains(rootEl)) continue;
+        if (/^(?:SCRIPT|STYLE|LINK|META)$/i.test(child.tagName)) continue;
+        const rect = child.getBoundingClientRect();
+        if (rect.height >= 16 && rect.height <= 120 && rect.top <= 4) {
+          siblingBannerH = Math.max(siblingBannerH, Math.round(rect.bottom));
+        }
+      }
+      const measured = Math.max(localTop, frameTop, siblingBannerH);
+      const finalOffset = measured > 0 ? measured : (isSfHost ? 38 : 0);
+      rootEl.style.setProperty('--uc7-top-offset', `${finalOffset}px`);
     };
+
     syncTopOffset();
     const rafId = window.requestAnimationFrame(syncTopOffset);
+    const t1 = window.setTimeout(syncTopOffset, 250);
+    const t2 = window.setTimeout(syncTopOffset, 1000);
     window.addEventListener('resize', syncTopOffset);
+    const bodyMut = typeof MutationObserver === 'function'
+      ? new MutationObserver(syncTopOffset)
+      : null;
+    if (bodyMut && document.body) {
+      bodyMut.observe(document.body, { childList: true, attributes: true });
+    }
+    const bodyRo = typeof ResizeObserver === 'function' && document.body
+      ? new ResizeObserver(syncTopOffset)
+      : null;
+    if (bodyRo && document.body) {
+      bodyRo.observe(document.body);
+    }
 
     let cancelled = false;
     const studio: Uc7StudioInstance | null = mountUc7Studio({
@@ -114,7 +152,11 @@ export function Uc7StudioPage() {
     return () => {
       cancelled = true;
       window.cancelAnimationFrame(rafId);
+      window.clearTimeout(t1);
+      window.clearTimeout(t2);
       window.removeEventListener('resize', syncTopOffset);
+      bodyMut?.disconnect();
+      bodyRo?.disconnect();
       studio?.destroy();
       clearUc7StreamTokenCache();
     };
