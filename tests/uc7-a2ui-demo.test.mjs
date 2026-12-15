@@ -314,13 +314,15 @@ test('UC7 splitA2uiMessagesIntoWaves feeds progressive waves cleanly into REAL M
 });
 
 test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fold wiring are intact', async () => {
-  const [html, appJs, styleCss, uc7Css, fbJson] = await Promise.all([
+  const [html, appJs, styleCss, coreCss, webHostCss, fbJson] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
     readFile(new URL('../public/style.css', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-web-host.css', import.meta.url), 'utf8'),
     readFile(new URL('../firebase.json', import.meta.url), 'utf8')
   ]);
+  const uc7Css = `${coreCss}\n${webHostCss}`;
 
   assert.match(html, /data-target="view-uc7"/);
   assert.match(html, /id="sidebarToggleBtn"/);
@@ -342,7 +344,8 @@ test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fol
   assert.match(html, /Material\+Symbols\+Outlined/);
   assert.match(html, /JetBrains\+Mono/);
   assert.match(html, /class="uc7-surface-host a2ui-light"\s+id="uc7-surfaceHost"/);
-  assert.match(html, /uc7-a2ui\.css/);
+  assert.match(html, /uc7-studio-core\.css/);
+  assert.match(html, /uc7-web-host\.css/);
   assert.match(appJs, /initUc7A2uiDemo/);
   assert.match(appJs, /uc7-active/);
   assert.match(appJs, /lge-demo-sidebar-collapsed/);
@@ -355,7 +358,7 @@ test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fol
   assert.equal(uc7Css.includes('.uc7-msg-user {\n  align-self: flex-end;\n  background: #4f46e5;'), false);
   assert.match(fbJson, /\/app\.js/);
   assert.match(fbJson, /\/uc7-\*\.mjs/);
-  assert.match(fbJson, /\/uc7-a2ui\.css/);
+  assert.match(fbJson, /\/uc7-\*\.css/);
   assert.match(fbJson, /\/vendor\/a2ui-v1\.mjs/);
 });
 
@@ -382,7 +385,7 @@ test('UC7 DateTimeInput uses English-only custom calendar popover with zero Kore
 test('UC7 thumbnail images support clickable 50% viewport zoom lightbox', async () => {
   const [html, uc7Css, catSrc, demoSrc] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
   ]);
@@ -519,11 +522,13 @@ test('UC7 Phase D Guided Narrowing: ambiguous scoping, out-of-scope, trade-off, 
 });
 
 test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream-toggle layout tokens, and Concierge reset', async () => {
-  const [html, css, demoSrc] = await Promise.all([
+  const [html, coreCss, webHostCss, demoSrc] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-web-host.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
   ]);
+  const css = `${coreCss}\n${webHostCss}`;
 
   assert.match(html, /<textarea[^>]*class="uc7-chat-input"[^>]*id="uc7-chatInput"[^>]*rows="1"/);
   assert.match(html, /<button[^>]*id="uc7-sendBtn"[^>]*>[\s\S]*?<svg[^>]*class="uc7-send-icon"/);
@@ -613,7 +618,7 @@ test('UC7 Phase 1+2 visual components, in-place patching, Stitch typography, and
   // 5) Industrial Monograph fonts & streaming chat cursor CSS + OCI audit missing-dim guard in catalog
   const [html, css, catalogSrc] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
   ]);
   assert.doesNotMatch(html, /Plus\+Jakarta\+Sans/);
@@ -918,12 +923,14 @@ test('UC7 Wave 2 Industrial Monograph & F11–F20 fixes pass validation and inva
 });
 
 test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal focus restore, and Monograph export integrity', async () => {
-  const [cssSrc, htmlSrc, demoSrc, catSrc] = await Promise.all([
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+  const [coreCss, webHostCss, htmlSrc, demoSrc, catSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-web-host.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
   ]);
+  const cssSrc = `${coreCss}\n${webHostCss}`;
 
   // 1. Host CSS & rail controller
   assert.match(cssSrc, /uc7-rail-dismissed/);
@@ -979,7 +986,7 @@ test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal f
 test('UC7 Pre-UI ADVISORY preserve contract and <=3 bridge chips in WebApp demo', async () => {
   const [demoSrc, cssSrc] = await Promise.all([
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8')
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8')
   ]);
   assert.match(demoSrc, /ui_action\s*===\s*'preserve'/);
   assert.match(demoSrc, /advisory_bridges/);
@@ -1126,7 +1133,7 @@ test('Phase 1: Distributor Client Proposal View completely strips LG buy cost & 
 test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards workspace_context, and preserves ADVISORY', async () => {
   const [shellSrc, cssSrc, catSrc, demoSrc] = await Promise.all([
     readFile(new URL('../public/uc7-partner-shell.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui.css', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
   ]);

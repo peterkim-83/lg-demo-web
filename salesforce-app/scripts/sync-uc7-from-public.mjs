@@ -32,6 +32,7 @@ const DOMAIN_FILES = [
   'uc7-a2ui-export.mjs',
   'uc7-partner-transport.mjs',
   'uc7-partner-shell.mjs',
+  'uc7-studio-core.css',
 ];
 
 function sha256(filePath) {

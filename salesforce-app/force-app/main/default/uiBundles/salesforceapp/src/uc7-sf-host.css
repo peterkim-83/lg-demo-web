@@ -1,0 +1,133 @@
+/* Salesforce UIBundle Host Overrides ONLY (paired with synced @/uc7/uc7-studio-core.css) */
+
+#view-uc7.uc7-sf-root {
+  --uc7-root-height: calc(100dvh - var(--uc7-top-offset, 44px));
+  height: calc(100vh - var(--uc7-top-offset, 44px));
+  height: var(--uc7-root-height);
+  min-height: 480px;
+  overflow: hidden;
+  display: flex;
+  flex-direction: column;
+}
+
+@media (max-width: 1080px) {
+  #view-uc7.uc7-sf-root {
+    height: auto;
+    overflow: visible;
+  }
+  #view-uc7 .uc7-workspace {
+    grid-template-columns: 1fr;
+    overflow: visible;
+  }
+}
+
+/* Host-specific utility classes used by Uc7StudioPage.tsx until Stage 2 shell unification */
+#view-uc7 .uc7-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+  color: var(--uc7-primary);
+}
+
+#view-uc7 .uc7-mode-pill {
+  display: inline-flex;
+  align-items: center;
+  gap: 6px;
+  padding: 4px 10px;
+  border-radius: 9999px;
+  background: #ECFDF5;
+  border: 1px solid #A7F3D0;
+  font-size: 11px;
+  font-weight: 600;
+  color: #047857;
+}
+
+#view-uc7 .uc7-mode-dot {
+  width: 7px;
+  height: 7px;
+  border-radius: 9999px;
+  background: #04845C;
+}
+
+#view-uc7 .uc7-live-dot {
+  width: 6px;
+  height: 6px;
+  border-radius: 9999px;
+}
+
+#view-uc7 .uc7-live-dot.is-ok {
+  background: #04845C;
+}
+
+#view-uc7 .uc7-live-dot.is-warn {
+  background: #D97706;
+}
+
+#view-uc7 .uc7-mini-stream-btn {
+  height: 24px;
+  padding: 0 7px;
+  border-radius: 6px;
+  border: 1px solid var(--uc7-outline);
+  background: var(--uc7-card);
+  color: var(--uc7-ink-muted);
+  font-family: var(--uc7-font-mono);
+  font-size: 10.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#view-uc7 .uc7-output-actions {
+  display: flex;
+  justify-content: flex-end;
+  align-items: center;
+  gap: 8px;
+  padding-top: 4px;
+}
+
+#view-uc7 .uc7-icon-action-btn {
+  width: 34px;
+  height: 34px;
+  border-radius: 8px;
+  border: 1px solid var(--uc7-outline);
+  background: var(--uc7-card);
+  color: var(--uc7-ink-muted);
+  cursor: pointer;
+  display: inline-flex;
+  align-items: center;
+  justify-content: center;
+}
+
+#view-uc7 .uc7-icon-action-btn:hover {
+  border-color: var(--uc7-outline-strong);
+  background: var(--uc7-muted);
+  color: var(--uc7-ink);
+}
+
+#view-uc7 .uc7-status-row {
+  display: flex;
+  align-items: center;
+  justify-content: space-between;
+  gap: 8px;
+  min-width: 0;
+}
+
+#view-uc7 .uc7-undo-reset-btn {
+  flex-shrink: 0;
+  height: 22px;
+  padding: 0 8px;
+  border-radius: var(--uc7-radius-sm);
+  border: 1px solid #F5A8BC;
+  background: var(--uc7-primary-soft);
+  color: var(--uc7-primary);
+  font-family: var(--uc7-font-body);
+  font-size: 11.5px;
+  font-weight: 600;
+  cursor: pointer;
+}
+
+#view-uc7 .uc7-undo-reset-btn:hover {
+  background: var(--uc7-primary);
+  border-color: var(--uc7-primary);
+  color: #FFFFFF;
+}

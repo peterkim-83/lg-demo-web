@@ -2,8 +2,8 @@
 /**
  * Static Drift & Hygiene Audit Gate for UC7 (Web App <-> Salesforce UIBundle <-> FastAPI).
  * Checks:
- *   1. Zero-Fork file parity (public/uc7-*.mjs + vendor/a2ui-v1.mjs vs salesforceapp/src/uc7/)
- *   2. CSS class drift across public/uc7-partner-shell.mjs, public/uc7-a2ui.css, and uc7-sf.css
+ *   1. Zero-Fork file parity (public/uc7-*.mjs + uc7-studio-core.css + vendor/a2ui-v1.mjs vs salesforceapp/src/uc7/)
+ *   2. CSS core coverage, host isolation, and compact uc7-sf-host.css guardrails
  *   3. Hardcoded catalog counts, unformatted raw enums, legacy BSR labels, dev jargon, invalid badgeTone
  *   4. Salesforce host leakage (Local Preset, Google login, Demo Rep Simulator)
  */
@@ -35,6 +35,7 @@ const SYNCED_FILES = [
   'uc7-a2ui-export.mjs',
   'uc7-partner-transport.mjs',
   'uc7-partner-shell.mjs',
+  'uc7-studio-core.css',
   'vendor/a2ui-v1.mjs',
 ];
 
@@ -86,12 +87,29 @@ function checkZeroForkParity() {
 function checkCssDrift() {
   const issues = [];
   const shellPath = resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs');
-  const pubCssPath = resolve(PUBLIC_DIR, 'uc7-a2ui.css');
-  const sfCssPath = resolve(SF_BUNDLE_SRC, 'uc7-sf.css');
+  const coreCssPath = resolve(PUBLIC_DIR, 'uc7-studio-core.css');
+  const webHostCssPath = resolve(PUBLIC_DIR, 'uc7-web-host.css');
+  const sfHostCssPath = resolve(SF_BUNDLE_SRC, 'uc7-sf-host.css');
+
+  if (existsSync(resolve(PUBLIC_DIR, 'uc7-a2ui.css'))) {
+    issues.push('Legacy duplicated public/uc7-a2ui.css still exists (must use uc7-studio-core.css + uc7-web-host.css)');
+  }
+  if (existsSync(resolve(SF_BUNDLE_SRC, 'uc7-sf.css'))) {
+    issues.push('Legacy duplicated salesforceapp/src/uc7-sf.css still exists (must use synced @/uc7/uc7-studio-core.css + uc7-sf-host.css)');
+  }
+  if (!existsSync(coreCssPath)) {
+    issues.push('Missing public/uc7-studio-core.css');
+    return { name: '2. CSS Core Coverage & Host Isolation', ok: false, issues };
+  }
+  if (!existsSync(webHostCssPath)) {
+    issues.push('Missing public/uc7-web-host.css');
+  }
+  if (!existsSync(sfHostCssPath)) {
+    issues.push('Missing salesforceapp/src/uc7-sf-host.css');
+  }
 
   const shell = readFileSync(shellPath, 'utf8');
-  const pubCss = readFileSync(pubCssPath, 'utf8');
-  const sfCss = readFileSync(sfCssPath, 'utf8');
+  const coreCss = readFileSync(coreCssPath, 'utf8');
 
   const usedClasses = new Set();
   for (const m of shell.matchAll(/class="([^"]+)"/g)) {
@@ -117,42 +135,30 @@ function checkCssDrift() {
   for (const cls of [...usedClasses].sort()) {
     if (cls.endsWith('-')) continue;
     const re = new RegExp(`\\.${escapeRegExp(cls)}(?![a-zA-Z0-9_-])`);
-    const inPub = re.test(pubCss);
-    const inSf = re.test(sfCss);
-    if (!inPub) issues.push(`CSS class .${cls} used in uc7-partner-shell.mjs is missing in public/uc7-a2ui.css`);
-    if (!inSf) issues.push(`CSS class .${cls} used in uc7-partner-shell.mjs is missing in salesforceapp/src/uc7-sf.css`);
-  }
-
-  const partnerPrefixes = [
-    'uc7-ph-',
-    'uc7-pp-',
-    'uc7-bom-',
-    'uc7-desk-',
-    'uc7-sub-',
-    'uc7-tier-',
-    'uc7-eol-',
-    'uc7-pkg-',
-    'uc7-acc-',
-    'uc7-req-',
-    'uc7-partner-',
-  ];
-  const extractSelectors = (css) => {
-    const set = new Set();
-    for (const m of css.matchAll(/\.(uc7-[a-z0-9_-]+)/g)) {
-      if (partnerPrefixes.some((p) => m[1].startsWith(p))) set.add(m[1]);
+    if (!re.test(coreCss)) {
+      issues.push(`CSS class .${cls} used in uc7-partner-shell.mjs is missing in public/uc7-studio-core.css`);
     }
-    return set;
-  };
-  const pubSel = extractSelectors(pubCss);
-  const sfSel = extractSelectors(sfCss);
-  for (const s of [...pubSel].sort()) {
-    if (!sfSel.has(s)) issues.push(`Partner selector .${s} exists in public/uc7-a2ui.css but is missing in uc7-sf.css`);
-  }
-  for (const s of [...sfSel].sort()) {
-    if (!pubSel.has(s)) issues.push(`Partner selector .${s} exists in uc7-sf.css but is missing in public/uc7-a2ui.css`);
   }
 
-  return { name: '2. CSS Class & Selector Parity', ok: issues.length === 0, issues };
+  if (/body\.uc7-active|#sidebar\b/.test(coreCss)) {
+    issues.push('public/uc7-studio-core.css must NOT contain Web-only body.uc7-active or #sidebar rules');
+  }
+
+  if (existsSync(sfHostCssPath)) {
+    const sfHostCss = readFileSync(sfHostCssPath, 'utf8');
+    const sfHostLines = sfHostCss.split(/\r?\n/).length;
+    if (sfHostLines > 160) {
+      issues.push(`uc7-sf-host.css grew to ${sfHostLines} lines (max 160 lines; shared styles belong in public/uc7-studio-core.css)`);
+    }
+    if (/\.uc7-(?:crm|opp|srq)-/.test(sfHostCss)) {
+      issues.push('uc7-sf-host.css contains dead Stage 2 .uc7-crm-* / .uc7-opp-* / .uc7-srq-* selectors');
+    }
+    if (/\.uc7-(?:ph|pp|bom|desk|sub|tier|eol|pkg|acc|req|partner)-/.test(sfHostCss)) {
+      issues.push('uc7-sf-host.css must NOT duplicate partner shell styles (.uc7-ph-*/.uc7-pp-*)');
+    }
+  }
+
+  return { name: '2. CSS Core Coverage & Host Isolation', ok: issues.length === 0, issues };
 }
 
 function checkStringsEnumsAndJargon() {
@@ -283,19 +289,20 @@ function checkCopilotAndStreamDrawerParity() {
   const issues = [];
   const demoPath = resolve(PUBLIC_DIR, 'uc7-a2ui-demo.mjs');
   const sfPagePath = resolve(SF_BUNDLE_SRC, 'pages', 'Uc7StudioPage.tsx');
-  const pubCssPath = resolve(PUBLIC_DIR, 'uc7-a2ui.css');
-  const sfCssPath = resolve(SF_BUNDLE_SRC, 'uc7-sf.css');
+  const coreCssPath = resolve(PUBLIC_DIR, 'uc7-studio-core.css');
 
   const demoSrc = readFileSync(demoPath, 'utf8');
   const sfPageSrc = readFileSync(sfPagePath, 'utf8');
-  const pubCss = readFileSync(pubCssPath, 'utf8');
-  const sfCss = readFileSync(sfCssPath, 'utf8');
+  const coreCss = readFileSync(coreCssPath, 'utf8');
 
   if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(demoSrc)) {
     issues.push('public/uc7-a2ui-demo.mjs does not consume shared UC7_COPILOT_UI_CONFIG');
   }
   if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(sfPageSrc)) {
     issues.push('Uc7StudioPage.tsx does not consume shared UC7_COPILOT_UI_CONFIG');
+  }
+  if (!/@\/uc7\/uc7-studio-core\.css/.test(sfPageSrc)) {
+    issues.push('Uc7StudioPage.tsx must import synced @/uc7/uc7-studio-core.css');
   }
   if (/Choose a procurement workflow|Ask about LG models, specs, or quotes/i.test(sfPageSrc)) {
     issues.push('Uc7StudioPage.tsx still contains divergent hardcoded Copilot welcome/placeholder strings');
@@ -315,15 +322,11 @@ function checkCopilotAndStreamDrawerParity() {
   ];
   for (const cls of copilotClasses) {
     const re = new RegExp(`\\.${escapeRegExp(cls)}(?![a-zA-Z0-9_-])`);
-    if (!re.test(pubCss)) issues.push(`Copilot class .${cls} missing in public/uc7-a2ui.css`);
-    if (!re.test(sfCss)) issues.push(`Copilot class .${cls} missing in salesforceapp/src/uc7-sf.css`);
+    if (!re.test(coreCss)) issues.push(`Copilot class .${cls} missing in public/uc7-studio-core.css`);
   }
 
-  if (!/#view-uc7\.is-inspector-open\s+\.uc7-workspace\b/.test(pubCss)) {
-    issues.push('public/uc7-a2ui.css missing #view-uc7.is-inspector-open .uc7-workspace rule (Stream Drawer must dock at workspace level)');
-  }
-  if (!/#view-uc7\.is-inspector-open\s+\.uc7-workspace\b/.test(sfCss)) {
-    issues.push('uc7-sf.css missing #view-uc7.is-inspector-open .uc7-workspace rule (Stream Drawer must dock at workspace level)');
+  if (!/#view-uc7\.is-inspector-open\s+\.uc7-workspace\b/.test(coreCss)) {
+    issues.push('public/uc7-studio-core.css missing #view-uc7.is-inspector-open .uc7-workspace rule (Stream Drawer must dock at workspace level)');
   }
 
   return { name: '5. Left Copilot & Stream Drawer Parity', ok: issues.length === 0, issues };

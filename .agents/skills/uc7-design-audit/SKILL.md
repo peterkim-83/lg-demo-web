@@ -5,7 +5,7 @@ description: Automated multi-viewport Shadow-DOM visual & UX audit gate for UC7 
 
 # UC7 Design & UX Automated Audit Gate
 
-Run this quantitative DOM and Shadow-DOM audit whenever UC7 UI, A2UI custom components (`public/uc7-a2ui-catalog.mjs`), styles (`public/uc7-a2ui.css`), presets (`public/uc7-a2ui-presets.mjs`), or chat controller (`public/uc7-a2ui-demo.mjs`) are modified.
+Run this quantitative DOM and Shadow-DOM audit whenever UC7 UI, A2UI custom components (`public/uc7-a2ui-catalog.mjs`), styles (`public/uc7-studio-core.css`, `public/uc7-web-host.css`), presets (`public/uc7-a2ui-presets.mjs`), or chat controller (`public/uc7-a2ui-demo.mjs`) are modified.
 
 ## Viewports & Flows Under Test
 

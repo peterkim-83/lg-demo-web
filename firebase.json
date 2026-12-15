@@ -109,7 +109,7 @@
           ]
         },
         {
-          "source": "/uc7-a2ui.css",
+          "source": "/uc7-*.css",
           "headers": [
             {
               "key": "Cache-Control",

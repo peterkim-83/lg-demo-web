@@ -33,7 +33,8 @@ import {
   compileA2uiSurfaceToEmailHtml,
   compileA2uiSurfaceToPlainText
 } from '@/uc7/uc7-a2ui-export.mjs';
-import '../uc7-sf.css';
+import '@/uc7/uc7-studio-core.css';
+import '../uc7-sf-host.css';
 
 const A2UI_MARKDOWN_CONTEXT = Symbol.for('A2UIMarkdown');
 
