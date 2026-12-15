@@ -1,6 +1,6 @@
 # UC7 Closed B2B Partner Portal × Salesforce Sales Cloud Loop — 상세 아키텍처 & 설계 명세서
 
-> **기준 시점**: `2026-12-14`  
+> **기준 시점**: `2026-12-15` (커밋 `738a930` True Zero-Fork 통합 기준)  
 > **참조 문서**: [uc7-a2ui-architecture.md](./uc7-a2ui-architecture.md) · [uc7-a2ui-design-spec.md](./uc7-a2ui-design-spec.md) · [uc7_a2ui.py](../server/uc7_a2ui.py) · [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls)  
 > **핵심 아키텍처 원칙**: **ERP-Free, Human-in-the-Loop** — 확보된 `skulytics.db` 실데이터와 Salesforce Sales Cloud 영업사원(`Opportunity` / `Task`) 원장을 결합해, 가짜 ERP 복제 없이 북미 B2B 견적~착공 협조 업무를 완결합니다.
 
@@ -8,11 +8,12 @@
 
 ## 1. 목적 및 3-Layer 데이터 소유권 경계
 
-본 문서는 기존 공개형 프리세일즈 스튜디오(`UC7`)를 **로그인 기반 폐쇄형 B2B 파트너 포털(Track 1: Web App 개발·검증 샌드박스)** 로 확장하고, 이후 **Salesforce App UI Bundle(`salesforceapp`, 향후 Experience Cloud B2B Partner Portal 전환 전의 독립 호스트)에 동일 파트너 포털 UI를 리패키징 배포(Track 2)** 하여 **Sales Cloud 영업사원 표준 `Opportunity`/`Task`와 양방향 통신**하기 위한 기준 명세서입니다.
+본 문서는 기존 공개형 프리세일즈 스튜디오(`UC7`)를 **로그인 기반 폐쇄형 B2B 파트너 포털(Track 1: Web App 개발·검증 샌드박스)** 로 확장하고, 이후 **Salesforce App UI Bundle(`salesforceapp`, 향후 Experience Cloud B2B Partner Portal 전환 전의 독립 호스트)에 동일 스튜디오·파트너 포털 코어를 Zero-Fork 리패키징 배포(Track 2)** 하여 **Sales Cloud 영업사원 표준 `Opportunity`/`Task`와 양방향 통신**하기 위한 기준 명세서입니다.
 
-> **채널 역할 구분**:
-> - **Web App (`peter-demo-3a387.web.app`)**: 자유로운 기능 검증·단독 시연용 샌드박스 환경(`hostMode: "web"`).
-> - **Salesforce App (`salesforceapp` UIBundle)**: 실제 파트너가 로그인해 사용하는 B2B Partner Portal 씬(`hostMode: "salesforce"`). 현재는 Experience Cloud 구축 전 단계로 독립 Salesforce App 내부에서 실행되며, 영업사원은 Sales Cloud 표준 `Opportunity` / `Task` 화면에서 직접 응대합니다(Web App ↔ Salesforce 간 실시간 직접 연동 씬은 불필요).
+> **채널 역할 구분 (True Zero-Fork Core + 얇은 호스트 래퍼)**:
+> - **공유 코어 ([uc7-studio-app.mjs](../public/uc7-studio-app.mjs) + [uc7-studio-core.css](../public/uc7-studio-core.css))**: Copilot UI(`UC7_COPILOT_UI_CONFIG`), 5탭 파트너 셸, `</> Stream` 드로어, 0ms Shimmer 스켈레톤, SSE 블록 조립/Progressive Replay, A2UI 캔버스 전체를 단일 원천으로 소유하며 `sync-uc7-from-public.mjs`(8파일) 및 `audit-uc7-drift.mjs`(5-Gate)로 양쪽 패리티를 강제합니다.
+> - **Web App (`peter-demo-3a387.web.app`)**: 빈 `#view-uc7` + `app.js` 1회 Lazy Mount + 얇은 [uc7-a2ui-demo.mjs](../public/uc7-a2ui-demo.mjs) 래퍼가 Firebase Auth, 헤더 모드 전환(`renderHeaderExtra`), 64px 레일만 주입하는 개발·단독 시연 샌드박스.
+> - **Salesforce App (`salesforceapp` UIBundle)**: 무헤더 [appLayout.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/appLayout.tsx) + 얇은 [Uc7StudioPage.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/pages/Uc7StudioPage.tsx) + 동적 `--uc7-top-offset`(`38px` 바닥값)이 `mountUc7Studio()`를 호출하는 실전 B2B Partner Portal 호스트(Sales Cloud 표준 `Opportunity` / `Task` 직접 응대; Web App ↔ Salesforce 직접 연동 불필요).
 
 ### 3-Layer 데이터 소유권 경계표
 
@@ -30,13 +31,13 @@
 - **비로그인 = Tier 1 공개 Trade Hub**: 기존 브라우저 내장 엔진([uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs))을 Tier 1 공개 쇼케이스로 **동결**합니다(폐쇄형 포털 상태 머신을 브라우저에 이중 구현하지 않음).
 - **로그인 = Tier 2 폐쇄형 Partner Portal**: **Live FastAPI 전용**으로 자동 전환됩니다. Tier 1 탐색 중(Suite BOM / RFP VE 작업 중) 로그인하면 `POST /uc7/partner/projects/promote`를 호출해 현재 작업 구성을 Tier 2 영속 프로젝트로 승격 저장합니다.
 
-### 2.2 Zero-Fork 호스트 부트 설정 (`hostMode` + Transport Adapter)
-Web App에서 검증한 **B2B 파트너 포털 5탭 UI([uc7-partner-shell.mjs](../public/uc7-partner-shell.mjs))** 를 분기 없이 Salesforce UI Bundle로 리패키징([sync-uc7-from-public.mjs](../salesforce-app/scripts/sync-uc7-from-public.mjs))하기 위해 **통신 계층(Transport Adapter)** 과 **호스트 모드(`hostMode`)**, DOM 루트(`rootEl`) + `destroy()` 라이프사이클을 주입합니다.
+### 2.2 Zero-Fork 어댑터 슬롯 & 단일 시뮬레이터 제어 (NO `hostMode` UI 분기)
+Web App에서 검증한 **스튜디오 + B2B 파트너 포털 코어([uc7-studio-app.mjs](../public/uc7-studio-app.mjs) · [uc7-partner-shell.mjs](../public/uc7-partner-shell.mjs))** 를 조건 분기 없이 Salesforce UI Bundle로 리패키징([sync-uc7-from-public.mjs](../salesforce-app/scripts/sync-uc7-from-public.mjs))하기 위해 **`hostMode` UI 분기를 제거**하고 **어댑터/슬롯(`partnerTransport`, `turnClient`, `healthClient`, `renderHeaderExtra(slotEl, studioActions)`)** 과 `destroy()` 라이프사이클만 주입합니다.
 
 - **Transport 어댑터 경계**: 신규 `/uc7/partner/*` REST 호출은 UI 컴포넌트 내부에서 직접 `fetch()` 호출을 금지하며, 호스트별로 교체 가능한 어댑터(`FirebasePartnerTransport` vs. `SalesforceApexPartnerTransport`)를 통해서만 호출해 Salesforce CSP/LWS 및 CORS 제약을 해결합니다.
-- **호스트별 `hostMode: "web" | "salesforce"` 분기 (공통 `portalRole: "buyer"` 파트너 포털)**:
-  - **Firebase Web App (`hostMode: "web"`)**: 개발·시연용 샌드박스. 5탭 파트너 포털과 Web 단독 시연용 `Demo Rep Simulator`를 포함합니다.
-  - **Salesforce App UI Bundle (`hostMode: "salesforce"`)**: 동일 5탭 파트너 포털을 렌더링하되 Web 전용 UI(Google 로그인·Local Preset 토글·Web `Demo Rep Simulator`)를 숨기고, 영업사원이 작업할 Sales Cloud `Opportunity` / `Task` 참조 링크와 live Sales Cloud 업데이트 내역을 표시합니다.
+- **단일 시뮬레이터 제어 (`demoBsrSimulatorEnabled`)**:
+  - 백엔드 [partner_router.py](../server/uc7_partner/partner_router.py)가 `salesforce_service_key` 호출자에 대해 `demoBsrSimulatorEnabled: False`를 반환하고, [uc7-partner-transport.mjs](../public/uc7-partner-transport.mjs)가 `transport.kind === 'salesforce_apex'`일 때 `false`로 정규화하므로 UI 분기 없이 Salesforce에서는 Web 전용 `Demo Rep Simulator`가 원천 비활성화됩니다.
+  - 반면 Web 전용 컨트롤(Google 로그인·Local Preset 전환·Fold 버튼)은 [uc7-a2ui-demo.mjs](../public/uc7-a2ui-demo.mjs)의 `renderHeaderExtra` 슬롯에서만 렌더링되고, Salesforce는 [Uc7StudioPage.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/pages/Uc7StudioPage.tsx)의 `LG Commercial Live` 배지만 주입하며 Sales Cloud `Opportunity` / `Task` 링크와 live 업데이트를 표시합니다.
   - 관리자/데모 환경에서의 페르소나 전환은 `X-UC7-Service-Key` 프록시 + `?persona=`(`demo_persona_key`) 기반으로 단순하게 유지합니다.
 
 ### 2.3 서버 권위적 파트너 프로필 & 3대 데모 페르소나
@@ -64,25 +65,26 @@ Web App에서 검증한 **B2B 파트너 포털 5탭 UI([uc7-partner-shell.mjs](.
 
 ## 3. 화면 밀도, 레이아웃 및 A2UI v1.0 역할 분리
 
-### 3.1 콤팩트 2단 고정 Portal Shell (`<= 80px` 헤더 높이)
+### 3.1 콤팩트 2단 고정 Portal Shell (`<= 80px` 헤더 높이) & 반응형 보정
 - `1280×720`~`1920×1080` 해상도에서 작업 캔버스 세로 공간을 확보하기 위해 상단 2단 고정 헤더 총 높이를 **`80px` 이하**로 제한합니다.
-  - **Row 1 (Partner Context Strip)**: 법인명, Partner Type 배지, `Resale Cert` 면세 여부, 전담 BSR 이름, (허용 계정 전용) 페르소나 스위처 및 Demo Reset 버튼.
-  - **Row 2 (4대 업무 탭)**: `My Desk` · `Projects & BOM` · `Submittals` · `BSR Requests`.
-- 기존 Foldable Admin Bar는 기본 접힘(`folded`) 상태를 유지하며, `.is-inspector-open` 상태에서도 `1280px` 폭에서는 우측 드로어를 오버레이 처리해 A2UI 본문 가독성을 지킵니다.
+  - **Row 1 (Partner Context Strip)**: 법인명, Partner Type 배지, `Est. Tax / Resale` 배지, 전담 Sales Rep 이름, (허용 계정 전용) 페르소나 스위처, `Save Tier 1` 및 `Demo Reset` 버튼.
+  - **Row 2 (5대 업무 탭)**: `My Desk` · `Projects & BOM` · `Submittals` · `Sales Rep Requests` · `A2UI Workspace`.
+- `<= 1360px` 해상도에서는 `.is-inspector-open` 시 우측 `</> Stream` 드로어가 `.uc7-drawer-backdrop` 딤 오버레이(`box-shadow`)로 동작하며, `<= 1120px`에서는 파트너 컨텍스트 바가 줄바꿈되어 `Sales Rep` / `Persona` / `Demo Reset` 겹침·잘림을 방지합니다.
 
-### 3.2 좌측 AI Copilot(320px) ↔ 우측 Portal/A2UI 양방향 연동
-- **자동 컨텍스트 동기화**: 매 채팅 턴마다 우측 활성 탭(`my_desk` | `projects_bom` | `submittals` | `bsr_requests`), `active_project_id`, `quote_revision_id`를 `workspace_context`로 전달합니다.
+### 3.2 좌측 AI Copilot ↔ 우측 Portal/A2UI 양방향 연동 & 0ms Shimmer FFTV
+- **자동 컨텍스트 동기화**: 매 채팅 턴마다 우측 활성 탭(`my_desk` | `projects_bom` | `submittals` | `bsr_requests` | `a2ui_canvas`), `active_project_id`, `quote_revision_id`를 `workspace_context`로 전달합니다.
+- **0ms 즉각 Shimmer & Progressive SSE**: 파트너 탭에서 질문 전송 즉시 `#uc7-shimmerOverlay`(경과 타이머)와 좌측 `.uc7-thinking-dots`를 표시하고, `ADVISORY` (`ui_action: "preserve"`) 응답이면 기존 파트너 탭을 무손실 복원합니다. SQLite 그라운딩 이후에는 서버 55ms 블록 웨이브(`_split_a2ui_messages_into_waves`; 비-SSE 폴백 시 30ms `createProgressiveReplayScheduler`)로 순차 렌더링합니다.
 - **2단계 도메인 라우팅 게이트**: `Decision-1` 호출 시 `workspace_context`를 제약으로 함께 전달해 1단계 도메인 게이트(`SPEC_QUOTE` / `COLLAB_REQUEST` / `ADVISORY`)로 먼저 분기한 뒤 하위 블루프린트를 선택해 의도 충돌을 방지합니다.
-- **자동 탭 전환 규칙**: `My Desk`·목록 같은 정적 REST 뷰에서 좌측 Copilot에 작업 발화를 입력해 A2UI 표면이 반환되면 우측 캔버스를 해당 A2UI 작업 탭으로 자동 전환합니다. 단, `ADVISORY` (`ui_action: "preserve"`) 응답은 현재 뷰를 유지합니다.
 - **탭 전환 및 수동 새로고침 기반 최신화**: `Sales Rep Requests` 탭 전환 및 헤더 `↻ Sync` 시 `GET /partner/requests`를 호출해 Sales Cloud 표준 `Task`/`Opportunity`의 최신 상태·코멘트·금액 변경사항을 즉시 병합 표시합니다(상시 5초 자동 Polling 없음).
 
-### 3.3 A2UI v1.0 카탈로그 슬림 상한 (15종 → 17종, 총 35종)
+### 3.3 A2UI v1.0 카탈로그 슬림 상한 (커스텀 17종 + 기본 18종 = 총 35종)
 - 고정 탐색·목록 UI(상단 헤더, 프로젝트 목록, 요청 티켓 타임라인)는 정적 REST 뷰로 가볍게 유지하고, A2UI 캔버스는 AI 판단·시뮬레이션·비교 구간에만 집중합니다.
-- **신규 커스텀 컴포넌트 상한 (2종 고정)**:
+- **커스텀 컴포넌트 (17종) & 기본 오버라이드 (3종)**:
   1. `SubmittalReadinessBoard`: `skulytics.db` 실측 문서·간극·인증 기반 Submittal Gap Audit 및 원클릭 Submittal Binder 내보내기 + 누락 항목 `[UC7-TECH]` 요청 연결.
-  2. `BsrCollabRequestComposer`: 5대 구조화 BSR 협조 요청 작성 폼 및 BSR 확정 전/후 Diff 비교 카드.
-- **기존 Surface 확장 우선**: 필수 설치 부자재 체크리스트, 3단계 배송 등급(`drop_ship`/`standard`/`white_glove`), `Bill-To`/`Ship-To` 표기, `Reference Budget` vs. `BSR Confirmed` 가격 Diff는 기존 견적 Surface 확장을 우선 적용합니다.
-- **테스트 동기화 완료 기준**: Phase 1 완료 시 백엔드 `LG_CUSTOM_COMPONENT_NAMES`(17종), 프론트엔드 `lgB2bCatalog`(17종), 그리고 [tests/uc7-a2ui-demo.test.mjs](../tests/uc7-a2ui-demo.test.mjs)의 실제 `@a2ui/web_core` `STRICT_VALIDATION` 테스트(기존 21건 + 신규 2종 검증)를 동시 통과해야 합니다.
+  2. `BsrCollabRequestComposer`: 5대 구조화 Sales Rep 협조 요청 작성 폼 및 확정 전/후 Diff 비교 카드.
+  3. **기본 카탈로그 3종 UX 오버라이드**: `DateTimeInput` → `LgEnglishDateTimeInput`(영문 달력), `TextField` → `LgDeferredTextField`, `Slider` → `LgNumericSlider`(양방향 숫자 키인 + `validateSliderNumericInput` Min/Max Cap 검증 및 액션 제출 차단).
+- **기존 Surface 확장 우선**: 필수 설치 부자재 체크리스트, 3단계 배송 등급(`drop_ship`/`standard`/`white_glove`), `Bill-To`/`Ship-To` 표기, `Reference Budget` vs. `LG Confirmed` 가격 Diff는 기존 견적 Surface 확장을 우선 적용합니다.
+- **테스트 동기화 완료 기준**: 백엔드 `LG_CUSTOM_COMPONENT_NAMES`(17종), 프론트엔드 `lgB2bCatalog`(17종 + 기본 오버라이드 3종), 그리고 [tests/uc7-a2ui-demo.test.mjs](../tests/uc7-a2ui-demo.test.mjs)의 실제 `@a2ui/web_core` `STRICT_VALIDATION` 테스트를 동시 통과해야 합니다.
 
 ---
 
@@ -126,7 +128,7 @@ Web App에서 검증한 **B2B 파트너 포털 5탭 UI([uc7-partner-shell.mjs](.
 ## 5. Phase 0 백엔드 Strangler 구조, `partner_ops.db` DDL 및 `/uc7/partner/*` API 명세
 
 ### 5.1 Strangler 패키지 분리 (`server/uc7_partner/`)
-기존 [server/uc7_a2ui.py](../server/uc7_a2ui.py)(11,970줄)의 `router` 및 모든 public 심볼은 호환 파사드로 유지해 기존 `test_uc7_a2ui.py` 및 확장 `test_uc7_partner.py`(합산 **Pytest 58건** / **Node 31건** / **Vitest 1건** / **Apex 12건**)를 무중단 통과시키고, 신규 폐쇄형 포털 로직은 아래 패키지로 완전 분리합니다.
+기존 [server/uc7_a2ui.py](../server/uc7_a2ui.py)(12,162줄)의 `router` 및 모든 public 심볼은 호환 파사드로 유지해 기존 `test_uc7_a2ui.py` 및 확장 `test_uc7_partner.py`(합산 **Pytest 60건** / **Node 36건** / **Vitest 2건** / **Apex 14건**)를 무중단 통과시키고, 신규 폐쇄형 포털 로직은 아래 패키지로 완전 분리합니다.
 
 ```text
 server/
@@ -235,7 +237,7 @@ CREATE TABLE IF NOT EXISTS partner_audit_log (
 | Method & Path | Auth | 핵심 요청 / 응답 및 규칙 |
 |---|---|---|
 | `GET /uc7/partner/me` | Firebase / Service Key | 쿼리 `?persona=...`(허용 데모 계정 전용)로 권위적 파트너 프로필, 허용 페르소나 목록, 요약 카운트 반환 |
-| `POST /uc7/partner/demo/reset` | 허용 데모 계정 / Service Key | `partner_ops.db`만 초기화 후 3대 페르소나 × 3건(`Draft`/`Pending`/`Confirmed`) 재시드 (`skulytics.db` 무변경) |
+| `POST /uc7/partner/demo/reset` | 허용 데모 계정 / Service Key | `partner_ops.db`만 초기화 후 3대 페르소나 × 3건(`Draft`/`Pending`/`Confirmed`) 재시드 (`skulytics.db` 무변경); Salesforce 경유 시 `Uc7A2uiProxyRest.cls`가 `[UC7]`/`[REQ-`/`[PRJ-` 데모 `Task`/`Opportunity`도 일괄 정리 |
 | `GET /uc7/partner/projects` | Firebase / Service Key | 현재 파트너 계정 스코프 프로젝트 + 활성 리비전·Price Lock 만료 자동 판정 결과 반환 |
 | `POST /uc7/partner/projects` | Firebase / Service Key | 신규 빈 프로젝트 또는 직접 지정 SKU 기반 프로젝트 생성 |
 | `POST /uc7/partner/projects/promote` | Firebase / Service Key | Tier 1 → Tier 2 승격. SKU·유닛믹스·RFP 타겟·배송등급만 수신 후 **`skulytics.db` 서버 재그라운딩** 수행 |
@@ -316,7 +318,8 @@ sequenceDiagram
 | **Track 1 — Phase 1** | Web App 검증 샌드박스 완성 | `hostMode: "web"` 콤팩트 2단 헤더(`<= 80px`), 영속 프로젝트/리비전, Tier 1→2 승격 서버 재그라운딩, 부자재(`$0/TBD`)·배송등급 견적, EOL 폭 이하 대체 추천, `SubmittalReadinessBoard` + `BsrCollabRequestComposer`(A2UI 2종 상한), 유통사 이중 내보내기, Web 단독 Demo Rep Simulator (`TECH`/`COI`/`DISP` 비가격 가드 포함)<br>**게이트**: `pytest` + `node --test` 전체 통과 |
 | **Track 2 — Phase 2** | Salesforce App 리패키징 & Sales Cloud 양방향 통신 | `uc7-partner-shell.mjs`(`rootEl` + `destroy()` + `hostMode: "salesforce"` + Polling 제거) Zero-Fork 동기화, `Uc7A2uiProxyRest.cls` 파트너 포털 프록시·`POST /partner/requests`(Callout-before-DML Opp/Task 생성 + `Uc7PartnerLinkQueueable`)·`GET /partner/requests`(Sales Cloud Return Path 병합)<br>**게이트**: `Uc7A2uiProxyRestTest.cls` + Vitest + `asset3-dev` Org 배포 및 E2E 왕복 검증 통과 |
 | **HS B2B — Wave A (0-Hit)** | 기보유 실데이터 자산·3대 버그 수정 & Vendor-Agnostic 어댑터 | `CatalogDomainAdapter` 신설, 3대 버그 수정(ADA +15 복구·인증 화이트리스트 정제·`recommended_packages` 키 일치), `skulytics.db` 0-hit 마이그레이션, `recommended_packages`·`type_relation`·`color_relation` BOM 인라인 스왑(Draft 즉시 갱신 / 동결 `Rev N+1` 분기) + A2UI Action Fast-Path, Submittal 2.0 3상태(`Verified`/`N/A`/`Missing`) + `baba_required` 영속 토글, 실측 물류 합계 & `[UC7-COI]` 자동 첨부, 보증/2026 리베이트 요약, `scripts/deploy-uc7-oci.ps1`<br>**게이트**: Pytest + Node + Vitest + Apex 테스트 + OCI `--migrate-local-only` + `asset3-dev` `PATCH` 실측 검증 통과 |
-| **HS B2B — Wave B / B+ (Target Cache & Stage 1–2 보강)** | 오프라인 타겟 캐싱 + Stage 0(0-Hit 버그 3건 수정) → Stage 1(15 hits 탐침) → Stage 2(115 hits 타겟 보강) | 실측 LG OEM 부자재(`62`건 `ACCESSORY`, 0% 자동 할인 / 누락 시 `$0/TBD` 폴백) + `replaced_sku` 딕셔너리 정규화(20건)로 `OFFICIAL_SUCCESSOR` 1순위 승계 활성화 + `LG Studio`(`18`)/`LG Signature`(`29`) (`brand_tier` 격리, 동일 `subcategory` 강제 Good/Better/Best 업그레이드, 럭셔리 RFP VE `STUDIO`/`SIGNATURE` 매칭 & `0% Auto / Sales Rep SPA` 적용, SKS·Bosch Benchmark Zero-Hallucination 가드레일)<br>**실측 결과**: Wave B `520 hits` + Stage 1–2 `130 hits` (`15`+`115 <= 500` 캡, `cumulative_api_hits_tracked: 1,690`), `lg_products=444` / `competitor_refs=781`, **Pytest 58 · Node 31 · Vitest 1 · Apex 12 PASS** (런타임 API 0회 유지) |
+| **HS B2B — Wave B / B+ (Target Cache & Stage 1–2 보강)** | 오프라인 타겟 캐싱 + Stage 0(0-Hit 버그 3건 수정) → Stage 1(15 hits 탐침) → Stage 2(115 hits 타겟 보강) | 실측 LG OEM 부자재(`62`건 `ACCESSORY`, 0% 자동 할인 / 누락 시 `$0/TBD` 폴백) + `replaced_sku` 딕셔너리 정규화(20건)로 `OFFICIAL_SUCCESSOR` 1순위 승계 활성화 + `LG Studio`(`18`)/`LG Signature`(`29`) (`brand_tier` 격리, 동일 `subcategory` 강제 Good/Better/Best 업그레이드, 럭셔리 RFP VE `STUDIO`/`SIGNATURE` 매칭 & `0% Auto / Sales Rep SPA` 적용, SKS·Bosch Benchmark Zero-Hallucination 가드레일)<br>**실측 결과**: Wave B `520 hits` + Stage 1–2 `130 hits` (`15`+`115 <= 500` 캡, `cumulative_api_hits_tracked: 1,690`), `lg_products=444` / `competitor_refs=781` (런타임 API 0회 유지) |
+| **True Zero-Fork 통합 · FFTV & UX 보강 (`fe821ac` → `738a930`)** | 스튜디오 셸 단일 원천화, 스트리밍 체감, Salesforce 뷰포트·슬라이더 완성 | `uc7-studio-app.mjs` 단일 코어(`renderHeaderExtra` 슬롯·`demoBsrSimulatorEnabled` 단일 제어·`AbortController`+`destroy()`), CSS 3분할(`uc7-studio-core.css` + `uc7-web-host.css` + `uc7-sf-host.css`), `audit-uc7-drift.mjs` 5-Gate `prebuild` 강제, 0ms `#uc7-shimmerOverlay` + 55ms SSE 블록 웨이브 + `_strip_patch_markers` / `stripInternalStreamMarkers`, `LgNumericSlider` 양방향 숫자 입력+Max Cap 검증, 무헤더 `appLayout.tsx` + 동적 `--uc7-top-offset`(`38px` 바닥값)<br>**게이트 (`738a930`)**: **Pytest 60 · Node 36 · Vitest 2 · Apex 14 PASS · `audit:uc7` 5/5 PASS · `eslint` 0 errors** |
 
 ---
 
@@ -373,4 +376,4 @@ sequenceDiagram
 ---
 
 ## 9. OCI 동기화·배포 표준화 (`scripts/deploy-uc7-oci.ps1`)
-- `server/uc7_a2ui.py`, `server/uc7_partner/`, `scripts/sync_skulytics_sqlite.py`를 OCI 운영 경로(`/home/ubuntu/n8n-docker/fastapi/app/uc7/`, `/home/ubuntu/n8n-docker/fastapi/scripts/` 및 `.team-runs/ps-runtime-optimization-20261102/fastapi/app/uc7/`)에 일괄 동기화한 뒤, 옵션(`-RunLocalMigrate`)에 따라 `--migrate-local-only`를 실행하고 `docker compose restart fastapi-app` + 10초 대기 및 retry 기반 `/uc7/a2ui/health` 검증을 단일 커맨드로 수행합니다.
+- `server/uc7_a2ui.py`, `server/uc7_partner/`(7파일 1회 일괄 배치), `scripts/sync_skulytics_sqlite.py`를 **압축 `scp -C` (`BatchMode=yes`, `ConnectTimeout=15`)** 로 OCI 운영 경로(`/home/ubuntu/n8n-docker/fastapi/app/uc7/`, `/home/ubuntu/n8n-docker/fastapi/scripts/`)에 전송하고 `.team-runs/ps-runtime-optimization-20261102/fastapi/app/uc7/`에 미러링한 뒤(대용량 stdin SSH 파이핑의 패킷 쓰기 오류 방지), 옵션(`-RunLocalMigrate`)에 따라 `--migrate-local-only` 실행, `docker compose restart fastapi-app`, 10초 대기 및 retry 기반 `/uc7/a2ui/health` 검증을 단일 커맨드로 수행합니다.

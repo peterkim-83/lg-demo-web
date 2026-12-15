@@ -1,7 +1,7 @@
 # UC7 LG North America B2B A2UI v1.0 Studio — 시스템 아키텍처
 
-> **기준 시점**: `2026-12-14` (Stage 0–2 전략적 보강 & OCI/Salesforce 실측 동기화 기준)  
-> **기준 커밋 (`lg-demo-web` `main`)**: `1c80572` 이후 Stage 0–2 반영 (`replaced_sku` 딕셔너리 정규화, 럭셔리 RFP VE `STUDIO`/`SIGNATURE`+`0% SPA`, Good/Better/Best `subcategory` 일치, `--wave-b2-sync` 타겟 보강)  
+> **기준 시점**: `2026-12-15` (True Zero-Fork 통합 · 0ms Shimmer FFTV · Progressive SSE · 커스텀 Slider · 실측 동기화 기준)  
+> **기준 커밋 (`lg-demo-web` `main`)**: `738a930` (`uc7-studio-app.mjs` 단일 코어, CSS 3분할, 5-Gate 드리프트 감사, 0ms Shimmer + 55ms SSE 블록 조립, `A2UI_PATCH---` 제거, `LgNumericSlider`, 슬림 Salesforce 호스트 + 동적 `--uc7-top-offset`, 압축 `scp -C` OCI 배포)  
 > **Web Studio 호스팅**: Firebase Hosting `peter-demo-web` ([https://peter-demo-3a387.web.app](https://peter-demo-3a387.web.app))  
 > **Salesforce 연동**: UI Bundle + Apex REST Proxy (`Uc7A2uiProxyRest` / Named Credential `UC7_OCI_FastAPI`)  
 > **백엔드 API 엔드포인트**: OCI OpenResty(NPM) + Docker `fastapi-app` (Gunicorn 4-워커) — [https://api.peter-n8n.duckdns.org/uc7/a2ui/health](https://api.peter-n8n.duckdns.org/uc7/a2ui/health)
@@ -19,13 +19,13 @@
    - **`gpt-5.4-mini` (Azure OpenAI `/openai/v1/chat/completions`, `reasoning_effort="none"`)**: 현행 운영 `slotModel` 겸 `uiComposerModel`로 3가지 핵심 역할을 수행합니다.
      1. Strict JSON Schema 슬롯 추출(`call_slot_extractor_llm`): 비정형 제약·부정문·화제 전환·지역/MEP 컨텍스트 추출 및 **의미 슬롯의 단일 권위(Semantic Authority)** 담당.
      2. Pre-UI B2B 컨설팅/법규/MEP 자문 스트리밍(`stream_advisory_llm`): 기존 캔버스를 유지(`ui_action: "preserve"`)한 채 채팅 스트리밍(`chat_delta`)과 최대 3개 워크플로우 전환 브리지 칩 제공.
-     3. 주력 GenUI 경로의 실시간 해설 스트리밍 및 A2UI 패치(`stream_commentary_llm`): SQLite 실데이터로 Phase 1 블루프린트를 단일 페인트 렌더링한 뒤 `chat_delta` 스트리밍 및 `updateComponents` 패치 적용.
+     3. 주력 GenUI 경로의 실시간 해설 스트리밍 및 A2UI 패치(`stream_commentary_llm` + `_strip_patch_markers`): SQLite 실데이터로 Phase 1 블루프린트를 55ms 블록 단위 SSE 웨이브(`_split_a2ui_messages_into_waves`)로 점진 조립한 뒤 `chat_delta` 스트리밍(`A2UI_PATCH---` 노출 차단) 및 `updateComponents` 패치를 적용.
    - **`gpt-6-luna` (Azure OpenAI Responses API)**: `decisionLlm` 미설정 환경 또는 비스트리밍 폴백 시 NDJSON 블록 스트리밍(`_NdjsonBlockAccumulator`)을 담당합니다.
 3. **프로토콜 일관성 (A2UI v1.0 + Hybrid SSE)**: 프론트엔드(Lit 기반 Custom Catalog)와 백엔드 모두 단일 공식 스키마(`https://lge.com/a2ui/v1_0/catalogs/lg-b2b/catalog.json`)로 `STRICT_VALIDATION`을 통과합니다.
-4. **이중 실행 모드 & 멀티 채널 (Dual-Mode & Multi-Channel)**:
-   - **Web Studio Live FastAPI 모드**: Firebase Google ID Token 인증 후 OCI FastAPI + Azure AI + SQLite 연동.
-   - **Web Studio Local Preset 모드**: 로그인 없이 브라우저 내장 엔진([uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs))으로 A2UI v1.0 시연 가능.
-   - **Salesforce Embedded 모드**: Apex Named Credential(`X-UC7-Service-Key`) 프록시 또는 Direct SSE용 단기 HMAC-SHA256 서명 토큰(`uc7sf.*`)으로 OCI FastAPI 직접 스트리밍.
+4. **이중 실행 모드 & True Zero-Fork 멀티 채널**:
+   - **공유 코어 단일 원천 (`uc7-studio-app.mjs` + `uc7-studio-core.css`)**: 양쪽 호스트가 동일한 8개 코어 파일(`sync-uc7-from-public.mjs` 자동 복사 · `audit-uc7-drift.mjs` 5-Gate `prebuild` 강제 검증)을 마운트하며, `hostMode` UI 분기 없이 어댑터 슬롯(`renderHeaderExtra`, `partnerTransport`, `turnClient`, `healthClient`)과 단일 서버/트랜스포트 플래그(`demoBsrSimulatorEnabled`)로만 차이를 격리합니다.
+   - **Web Studio (`index.html` 빈 `#view-uc7` + `app.js` 1회 Lazy Mount + `uc7-a2ui-demo.mjs`)**: Firebase Google ID Token Live 모드와 로그인 없는 Local Preset 엔진([uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs)) 전환 지원.
+   - **Salesforce Embedded (`appLayout.tsx` `<Outlet />` + `Uc7StudioPage.tsx` + `uc7ApexProxy.ts`)**: Apex Named Credential(`X-UC7-Service-Key`) 프록시 또는 Direct SSE용 단기 HMAC-SHA256 서명 토큰(`uc7sf.*`)으로 OCI FastAPI 직접 스트리밍(비-SSE 폴백 시 30ms `createProgressiveReplayScheduler` 재생).
 
 ---
 
@@ -34,12 +34,13 @@
 ```mermaid
 flowchart LR
     Buyer["B2B Buyer Browser (English / USD)"] --> FH["Firebase Hosting (peter-demo-web)"]
-    FH --> UI["UC7 Web Studio SPA (index.html + uc7-a2ui-*.mjs)"]
-    UI -- "Local Preset Mode" --> LocalEng["In-Browser Preset Engine (createUc7LocalEngine)"]
-    UI -- "Google Sign-In" --> FAuth["Firebase Auth (ID Token)"]
-    UI -- "Live Mode: Bearer Token + SSE" --> Proxy["OCI OpenResty HTTPS Reverse Proxy"]
+    FH --> WebHost["Web Host (index.html + app.js Lazy Mount + uc7-a2ui-demo.mjs)"]
+    WebHost --> Core["Zero-Fork Core (uc7-studio-app.mjs + uc7-studio-core.css)"]
+    Core -- "Local Preset Mode" --> LocalEng["In-Browser Preset Engine (createUc7LocalEngine)"]
+    WebHost -- "Google Sign-In" --> FAuth["Firebase Auth (ID Token)"]
+    Core -- "Live Mode: Bearer Token + SSE" --> Proxy["OCI OpenResty HTTPS Reverse Proxy"]
 
-    SF["Salesforce UI Bundle (uc7ApexProxy.ts)"] -- "Apex Proxy (Named Credential)" --> Apex["Uc7A2uiProxyRest.cls (X-UC7-Service-Key)"]
+    SF["Salesforce UI Bundle (appLayout.tsx + Uc7StudioPage.tsx -> synced Core)"] -- "uc7ApexProxy.ts (Apex REST)" --> Apex["Uc7A2uiProxyRest.cls (X-UC7-Service-Key)"]
     Apex -- "Mint Token / Fallback Turn" --> Proxy
     SF -- "Direct SSE (uc7sf.* Stream Token)" --> Proxy
 
@@ -68,7 +69,7 @@ flowchart LR
 | 영역 | 운영 자산 | 격리 경계 |
 |---|---|---|
 | **호스팅 타겟** | `peter-demo-web` (`peter-demo-3a387.web.app`) + Salesforce UI Bundle | `voice-poc` 타겟 절대 미배포 |
-| **CSS/HTML 스코프** | `#view-uc7`, `public/uc7-a2ui.css` | `public/style.css` 및 UC1–UC6 DOM·스타일 절대 미수정 |
+| **CSS/HTML 스코프** | `#view-uc7`, `public/uc7-studio-core.css` + `uc7-web-host.css` / `uc7-sf-host.css` (`<= 80 lines`) | `public/style.css` 및 UC1–UC6 DOM·스타일 절대 미수정; `prebuild` 시 [audit-uc7-drift.mjs](../scripts/audit-uc7-drift.mjs) 5-Gate 통과 필수 |
 | **시크릿** | OCI `/run/secrets/uc7/a2ui.json` (호스트 `/home/ubuntu/.secrets/uc7`) | `llm`, `decisionLlm`, `skulytics`, `serviceApiKey`, `streamTokenSecret`, `allowedStreamOrigins` 보관 — Git·번들 완전 분리 |
 | **데이터 영속성** | `/data/uc7-a2ui/skulytics.db` (`lg_products=444`, `competitor_refs=781`) + `/data/uc7-a2ui/partner_ops.db` | 카탈로그 DB는 `DROP`/`TRUNCATE`/일괄 `DELETE` 금지, 누적 `UPSERT` 전용(`persistLiveLookups=true`, 기본 `dataRetentionTtlSeconds=0`); 파트너 운영 원장(`partner_ops.db`)은 물리 분리 |
 
@@ -109,8 +110,8 @@ sequenceDiagram
         else "Deterministic Fast-Return (OUT_OF_SCOPE / AMBIGUOUS / RELAXED_TRADEOFF / NARROW_WITH_PREVIEW / Verified Quote or Book)"
             Router-->>Client: "SSE: status -> reply (fast_path) -> a2ui_message -> done (0 composer LLM)"
         else "Primary Blueprint + Commentary Streaming (decisionLlm configured)"
-            Router-->>Client: "SSE: stream_block + build_blueprint_surface (Phase 1 single-paint ground truth)"
-            Router->>Comp: "stream_commentary_llm (gpt-5.4-mini)"
+            Router-->>Client: "SSE: stream_block + 55ms Block Waves (_split_a2ui_messages_into_waves) -> Phase 1 Hydrated"
+            Router->>Comp: "stream_commentary_llm (gpt-5.4-mini + _strip_patch_markers)"
             Comp-->>Client: "SSE: chat_delta -> updateComponents patch -> reply -> done"
         else "Fallback GenUI (decisionLlm unset / non-blueprint)"
             Router->>Comp: "call_azure_responses_llm (gpt-6-luna NDJSON stream)"
@@ -131,7 +132,7 @@ sequenceDiagram
 - **Tier 3 (Surface Synthesis — 10대 블루프린트 & 11대 스테이지)**:
   - **10대 블루프린트 (`_BLUEPRINT_SURFACE_TYPES`)**: `PRODUCT_DISCOVERY`, `CROSSWALK_SPLIT`, `CLEARANCE_BLUEPRINT`, `COMPARISON_MATRIX`, `TCO_SIMULATOR`, `DEEP_INSPECTOR`, `UNIT_MIX_BOM`, `RFP_VE_BOARD`, `PARETO_EXPLORER`, `SUITE_ELEVATION`.
   - **11대 워크스페이스 스테이지 (`STAGE_SURFACE_TYPES`)**: `concierge`, `discover`, `clarify`, `narrow`, `tradeoff`, `out_of_scope`, `inspect`, `compare`, `quote`, `book`, `advisory`.
-  - **Clean Single-Paint Hydration (`c42c190`)**: Phase 1A 중간 스캐폴드 플래시를 제거하고, SQLite 그라운딩이 완료된 Phase 1 블루프린트를 단일 페인트로 즉시 렌더링한 뒤 `gpt-5.4-mini` 코멘터리를 스트리밍 패치합니다.
+  - **0ms Shimmer FFTV & Progressive SSE (`uc7_a2ui.py` + `uc7-studio-app.mjs`)**: 턴 전송 즉시 우측 캔버스 `#uc7-shimmerOverlay`(경과 타이머) + 좌측 Copilot `.uc7-thinking-dots`를 표시해 체감 지연을 제거(`ADVISORY` `preserve` 판정 시 기존 파트너 탭 무손실 복원)하고, SQLite 그라운딩 완료 후 55ms 블록 단위 SSE 웨이브(`_split_a2ui_messages_into_waves` + `uc7BlockReveal`; 비-SSE 폴백 시 30ms `createProgressiveReplayScheduler`) 및 `stream_commentary_llm`(`_strip_patch_markers` / `stripInternalStreamMarkers`)을 실시간 반영합니다. `Live Stream` 드로어는 `[transport]` 및 `[fftv]` 지표를 기록합니다.
 
 ---
 
@@ -140,7 +141,7 @@ sequenceDiagram
 1. **A2UI v1.0 (`@a2ui/web_core` + `@a2ui/lit`)**:
    - 브라우저는 `public/vendor/a2ui-v1.mjs` 번들의 `MessageProcessor`와 `BasicCatalog`에 커스텀 B2B 카탈로그 `lgB2bCatalog`(`https://lge.com/a2ui/v1_0/catalogs/lg-b2b/catalog.json`)를 병합 등록합니다.
    - 모든 서버/프론트엔드 메시지는 4가지 v1.0 Envelope 연산(`createSurface`, `updateDataModel`, `updateComponents`, `deleteSurface`)과 **35종 허용 컴포넌트**만 통과시키며, v0.8 레거시 키(`beginRendering`, `surfaceUpdate`, `dataModelUpdate`, `literalString`, `usageHint`)를 차단합니다.
-     - **`BASIC_COMPONENT_NAMES` (18종)**: `Text`, `Image`, `Icon`, `Video`, `AudioPlayer`, `Row`, `Column`, `List`, `Card`, `Tabs`, `Modal`, `Divider`, `Button`, `TextField`, `CheckBox`, `ChoicePicker`, `Slider`, `DateTimeInput`
+     - **`BASIC_COMPONENT_NAMES` (18종)**: `Text`, `Image`, `Icon`, `Video`, `AudioPlayer`, `Row`, `Column`, `List`, `Card`, `Tabs`, `Modal`, `Divider`, `Button`, `TextField`(→`LgDeferredTextField`), `CheckBox`, `ChoicePicker`, `Slider`(→`LgNumericSlider` 양방향 숫자 입력 + Min/Max Cap 검증), `DateTimeInput`(→`LgEnglishDateTimeInput` 영문 달력)
      - **`LG_CUSTOM_COMPONENT_NAMES` (17종)**: `SectionHeader`, `KpiStrip`, `SpecTable`, `BadgeGroup`, `ProductCard`, `ComparisonMatrix`, `InteractivePromptGrid`, `CrosswalkSplitCard`, `ClearanceFitDiagram`, `TcoBarChart`, `ComplianceCallout`, `UnitMixSuiteMatrix`, `RfpSubstitutionBoard`, `TradeoffParetoExplorer`, `SuiteElevationBoard`, `SubmittalReadinessBoard`, `BsrCollabRequestComposer`
 2. **Hybrid SSE 이벤트 계약 (`POST /uc7/a2ui/turn`)**:
    - 주력 경로 이벤트: `status`, `stream_block`, `a2ui_message`, `chat_delta`, `reply`, `done` (`gpt-6-luna` 폴백 경로에서는 `stream_progress` 추가 방출).
@@ -177,27 +178,27 @@ SQLite DB([sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py))는 WA
 
 | 영역 | 로컬 경로 (`d:\dev\lg-demo-web`) | OCI / 배포 경로 | 규모 | 핵심 책임 |
 |---|---|---|---:|---|
-| **백엔드 라우터** | [uc7_a2ui.py](../server/uc7_a2ui.py) | `fastapi/app/uc7/uc7_a2ui.py` | `11,970 lines` | FastAPI 라우트, 3중 인증/Stream Token, Multi-Model 오케스트레이션, SQLite 검색·스코어링, A2UI 블루프린트/Action Fast-Path, 럭셔리 RFP VE |
-| **파트너 포털 패키지** | [uc7_partner/](../server/uc7_partner/) | `fastapi/app/uc7/uc7_partner/` | `7 files (4,245 lines)` | `partner_db.py`, `catalog_adapter.py`, `pricing_provider.py`, `submittal_audit.py`, `collab_service.py`, `partner_router.py`, `__init__.py` (`partner_ops.db`, 3분할 견적, `subcategory` 강제 Tier 업그레이드, Submittal 2.0, 협조 요청) |
-| **동기화/스키마** | [sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py) | `fastapi/scripts/sync_skulytics_sqlite.py` | `3,484 lines` | SQLite DDL, `_extract_replaced_sku`, Skulytics v3 `--wave-b-sync`/`--wave-b2-sync` (`--max-api-hits`), 0-Hit `--migrate-local-only` |
-| **커스텀 카탈로그** | [uc7-a2ui-catalog.mjs](../public/uc7-a2ui-catalog.mjs) | *(Firebase / Salesforce UI Bundle)* | `5,576 lines` | 17개 Lit 커스텀 컴포넌트 + 영문 전용 `LgEnglishDateTimeInput` (`lgB2bCatalog`) |
-| **스튜디오 컨트롤러** | [uc7-a2ui-demo.mjs](../public/uc7-a2ui-demo.mjs) | *(Firebase / Salesforce UI Bundle)* | `1,668 lines` | SSE 클라이언트 루프, 단일 페인트/점진적 렌더링, `chat_delta` 스트리밍, Inspector, `workspace_context` 라우팅 |
-| **파트너 셸/트랜스포트** | [uc7-partner-shell.mjs](../public/uc7-partner-shell.mjs), [uc7-partner-transport.mjs](../public/uc7-partner-transport.mjs) | *(Firebase / Salesforce UI Bundle)* | `1,309 + 197 lines` | Zero-Fork `hostMode` 5탭 파트너 셸(`My Desk`/`Projects & BOM`/`Submittals`/`Requests`/`A2UI Workspace`) 및 Firebase/Salesforce 전송 어댑터 |
-| **프리셋·로컬 엔진** | [uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs) | *(Firebase / Salesforce UI Bundle)* | `4,179 lines` | Local Preset 카탈로그, Surface 빌더, `createUc7LocalEngine`, `parseUc7SseBuffer`, `createUc7LiveClient` |
-| **내보내기 컴파일러** | [uc7-a2ui-export.mjs](../public/uc7-a2ui-export.mjs) | *(Firebase / Salesforce UI Bundle)* | `1,069 lines` | A2UI 표면, Internal Cost View, 원가 마스킹된 Client Proposal View, Submittal Binder HTML/Plain Text 직렬화 |
-| **전용 스타일시트** | [uc7-a2ui.css](../public/uc7-a2ui.css) | *(Firebase / Salesforce UI Bundle)* | `2,118 lines` | `#view-uc7` 스코프 라이트 테마, 2단 헤더, `.is-inspector-open` 반응형 토큰, A2UI v1.0 CSS 변수 |
-| **호스트 마크업** | [index.html](../public/index.html#L741-L875) | *(Firebase Hosting 배포)* | `L741–875` | `#view-uc7` 뷰 쉘, Foldable Admin Bar, `<textarea id="uc7-chatInput">`, Stream Inspector, 모달 |
-| **Salesforce Apex 프록시** | [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls), [Uc7PartnerLinkQueueable.cls](../salesforce-app/force-app/main/default/classes/Uc7PartnerLinkQueueable.cls) | *(Salesforce Org `asset3-dev`)* | `1,008 + 89 lines` | Named Credential 기반 `/uc7/*` 프록시, `Opportunity`/`Task` Callout-before-DML 생성, Queueable 역기록 및 Return Path 병합 |
-| **Salesforce 클라이언트 브리지** | [uc7ApexProxy.ts](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/api/uc7ApexProxy.ts), [Uc7StudioPage.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/pages/Uc7StudioPage.tsx) | *(Salesforce UI Bundle)* | `406 + 1,448 lines` | `uc7sf.*` Stream Token 획득, OCI Direct SSE 연결, Partner Portal 호스트 페이지 |
-| **백엔드 테스트** | [test_uc7_a2ui.py](../tests/test_uc7_a2ui.py), [test_uc7_partner.py](../tests/test_uc7_partner.py) | `fastapi/tests/uc7/` | `3,519 + 1,081 lines` | A2UI/라우트/럭셔리 RFP VE + Partner DB/3분할 견적/EOL 정규화/Submittal 2.0/협조 요청 통합 테스트 (**`58`건**) |
-| **프론트엔드·Apex 테스트** | [uc7-a2ui-demo.test.mjs](../tests/uc7-a2ui-demo.test.mjs), [uc7-partner-transport.test.mjs](../tests/uc7-partner-transport.test.mjs), [Uc7PartnerShellHost.test.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/components/uc7/Uc7PartnerShellHost.test.tsx), [Uc7A2uiProxyRestTest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRestTest.cls) | — | `1,230 + 456 + 122 + 530 lines` | A2UI v1.0 `STRICT_VALIDATION`·내보내기·트랜스포트(**Node `31`건**), SF 호스트(**Vitest `1`건**), Apex 프록시·Queueable(**Apex `12`건**) |
+| **백엔드 라우터** | [uc7_a2ui.py](../server/uc7_a2ui.py) | `fastapi/app/uc7/uc7_a2ui.py` | `12,162 lines` | FastAPI 라우트, 3중 인증/Stream Token, Multi-Model 오케스트레이션, 55ms 블록 웨이브 SSE(`_split_a2ui_messages_into_waves`), `_strip_patch_markers`, A2UI 블루프린트/Action Fast-Path |
+| **파트너 포털 패키지** | [uc7_partner/](../server/uc7_partner/) | `fastapi/app/uc7/uc7_partner/` | `7 files (4,245 lines)` | `partner_db.py`, `catalog_adapter.py`, `pricing_provider.py`, `submittal_audit.py`, `collab_service.py`, `partner_router.py`, `__init__.py` (`partner_ops.db`, 3분할 견적, `subcategory` 강제 Tier 업그레이드, Submittal 2.0, `demoBsrSimulatorEnabled` 서버 제어) |
+| **동기화·배포·감사** | [sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py), [audit-uc7-drift.mjs](../scripts/audit-uc7-drift.mjs), [deploy-uc7-oci.ps1](../scripts/deploy-uc7-oci.ps1), [sync-uc7-from-public.mjs](../salesforce-app/scripts/sync-uc7-from-public.mjs) | `fastapi/scripts/` + 배포 도구 | `3,484 + 394 + 77 + 87 lines` | SQLite DDL/타겟 캐싱, 5-Gate Zero-Fork 드리프트 게이트, 압축 `scp -C` OCI 배포, 8파일 Public→SF 자동 동기화 |
+| **스튜디오 코어(공용)** | [uc7-studio-app.mjs](../public/uc7-studio-app.mjs) | *(Firebase / Salesforce `src/uc7/`)* | `2,149 lines` | 단일 원천 Zero-Fork 스튜디오 UI·SSE·0ms Shimmer(`#uc7-shimmerOverlay`)·30ms Progressive Replay·`stripInternalStreamMarkers`·슬라이더/폼 검증·`AbortController` + `destroy()` |
+| **Web 호스트 래퍼** | [uc7-a2ui-demo.mjs](../public/uc7-a2ui-demo.mjs), [index.html](../public/index.html#L742), [app.js](../public/app.js#L43-L70) | *(Firebase Hosting 배포)* | `350 lines` *(demo)* | 빈 `#view-uc7` 마운트 컨테이너, `ensureUc7Mounted()` 1회 Lazy Mount, Firebase Auth, `renderHeaderExtra`, `#sidebar` 64px 레일 제어 |
+| **커스텀 카탈로그** | [uc7-a2ui-catalog.mjs](../public/uc7-a2ui-catalog.mjs) | *(Firebase / Salesforce `src/uc7/`)* | `5,893 lines` | 17개 Lit 커스텀 컴포넌트 + 3종 기본 카탈로그 오버라이드(`LgEnglishDateTimeInput`, `LgDeferredTextField`, 양방향 숫자·Max Cap 검증 `LgNumericSlider`) |
+| **파트너 셸/트랜스포트** | [uc7-partner-shell.mjs](../public/uc7-partner-shell.mjs), [uc7-partner-transport.mjs](../public/uc7-partner-transport.mjs) | *(Firebase / Salesforce `src/uc7/`)* | `1,331 + 201 lines` | 5탭 파트너 셸(`My Desk`/`Projects & BOM`/`Submittals`/`Sales Rep Requests`/`A2UI Workspace`), `hostMode` UI 분기 제거, Firebase/Salesforce 전송 어댑터 |
+| **프리셋·로컬 엔진** | [uc7-a2ui-presets.mjs](../public/uc7-a2ui-presets.mjs) | *(Firebase / Salesforce `src/uc7/`)* | `4,222 lines` | `UC7_COPILOT_UI_CONFIG` 단일 설정, Local Preset 카탈로그/동적 카운트, `createUc7LocalEngine`, `parseUc7SseBuffer`, `createUc7LiveClient` |
+| **내보내기 컴파일러** | [uc7-a2ui-export.mjs](../public/uc7-a2ui-export.mjs) | *(Firebase / Salesforce `src/uc7/`)* | `1,069 lines` | A2UI 표면, Internal Cost View, 원가 마스킹된 Client Proposal View, Submittal Binder HTML/Plain Text 직렬화 |
+| **CSS 3분할 스타일시트** | [uc7-studio-core.css](../public/uc7-studio-core.css), [uc7-web-host.css](../public/uc7-web-host.css) | *(Web + Salesforce `src/uc7/`)* | `2,233 + 163 lines` | `#view-uc7` 공용 코어(2단 헤더, `<= 1360px`/`<= 1120px` 반응형, `.uc7-shimmer-overlay`, `.uc7-drawer-backdrop`) + Web 레일 전용 오버라이드 |
+| **Salesforce Apex 프록시** | [Uc7A2uiProxyRest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRest.cls), [Uc7PartnerLinkQueueable.cls](../salesforce-app/force-app/main/default/classes/Uc7PartnerLinkQueueable.cls) | *(Salesforce Org `asset3-dev`)* | `1,075 + 89 lines` | Named Credential 기반 `/uc7/*` 프록시, `Opportunity`/`Task` Callout-before-DML 생성·`Demo Reset` 동시 정리, Queueable 역기록 및 Return Path 병합 |
+| **Salesforce 호스트** | [uc7ApexProxy.ts](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/api/uc7ApexProxy.ts), [Uc7StudioPage.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/pages/Uc7StudioPage.tsx), [uc7-sf-host.css](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/uc7-sf-host.css), [appLayout.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/appLayout.tsx) | *(Salesforce UI Bundle)* | `412 + 168 + 51 + 5 lines` | `uc7sf.*` Direct SSE 브리지, `mountUc7Studio` 어댑터, `MutationObserver`/`ResizeObserver` 동적 `--uc7-top-offset`(`38px` 바닥값), 무헤더 `<Outlet />` |
+| **백엔드 테스트** | [test_uc7_a2ui.py](../tests/test_uc7_a2ui.py), [test_uc7_partner.py](../tests/test_uc7_partner.py) | `fastapi/tests/uc7/` | `3,588 + 1,088 lines` | A2UI/라우트/럭셔리 RFP VE/55ms SSE 웨이브/`A2UI_PATCH` 정제 + Partner DB/3분할 견적/EOL 정규화/Submittal 2.0/협조 요청 통합 테스트 (**`60`건**) |
+| **프론트엔드·Apex 테스트** | [uc7-a2ui-demo.test.mjs](../tests/uc7-a2ui-demo.test.mjs), [uc7-partner-transport.test.mjs](../tests/uc7-partner-transport.test.mjs), [Uc7PartnerShellHost.test.tsx](../salesforce-app/force-app/main/default/uiBundles/salesforceapp/src/components/uc7/Uc7PartnerShellHost.test.tsx), [Uc7A2uiProxyRestTest.cls](../salesforce-app/force-app/main/default/classes/Uc7A2uiProxyRestTest.cls) | — | `1,369 + 540 + 179 + 602 lines` | `STRICT_VALIDATION`·내보내기·트랜스포트·Pure ESM·`LgNumericSlider`(**Node `36`건**), SF 호스트/코어(**Vitest `2`건**), Apex 프록시·Queueable(**Apex `14`건**) |
 
 ---
 
-## 7. 검증 베이스라인 (`2026-12-14` Stage 0–2 배포 기준)
+## 7. 검증 베이스라인 (`2026-12-15` 커밋 `738a930` 배포 기준)
 
-- **백엔드 (Pytest)**: `pytest tests/test_uc7_a2ui.py tests/test_uc7_partner.py -q` — **58 / 58 PASS**
-- **프론트엔드 (Node Test Runner)**: `node --test tests/uc7-a2ui-demo.test.mjs tests/uc7-partner-transport.test.mjs` — **31 / 31 PASS**
-- **Salesforce UI Bundle (Vitest)**: `npx vitest run -c vitest.config.ts` (`Uc7PartnerShellHost.test.tsx`) — **1 / 1 PASS**
-- **Salesforce Apex (`asset3-dev`)**: `Uc7A2uiProxyRestTest` — **12 / 12 PASS**
-- **실서버 라이브 헬스 & 카탈로그**: `GET https://api.peter-n8n.duckdns.org/uc7/a2ui/health` — `status: "ok"`, `protocol: "a2ui-1.0"`, `decisionModel: "Decision-1"`, `slotModel: "gpt-5.4-mini"`, `uiComposerModel: "gpt-5.4-mini"`, `streamTokenSupported: true`, `lg_products: 444` (`CORE` `397` / `STUDIO` `18` / `SIGNATURE` `29`; `APPLIANCE` `382` / `ACCESSORY` `62`), `competitor_refs: 781` (14개 브랜드), `cumulative_api_hits_tracked: 1,690` 확인
+- **백엔드 (Pytest)**: `pytest tests/test_uc7_a2ui.py tests/test_uc7_partner.py -q` — **60 / 60 PASS**
+- **프론트엔드 (Node Test Runner)**: `node --test tests/uc7-a2ui-demo.test.mjs tests/uc7-partner-transport.test.mjs` — **36 / 36 PASS**
+- **Salesforce UI Bundle (`salesforceapp`)**: `npm run build` (`sync:uc7` 8파일 + `audit:uc7` 5/5 PASS + `tsc -b` + `vite build`), `npm run lint` (`0 errors`), `npx vitest run -c vitest.config.ts` — **2 / 2 PASS**
+- **Salesforce Apex (`asset3-dev`)**: `Uc7A2uiProxyRestTest` — **14 / 14 PASS** (UIBundle `Deploy ID: 0AfdJ000002TZCXSA4`)
+- **실서버 라이브 헬스 & 카탈로그**: `GET https://api.peter-n8n.duckdns.org/uc7/a2ui/health` — `status: "ok"`, `protocol: "a2ui-1.0"`, `decisionModel: "Decision-1"`, `slotModel: "gpt-5.4-mini"`, `uiComposerModel: "gpt-5.4-mini"`, `streamTokenSupported: true`, `lg_products: 444` (`lg_active: 312`, `CORE` `397` / `STUDIO` `18` / `SIGNATURE` `29`; `APPLIANCE` `382` / `ACCESSORY` `62`), `competitor_refs: 781` (14개 브랜드), `cumulative_api_hits_tracked: 1,690` 확인
