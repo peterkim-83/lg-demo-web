@@ -125,6 +125,15 @@
               "value": "no-cache, no-store"
             }
           ]
+        },
+        {
+          "source": "/uc7-executive-deck.html",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
         }
       ]
     },

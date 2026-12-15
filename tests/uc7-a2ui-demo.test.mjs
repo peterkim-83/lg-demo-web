@@ -1367,3 +1367,109 @@ test('UC7 custom LgNumericSlider supports bidirectional numeric key-in, max-cap 
 
   assert.equal(/<nav\b|LG Commercial Partner Portal/.test(appLayoutSrc), false);
 });
+
+test('UC7 navigation history supports Back/Forward, branch truncation, deduplication, and hash parsing', async () => {
+  installMinimalDomShim();
+  const { createUc7NavigationHistory, parseUc7NavHash, formatUc7NavHash } = await import('../public/uc7-studio-app.mjs');
+
+  assert.deepEqual(parseUc7NavHash('#uc7=tab=projects_bom&proj=PRJ-1&s=4'), {
+    tab: 'projects_bom',
+    projectId: 'PRJ-1',
+    personaKey: '',
+    seq: 4,
+  });
+  assert.equal(parseUc7NavHash('#view=view-home'), null);
+  assert.equal(
+    formatUc7NavHash({ tab: 'submittals', projectId: 'PRJ-9', seq: 2 }),
+    '#uc7=tab=submittals&proj=PRJ-9&s=2'
+  );
+
+  const restored = [];
+  const hist = createUc7NavigationHistory({
+    useBrowserHistory: false,
+    onRestore: (entry) => restored.push(entry),
+  });
+
+  hist.replace({ tab: 'a2ui_canvas', label: 'Concierge', signature: 'concierge|1', surfaceSnapshot: { step: 1 } });
+  assert.equal(hist.canGoBack(), false);
+  assert.equal(hist.canGoForward(), false);
+
+  // Deduplicates identical signature pushes
+  hist.push({ tab: 'a2ui_canvas', label: 'Concierge', signature: 'concierge|1', surfaceSnapshot: { step: 1 } });
+  assert.equal(hist.getEntries().length, 1);
+
+  hist.push({ tab: 'a2ui_canvas', label: 'RFP VE', signature: 'rfp|2', surfaceSnapshot: { step: 2 } });
+  hist.push({ tab: 'projects_bom', projectId: 'PRJ-1', label: 'Projects & BOM · PRJ-1', signature: 'projects_bom|PRJ-1|' });
+  assert.equal(hist.canGoBack(), true);
+  assert.equal(hist.getBackLabel(), 'RFP VE');
+
+  assert.equal(hist.back(), true);
+  assert.equal(restored.at(-1).label, 'RFP VE');
+  assert.equal(hist.canGoForward(), true);
+  assert.equal(hist.getForwardLabel(), 'Projects & BOM · PRJ-1');
+
+  // Pushing a new branch after Back truncates stale Forward entries
+  hist.push({ tab: 'a2ui_canvas', label: 'Suite Elevation', signature: 'elev|3', surfaceSnapshot: { step: 3 } });
+  assert.equal(hist.canGoForward(), false);
+  assert.equal(hist.getEntries().length, 3);
+
+  assert.equal(hist.back(), true);
+  assert.equal(hist.forward(), true);
+  assert.equal(restored.at(-1).label, 'Suite Elevation');
+
+  // Browser popstate integration test with fake window/history
+  const listeners = new Map();
+  const fakeHistory = {
+    state: null,
+    calls: [],
+    replaceState(st, _t, url) {
+      this.state = st;
+      this.calls.push({ op: 'replace', st, url });
+    },
+    pushState(st, _t, url) {
+      this.state = st;
+      this.calls.push({ op: 'push', st, url });
+    },
+    back() {
+      this.calls.push({ op: 'back' });
+    },
+    forward() {
+      this.calls.push({ op: 'forward' });
+    },
+  };
+  const fakeWin = {
+    history: fakeHistory,
+    location: { pathname: '/app', search: '', hash: '' },
+    addEventListener(type, fn) {
+      listeners.set(type, fn);
+    },
+    removeEventListener(type) {
+      listeners.delete(type);
+    },
+  };
+
+  const popRestored = [];
+  const browserHist = createUc7NavigationHistory({
+    useBrowserHistory: true,
+    win: fakeWin,
+    onRestore: (entry) => popRestored.push(entry.label),
+  });
+  const e1 = browserHist.replace({ tab: 'my_desk', label: 'My Desk', signature: 'my_desk||' });
+  const e2 = browserHist.push({ tab: 'a2ui_canvas', label: 'Pareto Map', signature: 'pareto|1' });
+  assert.equal(fakeHistory.calls.length, 2);
+  assert.equal(fakeHistory.calls[0].op, 'replace');
+  assert.equal(fakeHistory.calls[1].op, 'push');
+  assert.match(fakeHistory.calls[1].url, /^\/app#uc7=/);
+
+  const popHandler = listeners.get('popstate');
+  assert.equal(typeof popHandler, 'function');
+  popHandler({ state: { __uc7Nav: { instanceId: browserHist.instanceId, seq: e1.seq } } });
+  assert.equal(popRestored.at(-1), 'My Desk');
+  assert.equal(browserHist.canGoForward(), true);
+
+  popHandler({ state: { __uc7Nav: { instanceId: browserHist.instanceId, seq: e2.seq } } });
+  assert.equal(popRestored.at(-1), 'Pareto Map');
+
+  browserHist.destroy();
+  assert.equal(listeners.size, 0);
+});

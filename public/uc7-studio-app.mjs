@@ -323,6 +323,231 @@ export function createProgressiveReplayScheduler({
   return { replayWaves, cancelAll };
 }
 
+const UC7_NAV_HASH_PREFIX = '#uc7=';
+
+export function parseUc7NavHash(hashStr = '') {
+  const raw = String(hashStr || '').trim();
+  if (!raw.startsWith(UC7_NAV_HASH_PREFIX)) return null;
+  const params = new URLSearchParams(raw.slice(UC7_NAV_HASH_PREFIX.length));
+  const tab = params.get('tab') || '';
+  const projectId = params.get('proj') || '';
+  const personaKey = params.get('persona') || '';
+  const seqRaw = Number(params.get('s'));
+  const seq = Number.isFinite(seqRaw) && seqRaw > 0 ? seqRaw : 0;
+  if (!tab && !projectId && !seq) return null;
+  return { tab: tab || 'a2ui_canvas', projectId, personaKey, seq };
+}
+
+export function formatUc7NavHash({ tab = 'a2ui_canvas', projectId = '', personaKey = '', seq = 0 } = {}) {
+  const params = new URLSearchParams();
+  if (tab) params.set('tab', tab);
+  if (projectId) params.set('proj', projectId);
+  if (personaKey) params.set('persona', personaKey);
+  if (seq > 0) params.set('s', String(seq));
+  return `${UC7_NAV_HASH_PREFIX}${params.toString()}`;
+}
+
+export function createUc7NavigationHistory({
+  onRestore = () => {},
+  maxEntries = 30,
+  useBrowserHistory = typeof window !== 'undefined' && typeof window.history?.pushState === 'function',
+  win = typeof window !== 'undefined' ? window : null,
+  signal = null,
+} = {}) {
+  const instanceId = `uc7_${Date.now().toString(36)}_${Math.random().toString(36).slice(2, 7)}`;
+  let seqCounter = 0;
+  let entries = [];
+  let cursor = -1;
+  let isRestoring = false;
+  let destroyed = false;
+
+  function buildBrowserState(entry) {
+    const current = (win?.history?.state && typeof win.history.state === 'object' && !Array.isArray(win.history.state))
+      ? win.history.state
+      : {};
+    return {
+      ...current,
+      __uc7Nav: {
+        instanceId,
+        seq: entry.seq,
+        tab: entry.tab,
+        projectId: entry.projectId,
+        personaKey: entry.personaKey,
+        label: entry.label,
+      },
+    };
+  }
+
+  function buildNextUrl(entry) {
+    const hash = formatUc7NavHash(entry);
+    if (!win?.location) return hash;
+    return `${win.location.pathname || ''}${win.location.search || ''}${hash}`;
+  }
+
+  function normalizeEntry(raw = {}) {
+    const tab = String(raw.tab || 'a2ui_canvas');
+    const projectId = String(raw.projectId || '');
+    const personaKey = String(raw.personaKey || '');
+    const label = String(raw.label || tab);
+    const signature = String(raw.signature || `${tab}|${projectId}|${personaKey}|${label}`);
+    return {
+      seq: ++seqCounter,
+      tab,
+      projectId,
+      personaKey,
+      label,
+      signature,
+      surfaceSnapshot: raw.surfaceSnapshot || null,
+    };
+  }
+
+  function push(rawEntry = {}, { replace = false } = {}) {
+    if (destroyed || isRestoring) return null;
+    const current = cursor >= 0 ? entries[cursor] : null;
+    const incomingSig = String(
+      rawEntry.signature
+      || `${rawEntry.tab || 'a2ui_canvas'}|${rawEntry.projectId || ''}|${rawEntry.personaKey || ''}|${rawEntry.label || rawEntry.tab || 'a2ui_canvas'}`
+    );
+
+    if (!replace && current && current.signature === incomingSig) {
+      if (rawEntry.surfaceSnapshot) current.surfaceSnapshot = rawEntry.surfaceSnapshot;
+      if (rawEntry.label) current.label = String(rawEntry.label);
+      return current;
+    }
+
+    const entry = normalizeEntry(rawEntry);
+    if (replace && cursor >= 0) {
+      entries[cursor] = entry;
+    } else if (replace) {
+      entries = [entry];
+      cursor = 0;
+    } else {
+      entries = entries.slice(0, cursor + 1);
+      entries.push(entry);
+      if (entries.length > maxEntries) {
+        const dropCount = entries.length - maxEntries;
+        entries = entries.slice(dropCount);
+      }
+      cursor = entries.length - 1;
+    }
+
+    if (useBrowserHistory && win?.history) {
+      try {
+        const nextState = buildBrowserState(entry);
+        const nextUrl = buildNextUrl(entry);
+        if (replace && typeof win.history.replaceState === 'function') {
+          win.history.replaceState(nextState, '', nextUrl);
+        } else if (typeof win.history.pushState === 'function') {
+          win.history.pushState(nextState, '', nextUrl);
+        }
+      } catch (_) {}
+    }
+    return entry;
+  }
+
+  function applyRestore(entry) {
+    if (!entry || destroyed) return;
+    isRestoring = true;
+    try {
+      onRestore(entry);
+    } finally {
+      isRestoring = false;
+    }
+  }
+
+  function handlePopState(ev) {
+    if (destroyed) return;
+    const navState = ev?.state?.__uc7Nav;
+    if (navState && navState.instanceId === instanceId) {
+      const idx = entries.findIndex((e) => e.seq === navState.seq);
+      if (idx >= 0) {
+        cursor = idx;
+        applyRestore(entries[idx]);
+        return;
+      }
+    }
+    const parsed = parseUc7NavHash(win?.location?.hash || '');
+    if (!parsed) return;
+    if (parsed.seq > 0) {
+      const idxBySeq = entries.findIndex((e) => e.seq === parsed.seq);
+      if (idxBySeq >= 0) {
+        cursor = idxBySeq;
+        applyRestore(entries[idxBySeq]);
+        return;
+      }
+    }
+    applyRestore({
+      seq: parsed.seq || 0,
+      tab: parsed.tab,
+      projectId: parsed.projectId,
+      personaKey: parsed.personaKey,
+      label: parsed.tab,
+      signature: `${parsed.tab}|${parsed.projectId}|${parsed.personaKey}`,
+      surfaceSnapshot: null,
+    });
+  }
+
+  if (useBrowserHistory && win?.addEventListener) {
+    win.addEventListener('popstate', handlePopState, signal ? { signal } : undefined);
+  }
+
+  function canGoBack() {
+    return cursor > 0;
+  }
+
+  function canGoForward() {
+    return cursor >= 0 && cursor < entries.length - 1;
+  }
+
+  function back() {
+    if (destroyed || !canGoBack()) return false;
+    if (useBrowserHistory && win?.history?.back) {
+      win.history.back();
+      return true;
+    }
+    cursor -= 1;
+    applyRestore(entries[cursor]);
+    return true;
+  }
+
+  function forward() {
+    if (destroyed || !canGoForward()) return false;
+    if (useBrowserHistory && win?.history?.forward) {
+      win.history.forward();
+      return true;
+    }
+    cursor += 1;
+    applyRestore(entries[cursor]);
+    return true;
+  }
+
+  function destroy() {
+    destroyed = true;
+    if (useBrowserHistory && win?.removeEventListener && !signal) {
+      win.removeEventListener('popstate', handlePopState);
+    }
+    entries = [];
+    cursor = -1;
+  }
+
+  return {
+    instanceId,
+    push,
+    replace: (entry) => push(entry, { replace: true }),
+    back,
+    forward,
+    canGoBack,
+    canGoForward,
+    getCurrent: () => (cursor >= 0 ? entries[cursor] : null),
+    getBackLabel: () => (canGoBack() ? entries[cursor - 1].label : ''),
+    getForwardLabel: () => (canGoForward() ? entries[cursor + 1].label : ''),
+    getEntries: () => [...entries],
+    getCursor: () => cursor,
+    isRestoringNow: () => isRestoring,
+    destroy,
+  };
+}
+
 let stylesInjected = false;
 
 function ensureA2uiStyles() {
@@ -413,6 +638,14 @@ function buildStudioShellMarkup({ title, eyebrow }) {
         <div class="uc7-surface-pane">
           <div class="uc7-stream-banner" id="uc7-streamBanner" data-uc7-stream-banner aria-live="polite">
             <div class="uc7-stream-left">
+              <div class="uc7-hist-nav-group" role="group" aria-label="Surface History">
+                <button type="button" class="uc7-hist-nav-btn" id="uc7-histBackBtn" disabled title="No previous screen" aria-label="Back">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="15 18 9 12 15 6"></polyline></svg>
+                </button>
+                <button type="button" class="uc7-hist-nav-btn" id="uc7-histFwdBtn" disabled title="No next screen" aria-label="Forward">
+                  <svg width="13" height="13" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="2.2" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true"><polyline points="9 18 15 12 9 6"></polyline></svg>
+                </button>
+              </div>
               <span class="uc7-stream-dot" aria-hidden="true"></span>
               <span class="uc7-workspace-brand">LG Commercial Desk</span>
               <span class="uc7-brand-sep" aria-hidden="true">/</span>
@@ -608,6 +841,8 @@ export function mountUc7Studio({
     stagePillsWrap: rootEl.querySelector('#uc7-stagePills'),
     stagePills: rootEl.querySelectorAll('#uc7-stagePills [data-uc7-stage]'),
     streamBanner: rootEl.querySelector('#uc7-streamBanner'),
+    histBackBtn: rootEl.querySelector('#uc7-histBackBtn'),
+    histFwdBtn: rootEl.querySelector('#uc7-histFwdBtn'),
     streamText: rootEl.querySelector('#uc7-streamText'),
     streamMeta: rootEl.querySelector('#uc7-streamMeta'),
     partnerHeader: rootEl.querySelector('#uc7-partnerHeader'),
@@ -653,6 +888,86 @@ export function mountUc7Studio({
   };
 
   const localEngine = createUc7LocalEngine();
+  let turnHistorySeq = 0;
+
+  function buildSurfaceSnapshot() {
+    const msgs = state.lastTurnMessages.length ? [...state.lastTurnMessages] : [...state.inboundMessages];
+    return {
+      messages: msgs,
+      stage: state.stage,
+      surfaceType: state.surfaceType,
+      bannerText: dom.streamText?.textContent || 'LG Commercial Workspace',
+      bannerMeta: dom.streamMeta?.textContent || `${state.latestComponentsMap.size} blocks`,
+      engineSnap: state.mode === 'preset' && typeof localEngine.snapshot === 'function'
+        ? localEngine.snapshot()
+        : null,
+    };
+  }
+
+  let partnerShellRef = null;
+
+  function syncHistoryButtons() {
+    if (destroyed) return;
+    const canBack = navHistory.canGoBack();
+    const canForward = navHistory.canGoForward();
+    const backLbl = navHistory.getBackLabel();
+    const fwdLbl = navHistory.getForwardLabel();
+    if (dom.histBackBtn) {
+      dom.histBackBtn.disabled = !canBack;
+      dom.histBackBtn.title = canBack ? `Back to ${backLbl || 'previous view'}` : 'No previous screen';
+    }
+    if (dom.histFwdBtn) {
+      dom.histFwdBtn.disabled = !canForward;
+      dom.histFwdBtn.title = canForward ? `Forward to ${fwdLbl || 'next view'}` : 'No next screen';
+    }
+    if (partnerShellRef?.isActive()) {
+      partnerShellRef.renderHeader();
+    }
+  }
+
+  const initialParsedHash = typeof window !== 'undefined'
+    ? parseUc7NavHash(window.location?.hash || '')
+    : null;
+
+  const navHistory = createUc7NavigationHistory({
+    signal: lifecycleController.signal,
+    onRestore(entry) {
+      if (destroyed || !entry) return;
+      abortActiveTurn();
+      hideTurnShimmer();
+      removeThinkingBubble();
+      const snap = entry.surfaceSnapshot;
+      if (snap && Array.isArray(snap.messages) && snap.messages.length) {
+        if (snap.engineSnap && localEngine.restore) {
+          localEngine.restore(snap.engineSnap);
+        }
+        updateTurnType(snap.stage, snap.surfaceType);
+        state.inboundMessages = [];
+        state.latestComponentsMap.clear();
+        state.lastTurnMessages = [...snap.messages];
+        applyA2uiMessages(snap.messages);
+        finishStreamBanner(snap.bannerText, snap.bannerMeta);
+      }
+      if (partnerShellRef?.isActive()) {
+        Promise.resolve(partnerShellRef.restoreNavigationState({
+          tab: entry.tab,
+          projectId: entry.projectId,
+          personaKey: entry.personaKey,
+        })).finally(() => syncHistoryButtons());
+      } else {
+        syncHistoryButtons();
+      }
+      setStatus(`Navigated to ${entry.label || entry.tab}`);
+    },
+  });
+
+  dom.histBackBtn?.addEventListener('click', () => {
+    navHistory.back();
+  }, sigOpts);
+
+  dom.histFwdBtn?.addEventListener('click', () => {
+    navHistory.forward();
+  }, sigOpts);
   let shimmerTimerId = null;
   let thinkingBubbleEl = null;
 
@@ -790,11 +1105,35 @@ export function mountUc7Studio({
         streamBannerEl: dom.streamBanner,
         transport: partnerTransport,
         portalRole: 'buyer',
+        initialNav: initialParsedHash,
         onStatus: (msg, isErr) => setStatus(msg, isErr),
         onAskCopilot: (promptText) => handleTurn({ message: promptText, userEcho: promptText }),
         getTier1PromoteIntent: extractTier1PromoteIntent,
+        onNavigate: (navInfo, { replace = false } = {}) => {
+          if (!navInfo || navHistory.isRestoringNow()) return;
+          const snapshot = navInfo.tab === 'a2ui_canvas' ? buildSurfaceSnapshot() : null;
+          const payload = {
+            ...navInfo,
+            surfaceSnapshot: snapshot,
+            signature: navInfo.tab === 'a2ui_canvas'
+              ? `${navInfo.tab}|${navInfo.projectId || ''}|${navInfo.personaKey || ''}|${state.surfaceType}|${turnHistorySeq}`
+              : `${navInfo.tab}|${navInfo.projectId || ''}|${navInfo.personaKey || ''}`,
+          };
+          if (replace) navHistory.replace(payload);
+          else navHistory.push(payload);
+          syncHistoryButtons();
+        },
+        getHistoryState: () => ({
+          canBack: navHistory.canGoBack(),
+          canForward: navHistory.canGoForward(),
+          backLabel: navHistory.getBackLabel(),
+          forwardLabel: navHistory.getForwardLabel(),
+        }),
+        onHistoryBack: () => navHistory.back(),
+        onHistoryForward: () => navHistory.forward(),
       })
     : null;
+  partnerShellRef = partnerShell;
 
   async function activatePartnerPortal() {
     if (!partnerShell || destroyed || state.mode !== 'live') return;
@@ -1418,6 +1757,16 @@ export function mountUc7Studio({
         appendChatMessage('assistant', res.reply, formatUserFacingSource(res.dataSource, { isLocal: true }));
         setStatus(`Demo Catalog · ${formatUserFacingSource(res.dataSource, { isLocal: true })}`);
         finishStreamBanner(formatUserFacingSource(res.dataSource, { isLocal: true }), `${state.latestComponentsMap.size} blocks`);
+        if (state.lastTurnMessages.length) {
+          turnHistorySeq += 1;
+          navHistory.push({
+            tab: 'a2ui_canvas',
+            label: state.surfaceType || res.surfaceType || 'Workspace',
+            signature: `a2ui|${state.stage}|${state.surfaceType}|${turnHistorySeq}`,
+            surfaceSnapshot: buildSurfaceSnapshot(),
+          });
+          syncHistoryButtons();
+        }
       } else {
         if (!turnClient || typeof turnClient.sendTurn !== 'function') {
           throw new Error('Live turn service is unavailable.');
@@ -1638,6 +1987,19 @@ export function mountUc7Studio({
           isPreserve ? 'LG B2B Advisory · Canvas preserved' : metaSourceLabel,
           `${state.latestComponentsMap.size} blocks`
         );
+        if (!isPreserve && state.lastTurnMessages.length) {
+          turnHistorySeq += 1;
+          const navMeta = partnerShell?.isActive() ? partnerShell.getNavSnapshot() : { projectId: '', personaKey: '' };
+          navHistory.push({
+            tab: 'a2ui_canvas',
+            projectId: navMeta.projectId || '',
+            personaKey: navMeta.personaKey || '',
+            label: state.surfaceType || 'A2UI Workspace',
+            signature: `a2ui|${navMeta.projectId || ''}|${state.stage}|${state.surfaceType}|${turnHistorySeq}`,
+            surfaceSnapshot: buildSurfaceSnapshot(),
+          });
+          syncHistoryButtons();
+        }
       }
     } catch (err) {
       if (destroyed || turnAbort.signal?.aborted) return;
@@ -1740,7 +2102,7 @@ export function mountUc7Studio({
     scrollChatToBottom({ force: true });
   }
 
-  function renderConciergeHome({ clearChat = true, statusText = initialStatusText } = {}) {
+  function renderConciergeHome({ clearChat = true, statusText = initialStatusText, historyMode = 'replace' } = {}) {
     if (destroyed) return;
     state.inboundMessages = [];
     state.actionLogs = [];
@@ -1756,9 +2118,25 @@ export function mountUc7Studio({
       : { mode: 'preset' };
     const conciergeMsgs = buildUc7ConciergeSurface(UC7_SURFACE_ID, conciergeStats);
     updateTurnType('concierge', 'Concierge');
+    state.lastTurnMessages = [...conciergeMsgs];
     applyA2uiMessages(conciergeMsgs);
     finishStreamBanner('Verified LG commercial workspace ready', `${state.latestComponentsMap.size} blocks`);
     renderInspector();
+    if (historyMode === 'push' || historyMode === 'replace') {
+      turnHistorySeq += 1;
+      const navMeta = partnerShell?.isActive() ? partnerShell.getNavSnapshot() : { projectId: '', personaKey: '' };
+      const entry = {
+        tab: partnerShell?.isActive() ? partnerShell.getActiveTab() : 'a2ui_canvas',
+        projectId: navMeta.projectId || '',
+        personaKey: navMeta.personaKey || '',
+        label: 'Concierge',
+        signature: `concierge|${turnHistorySeq}`,
+        surfaceSnapshot: buildSurfaceSnapshot(),
+      };
+      if (historyMode === 'replace') navHistory.replace(entry);
+      else navHistory.push(entry);
+      syncHistoryButtons();
+    }
     if (statusText !== undefined && statusText !== null) {
       setStatus(statusText);
     }
@@ -1830,7 +2208,7 @@ export function mountUc7Studio({
     } else {
       state.sessionId = '';
     }
-    renderConciergeHome({ clearChat: true, statusText: 'Workspace reset · Concierge ready' });
+    renderConciergeHome({ clearChat: true, statusText: 'Workspace reset · Concierge ready', historyMode: 'push' });
 
     if (backup && dom.statusLine && typeof document !== 'undefined') {
       lastResetBackup = backup;
@@ -2118,13 +2496,14 @@ export function mountUc7Studio({
   }
 
   setInspectorOpen(false);
-  renderConciergeHome({ clearChat: true, statusText: initialStatusText });
+  renderConciergeHome({ clearChat: true, statusText: initialStatusText, historyMode: 'replace' });
 
   function destroy() {
     if (destroyed) return;
     destroyed = true;
     abortActiveTurn();
     lifecycleController.abort();
+    navHistory.destroy();
     if (typeof headerExtraCleanup === 'function') {
       try { headerExtraCleanup(); } catch (_) {}
       headerExtraCleanup = null;

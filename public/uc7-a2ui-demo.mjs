@@ -149,8 +149,8 @@ export function initUc7A2uiDemo({ section, apiBaseUrl }) {
   }
 
   const partnerTransport = createFirebasePartnerTransport({
-    apiBaseUrl: normalizedBaseUrl,
-    getIdToken,
+    baseUrl: normalizedBaseUrl,
+    getAuthToken: getIdToken,
   });
 
   const liveClient = createUc7LiveClient({

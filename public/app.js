@@ -52,7 +52,23 @@ document.addEventListener('DOMContentLoaded', () => {
     return uc7Instance;
   }
 
-  function switchView(targetId) {
+  let activeViewId = 'view-home';
+
+  function parseInitialViewFromHash() {
+    const raw = String(window.location.hash || '').trim();
+    if (raw.startsWith('#uc7=')) return 'view-uc7';
+    if (raw.startsWith('#view=')) {
+      const candidate = raw.slice('#view='.length).trim();
+      if (document.getElementById(candidate)) return candidate;
+    }
+    return 'view-home';
+  }
+
+  function switchView(targetId, { fromHistory = false, replace = false } = {}) {
+    if (!targetId || !document.getElementById(targetId)) return;
+    const changed = targetId !== activeViewId;
+    activeViewId = targetId;
+
     sections.forEach(sec => sec.classList.remove('active'));
     const target = document.getElementById(targetId);
     if (target) target.classList.add('active');
@@ -63,6 +79,22 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.body.classList.toggle('uc7-active', targetId === 'view-uc7');
+
+    if (!fromHistory && typeof window.history?.pushState === 'function') {
+      const existing = (window.history.state && typeof window.history.state === 'object' && !Array.isArray(window.history.state))
+        ? window.history.state
+        : {};
+      const nextHash = (targetId === 'view-uc7' && String(window.location.hash || '').startsWith('#uc7='))
+        ? window.location.hash
+        : `#view=${targetId}`;
+      const nextUrl = `${window.location.pathname || ''}${window.location.search || ''}${nextHash}`;
+      if (replace) {
+        window.history.replaceState({ ...existing, __lgeView: targetId }, '', nextUrl);
+      } else if (changed) {
+        window.history.pushState({ __lgeView: targetId }, '', nextUrl);
+      }
+    }
+
     if (targetId === 'view-uc7') {
       ensureUc7Mounted();
     }
@@ -72,6 +104,27 @@ document.addEventListener('DOMContentLoaded', () => {
       window.uvSession = null;
     }
   }
+
+  const initialViewId = parseInitialViewFromHash();
+  switchView(initialViewId, { replace: true });
+
+  window.addEventListener('popstate', (ev) => {
+    const st = ev?.state;
+    if (st && typeof st === 'object') {
+      if (st.__uc7Nav) {
+        if (activeViewId !== 'view-uc7') {
+          switchView('view-uc7', { fromHistory: true });
+        }
+        return;
+      }
+      if (typeof st.__lgeView === 'string') {
+        switchView(st.__lgeView, { fromHistory: true });
+        return;
+      }
+    }
+    const fallbackView = parseInitialViewFromHash();
+    switchView(fallbackView, { fromHistory: true });
+  });
 
   menuItems.forEach(item => item.addEventListener('click', () => switchView(item.dataset.target)));
   demoCards.forEach(card => card.addEventListener('click', () => switchView(card.dataset.target)));

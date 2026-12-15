@@ -1,0 +1,2732 @@
+<!DOCTYPE html>
+<html lang="ko">
+<head>
+  <meta charset="utf-8" />
+  <meta name="viewport" content="width=device-width, initial-scale=1.0" />
+  <title>LG전자 HS 북미 B2B 파트너 포털 AX — PoC 경영진 소개자료</title>
+  <link rel="preconnect" href="https://fonts.googleapis.com" />
+  <link rel="preconnect" href="https://fonts.gstatic.com" crossorigin />
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link rel="stylesheet" href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&family=JetBrains+Mono:wght@400;500;600;700&display=swap" />
+  <style>
+    :root {
+      --bg-outer: #0B1120;
+      --bg-stage: #F8FAFC;
+      --surface-white: #FFFFFF;
+      --surface-muted: #F1F5F9;
+
+      --ink-primary: #0F172A;
+      --ink-body: #334155;
+      --ink-muted: #475569;
+
+      --border-light: #E2E8F0;
+      --border-strong: #CBD5E1;
+
+      --lg-red: #A50034;
+      --lg-red-deep: #820029;
+      --lg-red-soft: #FFF1F4;
+      --lg-red-border: #FECDD8;
+
+      --emerald: #059669;
+      --emerald-ink: #047857;
+      --emerald-soft: #ECFDF5;
+      --emerald-border: #A7F3D0;
+
+      --amber-ink: #B45309;
+      --amber-soft: #FFFBEB;
+      --amber-border: #FDE68A;
+
+      --danger-ink: #B91C1C;
+      --danger-soft: #FEF2F2;
+      --danger-border: #FECACA;
+
+      --azure-ink: #0369A1;
+      --azure-soft: #F0F9FF;
+      --azure-border: #BAE6FD;
+
+      --font-sans: 'Pretendard Variable', 'Pretendard', 'IBM Plex Sans', 'Malgun Gothic', -apple-system, BlinkMacSystemFont, sans-serif;
+      --font-mono: 'JetBrains Mono', ui-monospace, SFMono-Regular, Menlo, Consolas, monospace;
+
+      --stage-scale: 1;
+      --ease-out: cubic-bezier(0.16, 1, 0.3, 1);
+    }
+
+    *, *::before, *::after {
+      box-sizing: border-box;
+      margin: 0;
+      padding: 0;
+    }
+
+    ::selection {
+      background: var(--lg-red-soft);
+      color: var(--lg-red-deep);
+    }
+
+    html, body {
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+      background: radial-gradient(circle at 20% 15%, #162038 0%, #0B1120 75%);
+      font-family: var(--font-sans);
+      color: var(--ink-primary);
+      -webkit-font-smoothing: antialiased;
+      -moz-osx-font-smoothing: grayscale;
+      word-break: keep-all;
+    }
+
+    button {
+      font-family: inherit;
+      cursor: pointer;
+      border: none;
+      background: none;
+      color: inherit;
+    }
+
+    button:focus-visible, a:focus-visible {
+      outline: 2px solid var(--lg-red);
+      outline-offset: 2px;
+    }
+
+    .mono, code {
+      font-family: var(--font-mono);
+      font-variant-numeric: tabular-nums;
+    }
+
+    /* 16:9 Centered Viewport & Fixed 1280x720 Logical Stage */
+    #deck-viewport {
+      position: relative;
+      width: 100vw;
+      height: 100vh;
+      overflow: hidden;
+    }
+
+    #deck-stage {
+      position: absolute;
+      left: 50%;
+      top: 50%;
+      width: 1280px;
+      height: 720px;
+      background: var(--bg-stage);
+      overflow: hidden;
+      transform: translate(-50%, -50%) scale(var(--stage-scale));
+      transform-origin: center center;
+      box-shadow: 0 24px 64px rgba(2, 6, 23, 0.55);
+      border: 1px solid rgba(255, 255, 255, 0.1);
+      display: flex;
+      flex-direction: column;
+    }
+
+    /* Top Bar (46px) */
+    .top-bar {
+      height: 46px;
+      flex-shrink: 0;
+      background: var(--surface-white);
+      border-bottom: 1px solid var(--border-light);
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      z-index: 20;
+    }
+
+    .brand-group {
+      display: flex;
+      align-items: center;
+      gap: 9px;
+      min-width: 0;
+    }
+
+    .lg-badge {
+      background: var(--lg-red);
+      color: #FFFFFF;
+      font-weight: 700;
+      font-size: 12px;
+      letter-spacing: 0.03em;
+      padding: 4px 9px;
+      border-radius: 5px;
+      white-space: nowrap;
+    }
+
+    .brand-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      letter-spacing: -0.02em;
+      white-space: nowrap;
+    }
+
+    .nav-pills {
+      display: flex;
+      align-items: center;
+      gap: 4px;
+      background: var(--surface-muted);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border-light);
+    }
+
+    .nav-pill {
+      font-size: 12.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      padding: 5px 12px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .nav-pill:hover {
+      color: var(--ink-primary);
+      background: rgba(255, 255, 255, 0.75);
+    }
+
+    .nav-pill.active {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.12);
+    }
+
+    .nav-pill .num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      opacity: 0.8;
+    }
+
+    .top-actions {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .tool-btn {
+      height: 29px;
+      padding: 0 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-light);
+      background: var(--surface-white);
+      color: var(--ink-body);
+      font-size: 12px;
+      font-weight: 600;
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      transition: all 0.15s ease;
+      white-space: nowrap;
+    }
+
+    .tool-btn:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-muted);
+      color: var(--ink-primary);
+    }
+
+    .tool-btn.is-active {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    /* Main Stage (634px) */
+    .stage {
+      height: 634px;
+      flex-shrink: 0;
+      position: relative;
+      overflow: hidden;
+    }
+
+    .slide {
+      position: absolute;
+      inset: 0;
+      padding: 12px 22px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      opacity: 0;
+      pointer-events: none;
+      transform: translateX(14px);
+      transition: opacity 0.22s var(--ease-out), transform 0.22s var(--ease-out);
+    }
+
+    .slide.active {
+      opacity: 1;
+      pointer-events: auto;
+      transform: translateX(0);
+    }
+
+    /* Compact Slide Header */
+    .slide-header {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      flex-shrink: 0;
+      padding-bottom: 6px;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .slide-title {
+      font-size: 21px;
+      font-weight: 700;
+      letter-spacing: -0.025em;
+      color: var(--ink-primary);
+      line-height: 1.25;
+    }
+
+    .slide-title .accent {
+      color: var(--lg-red);
+    }
+
+    .header-badges {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex-shrink: 0;
+    }
+
+    .badge {
+      display: inline-flex;
+      align-items: center;
+      gap: 5px;
+      font-size: 12px;
+      font-weight: 600;
+      padding: 4px 10px;
+      border-radius: 6px;
+      border: 1px solid var(--border-light);
+      background: var(--surface-white);
+      color: var(--ink-body);
+      white-space: nowrap;
+    }
+
+    .badge.red {
+      background: var(--lg-red-soft);
+      border-color: var(--lg-red-border);
+      color: var(--lg-red-deep);
+    }
+
+    .badge.green {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+      color: var(--emerald-ink);
+    }
+
+    .badge.amber {
+      background: var(--amber-soft);
+      border-color: var(--amber-border);
+      color: var(--amber-ink);
+    }
+
+    .badge.danger {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+      color: var(--danger-ink);
+    }
+
+    .badge.navy {
+      background: var(--ink-primary);
+      border-color: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    .badge.azure {
+      background: var(--azure-soft);
+      border-color: var(--azure-border);
+      color: var(--azure-ink);
+    }
+
+    .badge.slate {
+      background: var(--surface-muted);
+      border-color: var(--border-light);
+      color: var(--ink-body);
+    }
+
+    .plate {
+      background: var(--surface-white);
+      border: 1px solid var(--border-light);
+      border-radius: 10px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.04);
+    }
+
+    .seg-toggle {
+      display: inline-flex;
+      background: var(--surface-muted);
+      padding: 3px;
+      border-radius: 8px;
+      border: 1px solid var(--border-light);
+      gap: 3px;
+      flex-shrink: 0;
+    }
+
+    .seg-btn {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-muted);
+      padding: 5px 11px;
+      border-radius: 6px;
+      transition: all 0.16s ease;
+      white-space: nowrap;
+    }
+
+    .seg-btn.active {
+      background: var(--surface-white);
+      color: var(--ink-primary);
+      box-shadow: 0 1px 2px rgba(15, 23, 42, 0.08);
+    }
+
+    .seg-btn.active.red {
+      background: var(--lg-red);
+      color: #FFFFFF;
+    }
+
+    .seg-btn.active.navy {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    /* ============================================================
+       SLIDE 1: Strategic Rationale
+       ============================================================ */
+    #slide-0 {
+      gap: 7px;
+    }
+
+    .s1-sim-bar {
+      height: 58px;
+      padding: 6px 12px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .s1-flow-track {
+      display: flex;
+      align-items: center;
+      gap: 7px;
+      flex: 1;
+      min-width: 0;
+    }
+
+    .flow-actor {
+      min-width: 136px;
+      height: 44px;
+      padding: 4px 9px;
+      border-radius: 7px;
+      border: 1px solid var(--border-strong);
+      background: var(--surface-muted);
+      text-align: center;
+      transition: all 0.2s ease;
+      flex-shrink: 0;
+      display: flex;
+      flex-direction: column;
+      justify-content: center;
+    }
+
+    .flow-actor .role {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .flow-actor .desc {
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-top: 1px;
+    }
+
+    .flow-actor.highlight-portal {
+      background: var(--lg-red-soft);
+      border-color: var(--lg-red);
+    }
+
+    .flow-actor.highlight-rep {
+      background: var(--emerald-soft);
+      border-color: var(--emerald);
+    }
+
+    .flow-actor.overload-rep {
+      background: var(--danger-soft);
+      border-color: var(--danger-border);
+    }
+
+    .flow-chips-zone {
+      flex: 1;
+      height: 44px;
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      flex-wrap: nowrap;
+      gap: 5px;
+      padding: 4px 8px;
+      border-radius: 7px;
+      border: 1px solid var(--border-light);
+      background: var(--bg-stage);
+      overflow: hidden;
+    }
+
+    .flow-chip {
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 4px 8px;
+      border-radius: 6px;
+      display: inline-flex;
+      align-items: center;
+      gap: 4px;
+      white-space: nowrap;
+      flex-shrink: 0;
+    }
+
+    .flow-chip.pain {
+      background: var(--danger-soft);
+      color: var(--danger-ink);
+      border: 1px solid var(--danger-border);
+    }
+
+    .flow-chip.self {
+      background: var(--lg-red-soft);
+      color: var(--lg-red-deep);
+      border: 1px solid var(--lg-red-border);
+    }
+
+    .flow-chip.crm {
+      background: var(--emerald-soft);
+      color: var(--emerald-ink);
+      border: 1px solid var(--emerald-border);
+    }
+
+    .s1-grid {
+      display: grid;
+      grid-template-columns: 0.94fr 1.06fr;
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .s1-panel {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+      transition: opacity 0.2s ease, border-color 0.2s ease, box-shadow 0.2s ease;
+    }
+
+    .s1-panel.dimmed {
+      opacity: 0.56;
+    }
+
+    .s1-panel.focused-red {
+      border-color: var(--lg-red);
+      box-shadow: 0 6px 18px rgba(165, 0, 52, 0.08);
+    }
+
+    .s1-panel.focused-danger {
+      border-color: var(--danger-border);
+      box-shadow: 0 6px 18px rgba(185, 28, 28, 0.08);
+    }
+
+    .panel-head {
+      padding: 8px 15px;
+      border-bottom: 1px solid var(--border-light);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .panel-head.warn-bg {
+      background: #FFF9F9;
+    }
+
+    .panel-head.value-bg {
+      background: #FFF9FB;
+    }
+
+    .panel-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .s1-rows {
+      flex: 1;
+      display: flex;
+      flex-direction: column;
+      padding: 2px 15px;
+    }
+
+    .s1-row {
+      flex: 1;
+      display: flex;
+      align-items: flex-start;
+      gap: 10px;
+      padding: 8px 0;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .s1-row:last-child {
+      border-bottom: none;
+    }
+
+    .s1-num {
+      width: 24px;
+      height: 24px;
+      border-radius: 6px;
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      justify-content: center;
+      flex-shrink: 0;
+      margin-top: 1px;
+    }
+
+    .s1-num.danger {
+      background: var(--danger-soft);
+      color: var(--danger-ink);
+      border: 1px solid var(--danger-border);
+    }
+
+    .s1-num.red {
+      background: var(--lg-red);
+      color: #FFFFFF;
+    }
+
+    .s1-row-body {
+      flex: 1;
+      min-width: 0;
+      display: flex;
+      flex-direction: column;
+      gap: 3px;
+    }
+
+    .s1-row-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .s1-row-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .s1-row-copy {
+      font-size: 12.5px;
+      line-height: 1.42;
+      color: var(--ink-body);
+    }
+
+    .s1-row-copy strong {
+      color: var(--ink-primary);
+    }
+
+    .s1-row-proof {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+    }
+
+    /* Slide 1 Bottom 3-Layer Strip */
+    .s1-layer-wrap {
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .layer-strip {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+    }
+
+    .layer-card {
+      text-align: left;
+      background: var(--surface-white);
+      border: 1px solid var(--border-light);
+      border-radius: 9px;
+      padding: 7px 12px;
+      transition: border-color 0.16s ease, box-shadow 0.16s ease, background-color 0.16s ease;
+    }
+
+    .layer-card:hover {
+      border-color: var(--border-strong);
+    }
+
+    .layer-card.active {
+      border-color: var(--lg-red);
+      background: #FFF9FA;
+      box-shadow: 0 3px 10px rgba(165, 0, 52, 0.08);
+    }
+
+    .layer-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 6px;
+      margin-bottom: 4px;
+    }
+
+    .layer-name {
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .layer-desc {
+      font-size: 12px;
+      color: var(--ink-body);
+      line-height: 1.38;
+    }
+
+    .layer-detail-bar {
+      background: var(--ink-primary);
+      color: #E2E8F0;
+      border-radius: 7px;
+      padding: 8px 14px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 12px;
+      font-size: 12.5px;
+      line-height: 1.35;
+    }
+
+    .layer-detail-bar strong {
+      color: #FFFFFF;
+    }
+
+    /* ============================================================
+       SLIDE 2: Technology & A2UI v1.0 Architecture
+       ============================================================ */
+    .s2-pipeline {
+      background: var(--ink-primary);
+      color: #FFFFFF;
+      border-radius: 10px;
+      padding: 10px 14px;
+      display: grid;
+      grid-template-columns: 1fr 22px 1.08fr 22px 1.05fr 22px 0.96fr;
+      align-items: stretch;
+      gap: 6px;
+      flex-shrink: 0;
+    }
+
+    .pipe-node {
+      text-align: left;
+      background: rgba(255, 255, 255, 0.06);
+      border: 1px solid rgba(255, 255, 255, 0.15);
+      border-radius: 8px;
+      padding: 8px 11px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 3px;
+      transition: all 0.18s ease;
+    }
+
+    .pipe-node:hover {
+      background: rgba(255, 255, 255, 0.11);
+      border-color: rgba(255, 255, 255, 0.35);
+    }
+
+    .pipe-node.active {
+      background: rgba(165, 0, 52, 0.32);
+      border-color: #FB7185;
+      box-shadow: 0 4px 12px rgba(2, 6, 23, 0.35);
+    }
+
+    .pipe-step {
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 700;
+      color: #FDA4AF;
+    }
+
+    .pipe-title {
+      font-size: 13px;
+      font-weight: 700;
+      color: #FFFFFF;
+    }
+
+    .pipe-sub {
+      font-size: 11.5px;
+      color: #CBD5E1;
+      line-height: 1.35;
+    }
+
+    .pipe-arrow {
+      display: flex;
+      align-items: center;
+      justify-content: center;
+      color: #94A3B8;
+    }
+
+    .s2-main {
+      display: grid;
+      grid-template-columns: 1.07fr 0.93fr;
+      gap: 14px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .paradigm-card, .inspector-card {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .paradigm-body {
+      flex: 1;
+      padding: 10px 14px 12px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .paradigm-table {
+      width: 100%;
+      border-collapse: collapse;
+      table-layout: fixed;
+    }
+
+    .paradigm-table th {
+      text-align: center;
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-muted);
+      padding: 7px 6px;
+      background: var(--surface-muted);
+      border-bottom: 1px solid var(--border-strong);
+    }
+
+    .paradigm-table th:first-child {
+      text-align: left;
+      padding-left: 10px;
+      width: 31%;
+    }
+
+    .paradigm-row {
+      cursor: pointer;
+      transition: background-color 0.15s ease;
+    }
+
+    .paradigm-row td {
+      padding: 11px 6px;
+      border-bottom: 1px solid var(--border-light);
+      text-align: center;
+      vertical-align: middle;
+      font-size: 12px;
+      line-height: 1.35;
+      color: var(--ink-body);
+    }
+
+    .paradigm-row td:first-child {
+      text-align: left;
+      padding-left: 10px;
+    }
+
+    .paradigm-row:hover {
+      background: var(--bg-stage);
+    }
+
+    .paradigm-row.selected {
+      background: #FFF1F4;
+    }
+
+    .paradigm-row.recommended.selected {
+      background: #ECFDF5;
+    }
+
+    .p-name {
+      display: block;
+      font-size: 13px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .paradigm-row.selected .p-name::before {
+      content: '● ';
+      font-size: 10px;
+      color: var(--lg-red);
+      vertical-align: 1px;
+    }
+
+    .paradigm-row.recommended.selected .p-name::before {
+      color: var(--emerald-ink);
+    }
+
+    .p-sub {
+      display: block;
+      font-size: 11.5px;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .status-pill {
+      display: inline-block;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 5px;
+      margin-bottom: 3px;
+    }
+
+    .status-pill.bad { background: var(--danger-soft); color: var(--danger-ink); border: 1px solid var(--danger-border); }
+    .status-pill.warn { background: var(--amber-soft); color: var(--amber-ink); border: 1px solid var(--amber-border); }
+    .status-pill.good { background: var(--emerald-soft); color: var(--emerald-ink); border: 1px solid var(--emerald-border); }
+
+    .paradigm-insight {
+      background: var(--ink-primary);
+      color: #F8FAFC;
+      border-radius: 8px;
+      padding: 12px 14px;
+      font-size: 12.5px;
+      line-height: 1.5;
+      display: flex;
+      gap: 10px;
+      align-items: flex-start;
+    }
+
+    .insight-tag {
+      background: var(--lg-red);
+      color: #FFFFFF;
+      font-size: 11.5px;
+      font-weight: 700;
+      padding: 3px 8px;
+      border-radius: 5px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    /* Slide 2 Right Inspector */
+    .mod-tabs {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      background: var(--surface-muted);
+      border-bottom: 1px solid var(--border-light);
+      flex-shrink: 0;
+    }
+
+    .mod-tab {
+      padding: 9px 6px;
+      text-align: center;
+      border-right: 1px solid var(--border-light);
+      border-bottom: 2px solid transparent;
+      transition: all 0.15s ease;
+    }
+
+    .mod-tab:last-child {
+      border-right: none;
+    }
+
+    .mod-tab:hover {
+      background: rgba(255, 255, 255, 0.6);
+    }
+
+    .mod-tab.active {
+      background: var(--surface-white);
+      border-bottom-color: var(--lg-red);
+    }
+
+    .mod-tab .code {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--ink-muted);
+      display: block;
+    }
+
+    .mod-tab.active .code {
+      color: var(--lg-red);
+    }
+
+    .mod-tab .label {
+      font-size: 12.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      display: block;
+      margin-top: 2px;
+    }
+
+    .inspector-body {
+      flex: 1;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 10px;
+    }
+
+    .mod-detail-box {
+      flex: 1;
+      background: var(--bg-stage);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      padding: 12px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 10px;
+    }
+
+    .mod-detail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .mod-detail-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .mod-bullets {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .mod-bullets li {
+      font-size: 12.5px;
+      color: var(--ink-body);
+      line-height: 1.48;
+      padding-left: 14px;
+      position: relative;
+    }
+
+    .mod-bullets li::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 7px;
+      width: 6px;
+      height: 6px;
+      border-radius: 999px;
+      background: var(--lg-red);
+    }
+
+    .mod-bullets strong {
+      color: var(--ink-primary);
+    }
+
+    .gov-bar {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 8px;
+      flex-shrink: 0;
+    }
+
+    .gov-chip {
+      background: var(--surface-white);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      padding: 8px 6px;
+      text-align: center;
+      transition: all 0.2s ease;
+    }
+
+    .gov-chip .val {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .gov-chip .lbl {
+      font-size: 11.5px;
+      font-weight: 600;
+      color: var(--ink-muted);
+      margin-top: 2px;
+    }
+
+    .gov-bar.lit .gov-chip {
+      background: var(--emerald-soft);
+      border-color: var(--emerald);
+      transform: translateY(-1px);
+      box-shadow: 0 4px 10px rgba(5, 150, 105, 0.14);
+    }
+
+    .gov-bar.lit .gov-chip .val {
+      color: var(--emerald-ink);
+    }
+
+    /* ============================================================
+       SLIDE 3: PoC Flow & Enterprise Azure Transition
+       ============================================================ */
+    .s3-personas {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 10px;
+      flex-shrink: 0;
+    }
+
+    .persona-btn {
+      background: var(--surface-white);
+      border: 1px solid var(--border-light);
+      border-radius: 9px;
+      padding: 8px 13px;
+      text-align: left;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      transition: all 0.16s ease;
+    }
+
+    .persona-btn:hover {
+      border-color: var(--border-strong);
+    }
+
+    .persona-btn.active {
+      border-color: var(--lg-red);
+      background: var(--lg-red-soft);
+      box-shadow: 0 3px 10px rgba(165, 0, 52, 0.08);
+    }
+
+    .persona-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .persona-btn.active .persona-title {
+      color: var(--lg-red-deep);
+    }
+
+    .persona-sub {
+      font-size: 11.5px;
+      color: var(--ink-body);
+      margin-top: 2px;
+    }
+
+    .s3-flow-wrap {
+      display: grid;
+      grid-template-columns: 1.42fr 0.88fr;
+      gap: 12px;
+      flex: 1;
+      min-height: 0;
+    }
+
+    .stepper-card {
+      display: flex;
+      flex-direction: column;
+      overflow: hidden;
+    }
+
+    .steps-body {
+      flex: 1;
+      padding: 10px 14px 12px;
+      display: grid;
+      grid-template-columns: repeat(5, 1fr);
+      gap: 8px;
+    }
+
+    .step-box {
+      text-align: left;
+      background: var(--bg-stage);
+      border: 1px solid var(--border-light);
+      border-radius: 8px;
+      padding: 10px 10px;
+      display: flex;
+      flex-direction: column;
+      gap: 6px;
+      transition: all 0.16s ease;
+    }
+
+    .step-box:hover {
+      border-color: var(--border-strong);
+      background: var(--surface-white);
+    }
+
+    .step-box.persona-hot {
+      border-color: var(--amber-border);
+      background: var(--amber-soft);
+    }
+
+    .step-box.active {
+      border-color: var(--ink-primary);
+      background: var(--ink-primary);
+      color: #FFFFFF;
+    }
+
+    .step-num {
+      font-family: var(--font-mono);
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--lg-red);
+    }
+
+    .step-box.active .step-num {
+      color: #FDA4AF;
+    }
+
+    .step-name {
+      font-size: 13px;
+      font-weight: 700;
+      line-height: 1.3;
+    }
+
+    .step-mini {
+      font-size: 11.5px;
+      color: var(--ink-body);
+      line-height: 1.42;
+    }
+
+    .step-box.active .step-mini {
+      color: #CBD5E1;
+    }
+
+    .step-badge-row {
+      margin-top: auto;
+      padding-top: 6px;
+      border-top: 1px solid rgba(148, 163, 184, 0.25);
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      color: var(--emerald-ink);
+    }
+
+    .step-box.active .step-badge-row {
+      color: #6EE7B7;
+    }
+
+    .step-detail-panel {
+      background: var(--surface-white);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 12px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 9px;
+      box-shadow: 0 1px 3px rgba(15, 23, 42, 0.05);
+    }
+
+    .step-detail-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      padding-bottom: 7px;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .step-detail-title {
+      font-size: 14px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .prompt-quote {
+      background: var(--surface-muted);
+      border: 1px solid var(--border-light);
+      border-radius: 7px;
+      padding: 8px 11px;
+      font-size: 12px;
+      color: var(--ink-primary);
+      font-weight: 600;
+      line-height: 1.42;
+    }
+
+    .s3-detail-bullets {
+      list-style: none;
+      display: flex;
+      flex-direction: column;
+      gap: 7px;
+      flex: 1;
+      justify-content: center;
+    }
+
+    .s3-detail-bullets li {
+      font-size: 12px;
+      color: var(--ink-body);
+      line-height: 1.44;
+      padding-left: 13px;
+      position: relative;
+    }
+
+    .s3-detail-bullets li::before {
+      content: '';
+      position: absolute;
+      left: 0;
+      top: 6px;
+      width: 5px;
+      height: 5px;
+      border-radius: 999px;
+      background: var(--lg-red);
+    }
+
+    .s3-detail-bullets strong {
+      color: var(--ink-primary);
+    }
+
+    .sf-loop-foot {
+      margin-top: auto;
+      background: var(--emerald-soft);
+      border: 1px solid var(--emerald-border);
+      border-radius: 6px;
+      padding: 7px 11px;
+      font-size: 11.5px;
+      font-weight: 700;
+      color: var(--emerald-ink);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+    }
+
+    /* Slide 3 Bottom Enterprise Readiness */
+    .s3-bottom {
+      display: grid;
+      grid-template-columns: 1.08fr 0.92fr;
+      gap: 12px;
+      height: 166px;
+      align-items: stretch;
+      flex-shrink: 0;
+    }
+
+    .azure-card {
+      background: linear-gradient(135deg, #0F172A 0%, #172554 100%);
+      color: #FFFFFF;
+      border-radius: 10px;
+      padding: 12px 16px;
+      display: flex;
+      flex-direction: column;
+      gap: 9px;
+    }
+
+    .azure-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .azure-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      display: flex;
+      align-items: center;
+      gap: 7px;
+    }
+
+    .azure-map {
+      display: grid;
+      grid-template-columns: repeat(4, 1fr);
+      gap: 7px;
+    }
+
+    .az-box {
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.16);
+      border-radius: 7px;
+      padding: 8px 9px;
+    }
+
+    .az-from {
+      font-size: 11px;
+      color: #93C5FD;
+      font-weight: 600;
+    }
+
+    .az-to {
+      font-size: 12px;
+      font-weight: 700;
+      color: #FFFFFF;
+      margin-top: 3px;
+    }
+
+    .az-note {
+      font-size: 12px;
+      color: #CBD5E1;
+      line-height: 1.4;
+    }
+
+    .scale-card {
+      padding: 11px 15px;
+      display: flex;
+      flex-direction: column;
+      justify-content: space-between;
+      gap: 8px;
+      height: 100%;
+    }
+
+    .scale-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+    }
+
+    .scale-title {
+      font-size: 14.5px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .scale-items {
+      display: grid;
+      grid-template-columns: repeat(3, 1fr);
+      gap: 8px;
+      flex: 1;
+    }
+
+    .scale-chip {
+      border: 1px solid var(--border-light);
+      background: var(--bg-stage);
+      border-radius: 8px;
+      padding: 8px 9px;
+      display: flex;
+      flex-direction: column;
+      justify-content: flex-start;
+      gap: 5px;
+      transition: all 0.18s ease;
+    }
+
+    .scale-chip.on {
+      background: var(--emerald-soft);
+      border-color: var(--emerald-border);
+    }
+
+    .scale-chip.off {
+      background: var(--surface-muted);
+      opacity: 0.72;
+    }
+
+    .scale-chip-top {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 4px;
+    }
+
+    .scale-chip h5 {
+      font-size: 12px;
+      font-weight: 700;
+      color: var(--ink-primary);
+      white-space: nowrap;
+    }
+
+    .scale-chip p {
+      font-size: 11.5px;
+      color: var(--ink-body);
+      line-height: 1.35;
+    }
+
+    .scale-foot {
+      height: 32px;
+      font-size: 12px;
+      font-weight: 600;
+      color: var(--ink-body);
+      padding: 0 10px;
+      border-radius: 6px;
+      background: var(--surface-muted);
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 8px;
+      flex-shrink: 0;
+      white-space: nowrap;
+    }
+
+    /* ============================================================
+       Bottom Presenter Bar (40px)
+       ============================================================ */
+    .bottom-bar {
+      height: 40px;
+      flex-shrink: 0;
+      background: var(--ink-primary);
+      color: #E2E8F0;
+      padding: 0 22px;
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 14px;
+      z-index: 20;
+    }
+
+    .shortcuts {
+      font-size: 12px;
+      color: #94A3B8;
+      display: flex;
+      align-items: center;
+      gap: 12px;
+    }
+
+    .kbd {
+      display: inline-block;
+      padding: 1px 6px;
+      font-family: var(--font-mono);
+      font-size: 11px;
+      font-weight: 600;
+      background: rgba(255, 255, 255, 0.1);
+      border: 1px solid rgba(255, 255, 255, 0.18);
+      border-radius: 4px;
+      color: #F8FAFC;
+      margin-right: 4px;
+    }
+
+    .deck-controls {
+      display: flex;
+      align-items: center;
+      gap: 8px;
+    }
+
+    .progress-dots {
+      display: flex;
+      align-items: center;
+      gap: 6px;
+      margin-right: 4px;
+    }
+
+    .dot {
+      width: 8px;
+      height: 8px;
+      border-radius: 999px;
+      background: rgba(255, 255, 255, 0.25);
+      transition: all 0.2s ease;
+    }
+
+    .dot.active {
+      width: 24px;
+      background: var(--lg-red);
+    }
+
+    .slide-counter {
+      font-family: var(--font-mono);
+      font-size: 12px;
+      font-weight: 600;
+      color: #CBD5E1;
+      min-width: 38px;
+      text-align: center;
+    }
+
+    .ctrl-btn {
+      height: 27px;
+      padding: 0 11px;
+      border-radius: 6px;
+      font-size: 12px;
+      font-weight: 600;
+      color: #E2E8F0;
+      background: rgba(255, 255, 255, 0.08);
+      border: 1px solid rgba(255, 255, 255, 0.14);
+      transition: all 0.15s ease;
+    }
+
+    .ctrl-btn:hover:not(:disabled) {
+      background: rgba(255, 255, 255, 0.16);
+      color: #FFFFFF;
+    }
+
+    .ctrl-btn:disabled {
+      opacity: 0.35;
+      cursor: default;
+    }
+
+    .demo-cta {
+      height: 27px;
+      padding: 0 13px;
+      border-radius: 6px;
+      background: var(--lg-red);
+      color: #FFFFFF;
+      font-size: 12px;
+      font-weight: 700;
+      display: inline-flex;
+      align-items: center;
+      gap: 6px;
+      transition: background-color 0.15s ease;
+    }
+
+    .demo-cta:hover {
+      background: var(--lg-red-deep);
+    }
+
+    .demo-cta.is-emphasized {
+      outline: 2px solid rgba(255, 255, 255, 0.72);
+      outline-offset: 1px;
+    }
+
+    /* ============================================================
+       Overlays: Speaker Notes Drawer & Live PoC Launcher Popover
+       ============================================================ */
+    .note-drawer {
+      position: absolute;
+      left: 22px;
+      right: 22px;
+      bottom: 48px;
+      background: rgba(15, 23, 42, 0.97);
+      color: #F8FAFC;
+      border: 1px solid #334155;
+      border-radius: 10px;
+      padding: 14px 18px;
+      box-shadow: 0 16px 40px rgba(2, 6, 23, 0.45);
+      display: none;
+      flex-direction: column;
+      gap: 7px;
+      z-index: 40;
+    }
+
+    .note-drawer.open {
+      display: flex;
+    }
+
+    .note-drawer-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      font-size: 12.5px;
+      font-weight: 700;
+      color: #FDA4AF;
+    }
+
+    .note-drawer p {
+      font-size: 13px;
+      line-height: 1.55;
+      color: #E2E8F0;
+    }
+
+    .demo-popover {
+      position: absolute;
+      right: 22px;
+      bottom: 48px;
+      width: 440px;
+      background: var(--surface-white);
+      border: 1px solid var(--border-strong);
+      border-radius: 10px;
+      padding: 16px 18px;
+      box-shadow: 0 18px 44px rgba(15, 23, 42, 0.25);
+      display: none;
+      flex-direction: column;
+      gap: 10px;
+      z-index: 45;
+    }
+
+    .demo-popover.open {
+      display: flex;
+    }
+
+    .demo-popover-head {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      padding-bottom: 8px;
+      border-bottom: 1px solid var(--border-light);
+    }
+
+    .demo-popover-title {
+      font-size: 15px;
+      font-weight: 700;
+      color: var(--ink-primary);
+    }
+
+    .demo-link-card {
+      display: flex;
+      align-items: center;
+      justify-content: space-between;
+      gap: 10px;
+      padding: 10px 12px;
+      border-radius: 8px;
+      border: 1px solid var(--border-light);
+      background: var(--bg-stage);
+      text-decoration: none;
+      color: var(--ink-primary);
+      transition: border-color 0.15s ease, background-color 0.15s ease;
+    }
+
+    .demo-link-card:hover {
+      border-color: var(--lg-red);
+      background: #FFF9FA;
+    }
+
+    .demo-link-title {
+      font-size: 13.5px;
+      font-weight: 700;
+      display: block;
+    }
+
+    .demo-link-sub {
+      font-size: 12px;
+      color: var(--ink-muted);
+      display: block;
+      margin-top: 2px;
+    }
+
+    .demo-checklist {
+      padding: 9px 12px 9px 25px;
+      border-radius: 7px;
+      background: var(--surface-muted);
+      font-size: 12px;
+      line-height: 1.5;
+      color: var(--ink-body);
+    }
+  </style>
+</head>
+<body>
+  <div id="deck-viewport">
+    <div id="deck-stage" role="application" aria-label="LG전자 HS 북미 B2B 파트너 포털 AX 제안">
+
+      <!-- TOP BAR (46px) -->
+      <header class="top-bar">
+        <div class="brand-group">
+          <span class="lg-badge">LG HS · NA B2B</span>
+          <span class="brand-title">B2B Partner Portal AX × Salesforce</span>
+        </div>
+
+        <nav class="nav-pills" aria-label="슬라이드 네비게이션">
+          <button type="button" class="nav-pill active" data-goto="0"><span class="num">01</span> 전략적 당위성</button>
+          <button type="button" class="nav-pill" data-goto="1"><span class="num">02</span> A2UI 기술 아키텍처</button>
+          <button type="button" class="nav-pill" data-goto="2"><span class="num">03</span> PoC 흐름 &amp; Azure 전환</button>
+        </nav>
+
+        <div class="top-actions">
+          <button type="button" class="tool-btn" id="btnNotes" aria-expanded="false">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M3 3.5H13V10.5H7.5L4.5 13V10.5H3V3.5Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+            </svg>
+            발표 멘트 (N)
+          </button>
+          <button type="button" class="tool-btn" id="btnFullscreen">
+            <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+              <path d="M2.5 6V2.5H6M10 2.5H13.5V6M13.5 10V13.5H10M6 13.5H2.5V10" stroke="currentColor" stroke-width="1.6" stroke-linecap="round" stroke-linejoin="round" />
+            </svg>
+            전체화면 (F)
+          </button>
+        </div>
+      </header>
+
+      <!-- MAIN STAGE (634px) -->
+      <main class="stage">
+
+        <!-- =========================================================
+             SLIDE 1: 전략적 당위성
+             ========================================================= -->
+        <section class="slide active" id="slide-0" aria-label="1장 전략적 당위성">
+          <div class="slide-header">
+            <h1 class="slide-title">영업사원 관리용 AI가 아닌, <span class="accent">북미 B2B 파트너 자생형 AX</span></h1>
+            <div class="header-badges">
+              <span class="badge red">ERP 교체 불필요 (ERP-Free)</span>
+              <span class="badge green">기존 Salesforce 원장 100% 활용</span>
+            </div>
+          </div>
+
+          <!-- Horizontal Workload Shift Ribbon -->
+          <div class="plate s1-sim-bar">
+            <div class="seg-toggle" role="tablist" aria-label="AX 구조 전환 비교">
+              <button type="button" class="seg-btn" data-s1mode="asis" role="tab" aria-selected="false">As-Is: 내부 CRM AX</button>
+              <button type="button" class="seg-btn active red" data-s1mode="tobe" role="tab" aria-selected="true">To-Be: 파트너 포털 AX</button>
+            </div>
+
+            <div class="s1-flow-track">
+              <div class="flow-actor" id="actorPartner">
+                <div class="role">북미 B2B 파트너</div>
+                <div class="desc">빌더 · 자산관리 · 유통사</div>
+              </div>
+              <svg width="16" height="14" viewBox="0 0 16 14" fill="none" aria-hidden="true">
+                <path d="M2 7H13M9.5 3L13.5 7L9.5 11" stroke="#64748B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <div class="flow-chips-zone" id="flowZoneLeft"></div>
+              <svg width="16" height="14" viewBox="0 0 16 14" fill="none" aria-hidden="true">
+                <path d="M2 7H13M9.5 3L13.5 7L9.5 11" stroke="#64748B" stroke-width="1.8" stroke-linecap="round" stroke-linejoin="round" />
+              </svg>
+              <div class="flow-actor" id="actorRep">
+                <div class="role">LG 영업사원 (Sales Cloud)</div>
+                <div class="desc" id="actorRepDesc">고부가가치 협상 · SPA 집중</div>
+              </div>
+            </div>
+          </div>
+
+          <!-- 2-Column Comparison Grid -->
+          <div class="s1-grid">
+            <!-- Left: Internal CRM Limits -->
+            <div class="plate s1-panel" id="s1PanelAsIs">
+              <div class="panel-head warn-bg">
+                <div class="panel-title">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 2.2L14 13H2L8 2.2Z" stroke="#B91C1C" stroke-width="1.6" stroke-linejoin="round" />
+                    <path d="M8 6.5V9.5M8 11.4V11.5" stroke="#B91C1C" stroke-width="1.7" stroke-linecap="round" />
+                  </svg>
+                  내부 영업사원 CRM AX의 구조적 한계
+                </div>
+                <span class="badge danger">현업 저항 · ROI 불확실</span>
+              </div>
+              <div class="s1-rows">
+                <div class="s1-row">
+                  <span class="s1-num danger">1</span>
+                  <div class="s1-row-body">
+                    <div class="s1-row-top">
+                      <span class="s1-row-title">암묵지 중심 영업의 AI 공감 실패</span>
+                      <span class="badge slate">입력 도구화</span>
+                    </div>
+                    <p class="s1-row-copy">대면 협상·비공식 조건 협의가 핵심인 영업사원에게 범용 AI를 강제하면 <strong>감시·추가 입력 도구</strong>로 인식되어 현업이 외면합니다.</p>
+                    <span class="s1-row-proof">→ 현장 활용률 급락으로 일회성 PoC 사장 리스크</span>
+                  </div>
+                </div>
+                <div class="s1-row">
+                  <span class="s1-num danger">2</span>
+                  <div class="s1-row-body">
+                    <div class="s1-row-top">
+                      <span class="s1-row-title">반복 메일·전화 핑퐁 (Messy Communication)</span>
+                      <span class="badge amber">리소스 잠식</span>
+                    </div>
+                    <p class="s1-row-copy">스펙 확인, <strong>208V 전기 용량</strong>, 설치 간극, 경쟁사 대체 모델, 누락 부자재 문의를 영업사원이 수동 응대하며 시간을 소진합니다.</p>
+                    <span class="s1-row-proof">→ 핵심 단가 협상 대신 단순 조회·문서 취합에 매몰</span>
+                  </div>
+                </div>
+                <div class="s1-row">
+                  <span class="s1-num danger">3</span>
+                  <div class="s1-row-body">
+                    <div class="s1-row-top">
+                      <span class="s1-row-title">ERP 전면 연동 선행 시 높은 구축 리스크</span>
+                      <span class="badge danger">도입 장기화</span>
+                    </div>
+                    <p class="s1-row-copy">초기부터 SAP/WMS 실시간 재고·여신 연동을 전제하면 보안 심사와 부서 협의에 수개월~수년이 소요됩니다.</p>
+                    <span class="s1-row-proof">→ 현업 성과 검증 전 대규모 초기 예산·일정 부담</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: Partner Portal AX Value -->
+            <div class="plate s1-panel focused-red" id="s1PanelToBe">
+              <div class="panel-head value-bg">
+                <div class="panel-title">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M8 1.8L13.5 4.2V8.1C13.5 11.4 11.1 13.8 8 14.7C4.9 13.8 2.5 11.4 2.5 8.1V4.2L8 1.8Z" stroke="#A50034" stroke-width="1.6" stroke-linejoin="round" />
+                    <path d="M5.5 8.2L7.3 10L10.8 6.4" stroke="#A50034" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                  </svg>
+                  제안: 북미 HS B2B 파트너 포털 AX 3대 가치
+                </div>
+                <span class="badge red">Spec-In Lock-In</span>
+              </div>
+              <div class="s1-rows">
+                <div class="s1-row">
+                  <span class="s1-num red">1</span>
+                  <div class="s1-row-body">
+                    <div class="s1-row-top">
+                      <span class="s1-row-title">파트너 자생 셀프서비스 → LG 스펙 선반영 (Lock-In)</span>
+                      <span class="badge red">24/7 Self-Service</span>
+                    </div>
+                    <p class="s1-row-copy">빌더·자산관리사·유통사가 자연어+인터랙티브 UI로 <strong>경쟁사 비교·BOM·가견적·Submittal 문서</strong>를 즉시 확보해 경쟁사 개입 전 LG 스펙을 확정합니다.</p>
+                    <span class="s1-row-proof">→ 파트너가 실무 편익을 위해 자발적으로 LG 포털에 락인</span>
+                  </div>
+                </div>
+                <div class="s1-row">
+                  <span class="s1-num red">2</span>
+                  <div class="s1-row-body">
+                    <div class="s1-row-top">
+                      <span class="s1-row-title">단순 문의 사전 완결 → 영업사원 잡무 제거</span>
+                      <span class="badge green">고부가가치 집중</span>
+                    </div>
+                    <p class="s1-row-copy">스펙 조회·부자재 누락 점검·단종(EOL) 대체 탐색은 포털이 처리하고, 영업사원은 Sales Cloud의 <strong>SPA 단가·Price Lock 협상</strong>만 수행합니다.</p>
+                    <span class="s1-row-proof">→ 영업사원 앞에는 정제된 Opportunity · Task만 전달</span>
+                  </div>
+                </div>
+                <div class="s1-row">
+                  <span class="s1-num red">3</span>
+                  <div class="s1-row-body">
+                    <div class="s1-row-top">
+                      <span class="s1-row-title">ERP-Free 기반 무중단 즉시 가동</span>
+                      <span class="badge navy">Zero ERP Rebuild</span>
+                    </div>
+                    <p class="s1-row-copy">확보된 실측 카탈로그(<strong>LG 444건 · 타사 781건</strong>)와 기존 Sales Cloud 표준 원장을 결합해 대규모 ERP 공사 없이 바로 성과를 냅니다.</p>
+                    <span class="s1-row-proof">→ 유지보수 부채 없는 표준 레코드 운영 · ERP는 추후 Drop-in</span>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom 3-Layer Data Ownership Strip -->
+          <div class="s1-layer-wrap">
+            <div class="layer-strip" role="tablist" aria-label="3-Layer 데이터 소유권">
+              <button type="button" class="layer-card active" data-layer="A" role="tab" aria-selected="true">
+                <div class="layer-top">
+                  <span class="layer-name">Layer A · 즉시 셀프서비스</span>
+                  <span class="badge green">불변 실측 DB</span>
+                </div>
+                <div class="layer-desc">LG 444건 · 타사 781건 카탈로그, 스펙·간극, 부자재, 3분할 가견적, Submittal 2.0 감사</div>
+              </button>
+              <button type="button" class="layer-card" data-layer="B" role="tab" aria-selected="false">
+                <div class="layer-top">
+                  <span class="layer-name">Layer B · Salesforce 확정 원장</span>
+                  <span class="badge navy">Custom Object 0건</span>
+                </div>
+                <div class="layer-desc">표준 Account · Opportunity · [UC7-*] Task 기반 SPA 단가·Price Lock·납기·기술 회신</div>
+              </button>
+              <button type="button" class="layer-card" data-layer="C" role="tab" aria-selected="false">
+                <div class="layer-top">
+                  <span class="layer-name">Layer C · 향후 확장 슬롯</span>
+                  <span class="badge slate">Drop-in 교체</span>
+                </div>
+                <div class="layer-desc">SAP ERP 실시간 단가·재고, WMS 물류, 전자서명 (현 단계 제외 · 어댑터로 점진 전환)</div>
+              </button>
+            </div>
+            <div class="layer-detail-bar" id="s1LayerDetail">
+              <span><strong>[Layer A 소유권 원칙]</strong> 클라이언트는 계약 단가·면세 여부를 전송하지 않으며, 서버가 실측 DB(skulytics.db)와 파트너 프로필로 100% 재그라운딩합니다.</span>
+              <span class="mono">Self-Service · Zero-Hallucination</span>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             SLIDE 2: A2UI v1.0 기술 및 아키텍처
+             ========================================================= -->
+        <section class="slide" id="slide-1" aria-label="2장 기술 및 아키텍처">
+          <div class="slide-header">
+            <h1 class="slide-title">단순 정적 버튼도, 위험한 생성형 HTML도 아닌 <span class="accent">A2UI v1.0 엔터프라이즈 구조</span></h1>
+            <div class="header-badges">
+              <button type="button" class="badge green" id="btnGovLight" style="cursor: pointer;">
+                <svg width="13" height="13" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                  <path d="M8 1.8L13.5 4.2V8.1C13.5 11.4 11.1 13.8 8 14.7C4.9 13.8 2.5 11.4 2.5 8.1V4.2L8 1.8Z" stroke="currentColor" stroke-width="1.6" stroke-linejoin="round" />
+                  <path d="M5.5 8.2L7.3 10L10.8 6.4" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" />
+                </svg>
+                <span id="btnGovText">IT 거버넌스 4대 지표 점등</span>
+              </button>
+            </div>
+          </div>
+
+          <!-- Top 4-Stage Pipeline -->
+          <div class="s2-pipeline">
+            <button type="button" class="pipe-node active" data-mod="0">
+              <div class="pipe-step">STAGE 01 · ENTRY</div>
+              <div class="pipe-title">좌측 자연어 Copilot 유인</div>
+              <div class="pipe-sub">긴 텍스트 나열 대신 의도에 맞는 최적 UI 씬으로 즉시 라우팅</div>
+            </button>
+            <div class="pipe-arrow" aria-hidden="true">
+              <svg width="16" height="14" viewBox="0 0 16 14" fill="none"><path d="M2 7H13M9.5 3L13.5 7L9.5 11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </div>
+            <button type="button" class="pipe-node" data-mod="1">
+              <div class="pipe-step">STAGE 02 · AI BRAIN</div>
+              <div class="pipe-title">Decision-1 &amp; A2UI JSON</div>
+              <div class="pipe-sub">2단계 라우팅 게이트 + 검증된 17종 카탈로그 선언 명세만 발행</div>
+            </button>
+            <div class="pipe-arrow" aria-hidden="true">
+              <svg width="16" height="14" viewBox="0 0 16 14" fill="none"><path d="M2 7H13M9.5 3L13.5 7L9.5 11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </div>
+            <button type="button" class="pipe-node" data-mod="2">
+              <div class="pipe-step">STAGE 03 · DETERMINISTIC</div>
+              <div class="pipe-title">실측 카탈로그 · 가격 엔진</div>
+              <div class="pipe-sub">단가·치수·간극·세금을 DB 룰로 통제 (Zero-Hallucination)</div>
+            </button>
+            <div class="pipe-arrow" aria-hidden="true">
+              <svg width="16" height="14" viewBox="0 0 16 14" fill="none"><path d="M2 7H13M9.5 3L13.5 7L9.5 11" stroke="currentColor" stroke-width="1.7" stroke-linecap="round" stroke-linejoin="round" /></svg>
+            </div>
+            <button type="button" class="pipe-node" data-mod="3">
+              <div class="pipe-step">STAGE 04 · HOST &amp; CRM</div>
+              <div class="pipe-title">SF UIBundle &amp; Sales Cloud</div>
+              <div class="pipe-sub">React+Lit True Zero-Fork 호스팅 · 표준 Opp/Task 왕복</div>
+            </button>
+          </div>
+
+          <!-- Bottom Split -->
+          <div class="s2-main">
+            <!-- Left: Why A2UI Paradigm Comparison -->
+            <div class="plate paradigm-card">
+              <div class="panel-head">
+                <div class="panel-title">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <rect x="2" y="2.5" width="12" height="11" rx="1.8" stroke="#0F172A" stroke-width="1.6" />
+                    <path d="M2 6.5H14M6.5 6.5V13.5" stroke="#0F172A" stroke-width="1.6" />
+                  </svg>
+                  Why A2UI? 3대 UI 패러다임 비교 매트릭스
+                </div>
+                <span class="badge red">행 클릭 시 상세 근거 확인</span>
+              </div>
+
+              <div class="paradigm-body">
+                <table class="paradigm-table" aria-label="UI 패러다임 비교">
+                  <thead>
+                    <tr>
+                      <th>구현 패러다임</th>
+                      <th>경제성 · 속도</th>
+                      <th>보안 (LWS/CSP)</th>
+                      <th>안정성 · 씬 확장성</th>
+                    </tr>
+                  </thead>
+                  <tbody>
+                    <tr class="paradigm-row" data-pidx="0">
+                      <td>
+                        <span class="p-name">방식 A · HTML/JS 직접 생성</span>
+                        <span class="p-sub">모델이 마크업/스크립트 코딩</span>
+                      </td>
+                      <td><span class="status-pill bad">비경제적</span><br>토큰 비용·지연 과다</td>
+                      <td><span class="status-pill bad">보안 취약</span><br>XSS · SF LWS 충돌</td>
+                      <td><span class="status-pill bad">UI 붕괴</span><br>브랜드 일관성 상실</td>
+                    </tr>
+                    <tr class="paradigm-row" data-pidx="1">
+                      <td>
+                        <span class="p-name">방식 B · 정적 UI + LLM 바인딩</span>
+                        <span class="p-sub">고정 화면에 텍스트 직접 연결</span>
+                      </td>
+                      <td><span class="status-pill warn">재개발 비용</span><br>화면별 하드코딩 누적</td>
+                      <td><span class="status-pill good">안전</span><br>기존 웹 보안 수준</td>
+                      <td><span class="status-pill bad">확장 한계</span><br>파싱 깨짐 · 전면 수정</td>
+                    </tr>
+                    <tr class="paradigm-row recommended selected" data-pidx="2">
+                      <td>
+                        <span class="p-name">제안 · A2UI v1.0 프로토콜</span>
+                        <span class="p-sub">검증된 17종 카탈로그 JSON</span>
+                      </td>
+                      <td><span class="status-pill good">최적 효율</span><br>경량 JSON 명세 통신</td>
+                      <td><span class="status-pill good">완벽 격리</span><br>실행 코드 0 · LWS 준수</td>
+                      <td><span class="status-pill good">유연 확장</span><br>카탈로그 조합 즉시 대응</td>
+                    </tr>
+                  </tbody>
+                </table>
+
+                <div class="paradigm-insight" id="paradigmInsight">
+                  <span class="insight-tag">NEW TREND</span>
+                  <div>
+                    <strong>정적 버튼 포털이 아닙니다.</strong> 좌측 채팅에서 의도를 파악해 <strong>검증된 17종 컴포넌트 명세(JSON)</strong>만 발행하므로 보안(LWS)·비용을 지키면서도, 신규 영업 씬 추가 시 프론트 재개발 없이 카탈로그 조합만으로 유연하게 확장합니다.
+                  </div>
+                </div>
+              </div>
+            </div>
+
+            <!-- Right: 4-Module Inspector + 4 Gov KPIs -->
+            <div class="plate inspector-card">
+              <div class="mod-tabs" role="tablist" aria-label="4대 엔터프라이즈 모듈">
+                <button type="button" class="mod-tab active" data-mod="0" role="tab" aria-selected="true">
+                  <span class="code">M1</span>
+                  <span class="label">UIBundle 호스팅</span>
+                </button>
+                <button type="button" class="mod-tab" data-mod="1" role="tab" aria-selected="false">
+                  <span class="code">M2</span>
+                  <span class="label">라우팅·가드레일</span>
+                </button>
+                <button type="button" class="mod-tab" data-mod="2" role="tab" aria-selected="false">
+                  <span class="code">M3</span>
+                  <span class="label">카탈로그·가격</span>
+                </button>
+                <button type="button" class="mod-tab" data-mod="3" role="tab" aria-selected="false">
+                  <span class="code">M4</span>
+                  <span class="label">SF 양방향 루프</span>
+                </button>
+              </div>
+
+              <div class="inspector-body">
+                <div class="mod-detail-box">
+                  <div class="mod-detail-head">
+                    <div class="mod-detail-title" id="modTitle"></div>
+                    <span class="badge green" id="modBadge"></span>
+                  </div>
+                  <ul class="mod-bullets" id="modBullets"></ul>
+                </div>
+
+                <div class="gov-bar" id="govBar">
+                  <div class="gov-chip">
+                    <div class="val">0건</div>
+                    <div class="lbl">SF Custom Object</div>
+                  </div>
+                  <div class="gov-chip">
+                    <div class="val">0회</div>
+                    <div class="lbl">런타임 외부 API</div>
+                  </div>
+                  <div class="gov-chip">
+                    <div class="val">17종</div>
+                    <div class="lbl">검증 커스텀 카탈로그</div>
+                  </div>
+                  <div class="gov-chip">
+                    <div class="val">100%</div>
+                    <div class="lbl">Zero-Fork SHA-256</div>
+                  </div>
+                </div>
+              </div>
+            </div>
+          </div>
+        </section>
+
+        <!-- =========================================================
+             SLIDE 3: PoC 흐름 & Azure 엔터프라이즈 전환
+             ========================================================= -->
+        <section class="slide" id="slide-2" aria-label="3장 PoC 흐름 및 Azure 전환">
+          <div class="slide-header">
+            <h1 class="slide-title">북미 3대 페르소나 E2E 흐름 &amp; <span class="accent">LG 계약 Azure 고속 전환</span></h1>
+            <div class="header-badges">
+              <span class="badge navy">LG 444 · 타사 781 실데이터</span>
+              <span class="badge azure">프론트·Apex 무변경 포팅</span>
+            </div>
+          </div>
+
+          <!-- Top 3 Personas -->
+          <div class="s3-personas" role="tablist" aria-label="북미 3대 B2B 페르소나">
+            <button type="button" class="persona-btn active" data-persona="builder" role="tab" aria-selected="true">
+              <div>
+                <div class="persona-title">1. Multi-Family Builder</div>
+                <div class="persona-sub">신축 다세대 발주 · 공정별 납기 · Price Lock 협의</div>
+              </div>
+              <span class="badge red">Summit Ridge</span>
+            </button>
+            <button type="button" class="persona-btn" data-persona="pm" role="tab" aria-selected="false">
+              <div>
+                <div class="persona-title">2. Property Manager</div>
+                <div class="persona-sub">다수 단지 유지보수 · EOL 신속 대체 · COI/Punch-List</div>
+              </div>
+              <span class="badge slate">Harborview PM</span>
+            </button>
+            <button type="button" class="persona-btn" data-persona="dist" role="tab" aria-selected="false">
+              <div>
+                <div class="persona-title">3. Contract Distributor</div>
+                <div class="persona-sub">멀티 브랜드 RFP VE · Bill-To/Ship-To · 원가 마스킹 제안서</div>
+              </div>
+              <span class="badge slate">Pacific Crest</span>
+            </button>
+          </div>
+
+          <!-- Middle 5-Step Flow + Right Proof Card -->
+          <div class="s3-flow-wrap">
+            <div class="plate stepper-card">
+              <div class="panel-head">
+                <div class="panel-title">실제 Salesforce Org 기반 5-Step E2E 왕복 루프</div>
+                <span class="badge azure">단계 클릭 시 상세 시연 포인트</span>
+              </div>
+              <div class="steps-body">
+                <button type="button" class="step-box active" data-step="0">
+                  <div class="step-num">STEP 01</div>
+                  <div class="step-name">자연어 탐색 &amp; 비교</div>
+                  <div class="step-mini">경쟁사 VE 크로스워크, CORE/STUDIO/SIGNATURE 승급, 패키지·색상 스왑</div>
+                  <div class="step-badge-row">A2UI Workspace</div>
+                </button>
+                <button type="button" class="step-box" data-step="1">
+                  <div class="step-num">STEP 02</div>
+                  <div class="step-name">BOM &amp; 3분할 가견적</div>
+                  <div class="step-mini">코어·프리미엄·OEM 부자재 분리, 누락 $0/TBD, 3단계 배송·Resale 세율</div>
+                  <div class="step-badge-row">Projects &amp; BOM</div>
+                </button>
+                <button type="button" class="step-box" data-step="2">
+                  <div class="step-num">STEP 03</div>
+                  <div class="step-name">Submittal 2.0 &amp; 물류</div>
+                  <div class="step-mini">Verified/N/A/Missing 3상태 감사, 208V·ADA·BABA, 실측 중량·체적</div>
+                  <div class="step-badge-row">Submittals</div>
+                </button>
+                <button type="button" class="step-box" data-step="3">
+                  <div class="step-num">STEP 04</div>
+                  <div class="step-name">5대 요청 &amp; 리비전 동결</div>
+                  <div class="step-mini">SPA·EOL·TECH·COI·DISP 제출 → 불변 리비전 동결 + Opp/Task 자동 생성</div>
+                  <div class="step-badge-row">Sales Cloud Outbound</div>
+                </button>
+                <button type="button" class="step-box" data-step="4">
+                  <div class="step-num">STEP 05</div>
+                  <div class="step-name">Sales Cloud 양방향 회신</div>
+                  <div class="step-mini">영업사원 표준 Task/Opp 갱신 → 포털 ↻ Sync 시 Price Lock·Diff 반영</div>
+                  <div class="step-badge-row">Return Path Sync</div>
+                </button>
+              </div>
+            </div>
+
+            <div class="step-detail-panel">
+              <div class="step-detail-head">
+                <div class="step-detail-title" id="stepDetailTitle"></div>
+                <span class="badge red" id="stepDetailTag"></span>
+              </div>
+              <div class="prompt-quote" id="stepDetailPrompt"></div>
+              <ul class="s3-detail-bullets" id="stepDetailList"></ul>
+              <div class="sf-loop-foot">
+                <span>Custom Object 0건 · 표준 Account / Opportunity / Task</span>
+                <span class="mono">006 / 00T Sync</span>
+              </div>
+            </div>
+          </div>
+
+          <!-- Bottom Enterprise Readiness -->
+          <div class="s3-bottom">
+            <div class="azure-card">
+              <div class="azure-head">
+                <div class="azure-title">
+                  <svg width="15" height="15" viewBox="0 0 16 16" fill="none" aria-hidden="true">
+                    <path d="M4 12.5H12.2C13.5 12.5 14.5 11.5 14.5 10.2C14.5 9.1 13.7 8.1 12.6 7.9C12.2 5.4 10 3.5 7.4 3.5C4.6 3.5 2.4 5.7 2.4 8.5C1.7 8.9 1.5 9.6 1.5 10.3C1.5 11.6 2.6 12.5 4 12.5Z" stroke="#93C5FD" stroke-width="1.5" stroke-linejoin="round" />
+                  </svg>
+                  고객사 계약 인프라(Azure) 고속 포팅 구조
+                </div>
+                <span class="badge azure">재개발 Zero · 프론트/Apex 무변경</span>
+              </div>
+              <div class="azure-map">
+                <div class="az-box">
+                  <div class="az-from">PoC: OCI FastAPI</div>
+                  <div class="az-to">→ Azure Container</div>
+                </div>
+                <div class="az-box">
+                  <div class="az-from">PoC: SQLite (2 DB)</div>
+                  <div class="az-to">→ Azure PostgreSQL</div>
+                </div>
+                <div class="az-box">
+                  <div class="az-from">PoC: 외부 LLM</div>
+                  <div class="az-to">→ Azure OpenAI</div>
+                </div>
+                <div class="az-box">
+                  <div class="az-from">SF UIBundle · Apex</div>
+                  <div class="az-to">100% 그대로 유지</div>
+                </div>
+              </div>
+              <div class="az-note">
+                백엔드가 표준 Python 패키지(<code>server/uc7_partner/</code>)와 <code>CatalogDomainAdapter</code> · <code>PricingProvider</code> 경계로 분리되어 있어 LG 계약 Azure 환경으로 신속 이관됩니다.
+              </div>
+            </div>
+
+            <div class="plate scale-card">
+              <div class="scale-head">
+                <div class="scale-title">비즈니스 맞춤형 확장 &amp; 다이어트 (On/Off)</div>
+                <div class="seg-toggle" role="tablist" aria-label="도입 스코프">
+                  <button type="button" class="seg-btn active navy" data-scope="slim" role="tab" aria-selected="true">Phase 1 다이어트</button>
+                  <button type="button" class="seg-btn" data-scope="full" role="tab" aria-selected="false">Enterprise 확장</button>
+                </div>
+              </div>
+              <div class="scale-items" id="scaleItems"></div>
+              <div class="scale-foot" id="scaleFoot"></div>
+            </div>
+          </div>
+        </section>
+
+      </main>
+
+      <!-- BOTTOM PRESENTER BAR (40px) -->
+      <footer class="bottom-bar">
+        <div class="shortcuts">
+          <span><span class="kbd">←</span><span class="kbd">→</span> 이동</span>
+          <span><span class="kbd">1</span><span class="kbd">2</span><span class="kbd">3</span> 점프</span>
+          <span><span class="kbd">N</span> 발표 멘트</span>
+          <span><span class="kbd">F</span> 전체화면</span>
+        </div>
+
+        <div class="progress-dots" id="progressDots" aria-label="슬라이드 진행 표시">
+          <button type="button" class="dot active" data-goto="0" aria-label="1장"></button>
+          <button type="button" class="dot" data-goto="1" aria-label="2장"></button>
+          <button type="button" class="dot" data-goto="2" aria-label="3장"></button>
+        </div>
+
+        <div class="deck-controls">
+          <span class="slide-counter" id="slideCounter">1 / 3</span>
+          <button type="button" class="ctrl-btn" id="btnPrev" disabled>← 이전</button>
+          <button type="button" class="ctrl-btn" id="btnNext">다음 →</button>
+          <button type="button" class="demo-cta" id="btnDemoCta">
+            <svg width="11" height="11" viewBox="0 0 16 16" fill="currentColor" aria-hidden="true"><path d="M4 2.8L13 8L4 13.2V2.8Z" /></svg>
+            Live PoC 데모 시작
+          </button>
+        </div>
+      </footer>
+
+      <!-- Speaker Notes Drawer -->
+      <aside class="note-drawer" id="noteDrawer" aria-live="polite" aria-label="발표자 멘트">
+        <div class="note-drawer-head">
+          <span id="noteTitle">발표자 토킹 포인트 · 01 전략적 당위성</span>
+          <button type="button" class="ctrl-btn" id="btnCloseNote" style="height: 24px; padding: 0 9px;">닫기 (N)</button>
+        </div>
+        <p id="noteText"></p>
+      </aside>
+
+      <!-- Live PoC Launcher Popover -->
+      <aside class="demo-popover" id="demoPopover" aria-label="라이브 PoC 데모 바로가기">
+        <div class="demo-popover-head">
+          <span class="demo-popover-title">Live PoC 데모 환경 바로가기</span>
+          <button type="button" class="tool-btn" id="btnCloseDemo" style="height: 24px; padding: 0 8px;">닫기</button>
+        </div>
+        <a class="demo-link-card" href="https://asset3-dev-ed.develop.lightning.force.com" target="_blank" rel="noopener noreferrer">
+          <div>
+            <span class="demo-link-title">Salesforce Sales Cloud Org (asset3-dev)</span>
+            <span class="demo-link-sub">App Launcher → LG B2B A2UI Studio · 표준 Opportunity / Task 시연</span>
+          </div>
+          <span class="badge red">실전 Org ↗</span>
+        </a>
+        <a class="demo-link-card" href="https://peter-demo-3a387.web.app" target="_blank" rel="noopener noreferrer">
+          <div>
+            <span class="demo-link-title">Web Studio Sandbox (peter-demo-3a387.web.app)</span>
+            <span class="demo-link-sub">True Zero-Fork 동일 코어 · Tier 1 쇼케이스 및 Tier 2 포털</span>
+          </div>
+          <span class="badge navy">Web Sandbox ↗</span>
+        </a>
+        <ol class="demo-checklist">
+          <li><strong>Act 0:</strong> 우측 상단 <code>Demo Reset</code>으로 데모 레코드 일괄 초기화</li>
+          <li><strong>Act 1–2:</strong> Multi-Brand RFP VE → Tier 2 승격 → 3-Tier · 부자재 · EOL</li>
+          <li><strong>Act 3:</strong> Submittal 2.0(BABA) → <code>[UC7-SPA]</code> → Sales Cloud 완료 → <code>↻ Sync</code></li>
+          <li><strong>Act 4:</strong> Distributor 원가 마스킹 제안서 &amp; Property Manager 전환</li>
+        </ol>
+      </aside>
+
+    </div>
+  </div>
+
+  <script>
+    (() => {
+      const DECK_W = 1280;
+      const DECK_H = 720;
+
+      function updateScale() {
+        const vw = window.innerWidth;
+        const vh = window.innerHeight;
+        const scale = Math.min(vw / DECK_W, vh / DECK_H);
+        document.documentElement.style.setProperty('--stage-scale', String(scale));
+      }
+      updateScale();
+      window.addEventListener('resize', updateScale);
+      document.addEventListener('fullscreenchange', updateScale);
+
+      // Slide Navigation & Speaker Notes
+      const slides = [...document.querySelectorAll('.slide')];
+      const navPills = [...document.querySelectorAll('.nav-pill')];
+      const dots = [...document.querySelectorAll('.dot')];
+      const btnPrev = document.getElementById('btnPrev');
+      const btnNext = document.getElementById('btnNext');
+      const btnDemoCta = document.getElementById('btnDemoCta');
+      const slideCounter = document.getElementById('slideCounter');
+      const noteDrawer = document.getElementById('noteDrawer');
+      const btnNotes = document.getElementById('btnNotes');
+      const noteTitle = document.getElementById('noteTitle');
+      const noteText = document.getElementById('noteText');
+      const demoPopover = document.getElementById('demoPopover');
+
+      const SPEAKER_NOTES = [
+        {
+          title: '발표자 토킹 포인트 · 01 전략적 당위성',
+          text: '“내부 영업사원의 복잡한 협상 프로세스에 AI를 끼워 넣으면 현업이 외면합니다. 반대로 북미 B2B 파트너는 지금 이 순간에도 스펙 비교와 견적, 기술 서류 확보에 목말라 있습니다. 앞단 파트너 포털에 셀프서비스 AX를 두면 파트너는 LG 포털에 묶이고, 영업사원은 잡무에서 해방되며, 회사는 ERP 공사 없이 기존 Salesforce만으로 바로 성과를 낼 수 있습니다.”'
+        },
+        {
+          title: '발표자 토킹 포인트 · 02 A2UI 기술 및 아키텍처',
+          text: '“잠시 후 보실 화면을 단순히 정적 화면을 빡빡하게 만들고 버튼만 연결한 것으로 오해하시면 안 됩니다. 좌측 채팅은 텍스트로 길게 답하는 챗봇이 아니라, 파트너를 가장 직관적인 우측 인터랙티브 UI로 안내하는 진입 관문입니다. 모델이 HTML을 직접 짜면 비용과 보안(LWS/CSP)이 뚫리고, 정적 화면에 LLM 응답을 억지로 꽂으면 쉽게 깨집니다. A2UI v1.0은 검증된 17종 카탈로그 JSON 명세만 주고받아 이 한계를 동시에 돌파합니다.”'
+        },
+        {
+          title: '발표자 토킹 포인트 · 03 PoC 흐름 & Azure 전환',
+          text: '“지금 보시는 5단계 흐름은 기획서 상의 상상이 아니라, 북미 3대 B2B 고객군 기준으로 Salesforce Org 위에서 동작하는 라이브 PoC입니다. 현재 OCI와 SQLite에 올린 두뇌와 DB는 모듈 경계가 완전히 분리되어 있어, 본 사업 착수 시 LG전자가 이미 계약해 두신 Azure 인프라로 프론트와 Salesforce 코드 수정 없이 안전하게 포팅할 수 있습니다. 초기에는 핵심 기능만 가볍게 오픈하고 단계적으로 확장하는 전략을 제안드립니다.”'
+        }
+      ];
+
+      let currentSlide = 0;
+
+      function parseSlideFromHash() {
+        const raw = String(window.location.hash || '').trim().toLowerCase();
+        const m = raw.match(/^#(?:slide-)?([1-3])$/);
+        return m ? Number(m[1]) - 1 : 0;
+      }
+
+      function goToSlide(idx, { historyMode = 'push' } = {}) {
+        const target = Math.max(0, Math.min(slides.length - 1, Number(idx)));
+        const changed = target !== currentSlide;
+        currentSlide = target;
+        slides.forEach((s, i) => s.classList.toggle('active', i === target));
+        navPills.forEach((p, i) => p.classList.toggle('active', i === target));
+        dots.forEach((d, i) => d.classList.toggle('active', i === target));
+        slideCounter.textContent = `${target + 1} / ${slides.length}`;
+        btnPrev.disabled = target === 0;
+        btnNext.disabled = target === slides.length - 1;
+        btnDemoCta.classList.toggle('is-emphasized', target === slides.length - 1);
+        noteTitle.textContent = SPEAKER_NOTES[target].title;
+        noteText.textContent = SPEAKER_NOTES[target].text;
+
+        if (historyMode !== 'none' && typeof window.history?.pushState === 'function') {
+          const nextHash = `#slide-${target + 1}`;
+          const nextUrl = `${window.location.pathname || ''}${window.location.search || ''}${nextHash}`;
+          if (historyMode === 'replace') {
+            window.history.replaceState({ slide: target }, '', nextUrl);
+          } else if (changed) {
+            window.history.pushState({ slide: target }, '', nextUrl);
+          }
+        }
+      }
+
+      window.addEventListener('popstate', (ev) => {
+        const nextIdx = typeof ev?.state?.slide === 'number' ? ev.state.slide : parseSlideFromHash();
+        goToSlide(nextIdx, { historyMode: 'none' });
+      });
+
+      window.addEventListener('hashchange', () => {
+        goToSlide(parseSlideFromHash(), { historyMode: 'none' });
+      });
+
+      navPills.forEach((p) => p.addEventListener('click', () => goToSlide(p.dataset.goto)));
+      dots.forEach((d) => d.addEventListener('click', () => goToSlide(d.dataset.goto)));
+      btnPrev.addEventListener('click', () => goToSlide(currentSlide - 1));
+      btnNext.addEventListener('click', () => goToSlide(currentSlide + 1));
+
+      function toggleNotes(force) {
+        const next = typeof force === 'boolean' ? force : !noteDrawer.classList.contains('open');
+        if (next) demoPopover.classList.remove('open');
+        noteDrawer.classList.toggle('open', next);
+        btnNotes.classList.toggle('is-active', next);
+        btnNotes.setAttribute('aria-expanded', String(next));
+      }
+
+      function toggleDemo(force) {
+        const next = typeof force === 'boolean' ? force : !demoPopover.classList.contains('open');
+        if (next) toggleNotes(false);
+        demoPopover.classList.toggle('open', next);
+      }
+
+      btnNotes.addEventListener('click', () => toggleNotes());
+      document.getElementById('btnCloseNote').addEventListener('click', () => toggleNotes(false));
+      btnDemoCta.addEventListener('click', () => toggleDemo());
+      document.getElementById('btnCloseDemo').addEventListener('click', () => toggleDemo(false));
+
+      document.getElementById('btnFullscreen').addEventListener('click', () => {
+        if (!document.fullscreenElement) {
+          document.documentElement.requestFullscreen?.().catch(() => {});
+        } else {
+          document.exitFullscreen?.().catch(() => {});
+        }
+      });
+
+      window.addEventListener('keydown', (e) => {
+        if (['INPUT', 'TEXTAREA', 'SELECT'].includes(document.activeElement?.tagName)) return;
+        if (e.key === 'ArrowRight' || e.key === ' ' || e.key === 'PageDown') {
+          e.preventDefault();
+          goToSlide(currentSlide + 1);
+        } else if (e.key === 'ArrowLeft' || e.key === 'PageUp') {
+          e.preventDefault();
+          goToSlide(currentSlide - 1);
+        } else if (e.key === '1' || e.key === '2' || e.key === '3') {
+          goToSlide(Number(e.key) - 1);
+        } else if (e.key.toLowerCase() === 'n') {
+          toggleNotes();
+        } else if (e.key.toLowerCase() === 'f') {
+          document.getElementById('btnFullscreen').click();
+        } else if (e.key === 'Escape') {
+          toggleNotes(false);
+          toggleDemo(false);
+        }
+      });
+
+      // Slide 1: As-Is vs To-Be + 3-Layer Bar
+      const s1ModeBtns = [...document.querySelectorAll('[data-s1mode]')];
+      const flowZoneLeft = document.getElementById('flowZoneLeft');
+      const actorPartner = document.getElementById('actorPartner');
+      const actorRep = document.getElementById('actorRep');
+      const actorRepDesc = document.getElementById('actorRepDesc');
+      const s1PanelAsIs = document.getElementById('s1PanelAsIs');
+      const s1PanelToBe = document.getElementById('s1PanelToBe');
+
+      function renderSlide1Mode(mode) {
+        s1ModeBtns.forEach((b) => {
+          const active = b.dataset.s1mode === mode;
+          b.classList.toggle('active', active);
+          b.classList.toggle('red', active && mode === 'tobe');
+          b.setAttribute('aria-selected', String(active));
+        });
+
+        if (mode === 'asis') {
+          actorPartner.className = 'flow-actor';
+          actorRep.className = 'flow-actor overload-rep';
+          actorRepDesc.textContent = '반복 메일·전화 핑퐁 과부하';
+          flowZoneLeft.innerHTML = [
+            '스펙·208V',
+            '경쟁사 대조',
+            '부자재 확인',
+            'Submittal 취합',
+            '단종(EOL) 대체'
+          ].map((t) => `<span class="flow-chip pain">${t}</span>`).join('');
+          s1PanelAsIs.className = 'plate s1-panel focused-danger';
+          s1PanelToBe.className = 'plate s1-panel dimmed';
+        } else {
+          actorPartner.className = 'flow-actor highlight-portal';
+          actorRep.className = 'flow-actor highlight-rep';
+          actorRepDesc.textContent = '고부가가치 협상 · SPA 집중';
+          flowZoneLeft.innerHTML =
+            '<span class="flow-chip self">포털 24/7 완결: 비교·BOM·부자재·Submittal·EOL</span>' +
+            '<span class="flow-chip crm">Opportunity · SPA/Price Lock</span>' +
+            '<span class="flow-chip crm">Task · TECH/COI</span>';
+          s1PanelAsIs.className = 'plate s1-panel dimmed';
+          s1PanelToBe.className = 'plate s1-panel focused-red';
+        }
+      }
+
+      s1ModeBtns.forEach((b) => b.addEventListener('click', () => renderSlide1Mode(b.dataset.s1mode)));
+      renderSlide1Mode('tobe');
+
+      const LAYER_DETAILS = {
+        A: '<span><strong>[Layer A 소유권 원칙]</strong> 클라이언트는 계약 단가·면세 여부를 전송하지 않으며, 서버가 실측 DB(skulytics.db)와 파트너 프로필로 100% 재그라운딩합니다.</span><span class="mono">Self-Service · Zero-Hallucination</span>',
+        B: '<span><strong>[Layer B Salesforce 확정 원장]</strong> Custom Object 0건으로 표준 Account · Opportunity · [UC7-*] Task만 사용해 유지보수 부채를 원천 차단합니다.</span><span class="mono">Standard Sales Cloud Objects Only</span>',
+        C: '<span><strong>[Layer C 향후 확장 슬롯]</strong> 현 단계에서 ERP·WMS를 건드리지 않고, 추후 CatalogDomainAdapter · PricingProvider만 교체해 SAP/MDM 실시간 연동으로 전환합니다.</span><span class="mono">Drop-in Enterprise Adapter</span>'
+      };
+      const layerCards = [...document.querySelectorAll('.layer-card')];
+      const s1LayerDetail = document.getElementById('s1LayerDetail');
+      layerCards.forEach((card) => {
+        card.addEventListener('click', () => {
+          layerCards.forEach((c) => {
+            const act = c === card;
+            c.classList.toggle('active', act);
+            c.setAttribute('aria-selected', String(act));
+          });
+          s1LayerDetail.innerHTML = LAYER_DETAILS[card.dataset.layer];
+        });
+      });
+
+      // Slide 2: Paradigm Comparison + 4-Module Inspector + Gov Light
+      const PARADIGM_INSIGHTS = [
+        {
+          tag: '방식 A 한계',
+          html: '<strong>LLM이 매 턴 HTML/JS를 직접 코딩하면</strong> 토큰 비용·지연이 급증하고, 임의 스크립트 실행으로 Salesforce LWS·CSP 보안 정책에 위배되며 브랜드 UI 일관성이 무너집니다.'
+        },
+        {
+          tag: '방식 B 한계',
+          html: '<strong>정적 UI에 LLM 텍스트/JSON을 직접 바인딩하면</strong> 모델 출력 변동 시 파싱 오류·화면 깨짐이 발생하고, 새 영업 시나리오가 추가될 때마다 화면을 전면 재개발해야 합니다.'
+        },
+        {
+          tag: 'NEW TREND',
+          html: '<strong>정적 버튼 포털이 아닙니다.</strong> 좌측 채팅에서 의도를 파악해 <strong>검증된 17종 컴포넌트 명세(JSON)</strong>만 발행하므로 보안(LWS)·비용을 지키면서도, 신규 영업 씬 추가 시 프론트 재개발 없이 카탈로그 조합만으로 유연하게 확장합니다.'
+        }
+      ];
+
+      const paradigmRows = [...document.querySelectorAll('.paradigm-row')];
+      const paradigmInsightEl = document.getElementById('paradigmInsight');
+      paradigmRows.forEach((row) => {
+        row.addEventListener('click', () => {
+          paradigmRows.forEach((r) => r.classList.remove('selected'));
+          row.classList.add('selected');
+          const d = PARADIGM_INSIGHTS[Number(row.dataset.pidx)];
+          paradigmInsightEl.innerHTML = `<span class="insight-tag">${d.tag}</span><div>${d.html}</div>`;
+        });
+      });
+
+      const MODULES = [
+        {
+          title: 'M1 · 멀티 프레임워크 UI 호스팅 (UIBundle · True Zero-Fork)',
+          badge: '단일 소스 SHA-256 동기화',
+          bullets: [
+            '<strong>React + Lit 네이티브 공존:</strong> Salesforce UIBundle에 React(얇은 래퍼)와 Lit(A2UI 렌더러)를 통합해 Web 샌드박스와 100% 동일 코어를 공유합니다.',
+            '<strong>True Zero-Fork 단일 원천:</strong> <code>prebuild</code> 단계에서 SHA-256 해시 검증과 5-Gate Drift 감사로 이중 개발·유지보수 부채를 원천 제거합니다.',
+            '<strong>0ms Shimmer &amp; Progressive Replay:</strong> Apex REST 환경에서도 버퍼링된 A2UI 청크를 웨이브 단위로 순차 재생해 실시간 스트리밍 체감을 구현합니다.'
+          ]
+        },
+        {
+          title: 'M2 · 2단계 라우팅 & A2UI v1.0 가드레일',
+          badge: '런타임 외부 API 0회',
+          bullets: [
+            '<strong>2단계 도메인 라우팅 게이트:</strong> 매 턴 <code>workspace_context</code>를 반영해 <code>Decision-1</code>이 <code>SPEC_QUOTE</code> · <code>COLLAB_REQUEST</code> · <code>ADVISORY</code>로 먼저 분기합니다.',
+            '<strong>A2UI v1.0 엄격 검증 (17종 + 기본 18종):</strong> <code>STRICT_VALIDATION</code>으로 v0.8 레거시 키와 임의 코드 실행을 차단하고 미보유 브랜드(SKS)는 안전하게 SPA 요청으로 우회합니다.',
+            '<strong>자연어 → 인터랙티브 씬 전환:</strong> 텍스트 답변 나열 대신 비교표·BOM·Submittal 보드로 즉시 전환해 버튼 조작으로 업무를 완결합니다.'
+          ]
+        },
+        {
+          title: 'M3 · 결정론적 카탈로그 · 가격 · 규제 엔진',
+          badge: 'Zero-Hallucination',
+          bullets: [
+            '<strong>실측 DB 그라운딩:</strong> LG <strong>444건</strong>(<code>CORE 397</code>·<code>STUDIO 18</code>·<code>SIGNATURE 29</code>·OEM <code>62</code>) 및 타사 <strong>781건</strong> 실데이터 기반으로 가격·치수·간극을 DB 룰이 통제합니다.',
+            '<strong>교체 가능한 어댑터 경계:</strong> <code>CatalogDomainAdapter</code>와 <code>PricingProvider</code> 분리로 향후 LG 자체 MDM/PIM 및 SAP 단가 API로 무중단 교체가 가능합니다.',
+            '<strong>도메인 무결성 통제:</strong> 3분할 가격(코어/프리미엄/OEM), Price Lock 만료 자동 판정, <strong>컷아웃 폭 초과(<code>&lt;= width_in</code>) 금지</strong>, 원가 마스킹을 강제합니다.'
+          ]
+        },
+        {
+          title: 'M4 · Salesforce 네이티브 양방향 루프',
+          badge: 'Custom Object 0건',
+          bullets: [
+            '<strong>표준 오브젝트 100% 활용:</strong> Custom Object 없이 Sales Cloud 표준 <code>Account</code> · <code>Opportunity</code> · <code>[UC7-*] Task</code>만으로 업무를 완결합니다.',
+            '<strong>Callout-before-DML &amp; 멱등성:</strong> <code>Uc7A2uiProxyRest</code>가 중복 방지 Prefix 키로 레코드를 생성하고 <code>Uc7PartnerLinkQueueable</code>로 ID를 역기록합니다.',
+            '<strong>영업사원 표준 화면 그대로 응대:</strong> 영업사원이 Sales Cloud에서 <code>Task.Status</code>·코멘트·금액을 수정하면 포털 <code>↻ Sync</code> 시 즉시 병합 표시됩니다.'
+          ]
+        }
+      ];
+
+      const modTabs = [...document.querySelectorAll('.mod-tab')];
+      const pipeNodes = [...document.querySelectorAll('.pipe-node')];
+      const modTitle = document.getElementById('modTitle');
+      const modBadge = document.getElementById('modBadge');
+      const modBullets = document.getElementById('modBullets');
+
+      function selectModule(idx) {
+        modTabs.forEach((t, i) => {
+          const act = i === idx;
+          t.classList.toggle('active', act);
+          t.setAttribute('aria-selected', String(act));
+        });
+        pipeNodes.forEach((n, i) => n.classList.toggle('active', i === idx));
+        const m = MODULES[idx];
+        modTitle.textContent = m.title;
+        modBadge.textContent = m.badge;
+        modBullets.innerHTML = m.bullets.map((b) => `<li>${b}</li>`).join('');
+      }
+
+      modTabs.forEach((t) => t.addEventListener('click', () => selectModule(Number(t.dataset.mod))));
+      pipeNodes.forEach((n) => n.addEventListener('click', () => selectModule(Number(n.dataset.mod))));
+      selectModule(0);
+
+      const govBar = document.getElementById('govBar');
+      const btnGovLight = document.getElementById('btnGovLight');
+      const btnGovText = document.getElementById('btnGovText');
+      btnGovLight.addEventListener('click', () => {
+        const lit = govBar.classList.toggle('lit');
+        btnGovLight.className = lit ? 'badge navy' : 'badge green';
+        btnGovText.textContent = lit ? 'IT 거버넌스 4대 지표 강조 중' : 'IT 거버넌스 4대 지표 점등';
+      });
+
+      // Slide 3: Personas + 5-Step Flow + Modular Scope
+      const PERSONAS = {
+        builder: {
+          hotSteps: [0, 2, 3],
+          defaultStep: 0,
+          promptPrefix: 'Builder: "120세대 다세대 신축 — Bosch RFP VE 매칭, 208V/BABA 감사 및 Price Lock 요청"'
+        },
+        pm: {
+          hotSteps: [0, 2, 3, 4],
+          defaultStep: 2,
+          promptPrefix: 'PM: "단종 모델 컷아웃 폭 이하 공식 후속 승계 및 도심 현장 COI/리프트게이트 협의"'
+        },
+        dist: {
+          hotSteps: [0, 1, 3, 4],
+          defaultStep: 1,
+          promptPrefix: 'Distributor: "멀티 브랜드 RFP VE 후 LG 매입원가 마스킹 제안서(Bill-To/Ship-To) 발행"'
+        }
+      };
+
+      const STEPS = [
+        {
+          title: 'Step 1 · 자연어 탐색 & 비교',
+          tag: 'A2UI Workspace',
+          prompt: '파트너가 타사 혼합 스펙을 입력하면 치수·규격을 검증한 LG 비교표와 패키지가 즉시 렌더링됩니다.',
+          bullets: [
+            '<strong>경쟁사 VE 크로스워크:</strong> 타사 781건(럭셔리 7종 포함) 대비 LG 동급·우위 모델 즉시 매칭',
+            '<strong>3-Tier 안전 업그레이드:</strong> <code>CORE</code> → <code>STUDIO</code> → <code>SIGNATURE</code> 컷아웃 폭 이하로만 승급',
+            '<strong>인라인 스왑 &amp; 승격:</strong> 공식 패키지·색상 형제 모델 스왑 및 Tier 2 영속 프로젝트 원클릭 승격'
+          ]
+        },
+        {
+          title: 'Step 2 · BOM & 3분할 가견적',
+          tag: 'Projects & BOM',
+          prompt: '클라이언트 가격 조작을 차단하고 서버 실측 DB와 권위적 파트너 프로필로 단가·세금을 산출합니다.',
+          bullets: [
+            '<strong>3분할 견적 소계:</strong> 코어(참고 할인밴드) · 프리미엄/OEM(0% 자동 할인/SPA) · 현장 부자재(<code>$0/TBD</code>)',
+            '<strong>유통사 이중 제안서:</strong> 고객 제출용(Masked) 생성 시 LG 매입원가·할인율 완전 제거 + 마크업 반영',
+            '<strong>권위적 세금 &amp; 배송:</strong> <code>Resale Cert</code> 면세 자동 판정 및 3단계 배송 티어(Drop-Ship~White-Glove)'
+          ]
+        },
+        {
+          title: 'Step 3 · Submittal 2.0 & 물류 감사',
+          tag: 'Submittals & COI',
+          prompt: '발주처 제출 서류와 현장 반입 조건을 실측 데이터로 점검해 준공·착공 지연을 예방합니다.',
+          bullets: [
+            '<strong>3상태 정규화 감사:</strong> <code>Verified</code> · <code>N/A</code>(오탐 방지) · <code>Missing</code> 분리 준비율 산출',
+            '<strong>규제 &amp; BABA 점검:</strong> 208V 전기 용량·ADA·ENERGY STAR·BABA 토글 → 누락 시 <code>[UC7-TECH]</code> 직결',
+            '<strong>실측 물류 &amp; 보증:</strong> 총 중량(lbs)·체적(ft³)·통과 치수 및 보증·2026 리베이트·HTML 바인더 출력'
+          ]
+        },
+        {
+          title: 'Step 4 · 5대 요청 & 리비전 동결',
+          tag: 'Sales Cloud Outbound',
+          prompt: '정제된 요청만 Sales Cloud로 전달해 영업사원의 반복 확인과 CRM 오염을 동시에 차단합니다.',
+          bullets: [
+            '<strong>5대 구조화 요청:</strong> <code>[UC7-SPA]</code> 특별단가 · <code>[UC7-EOL]</code> 단종 · <code>[UC7-TECH]</code> 기술 · <code>[UC7-COI]</code> 반입 · <code>[UC7-DISP]</code>',
+            '<strong>불변 리비전 동결:</strong> 제출 순간 BOM·가격 스냅샷 동결(<code>Rev N</code>), 이후 수정 시 <code>Rev N+1</code>로 분기 보존',
+            '<strong>Sales Cloud 즉시 생성:</strong> 중복 방지 Prefix 키로 표준 <code>Opportunity</code> 및 <code>Task</code> 자동 생성'
+          ]
+        },
+        {
+          title: 'Step 5 · Sales Cloud 양방향 회신',
+          tag: 'Human-in-the-Loop',
+          prompt: '영업사원은 익숙한 Sales Cloud에서 일하고, 파트너는 포털에서 확정 단가를 즉시 확인합니다.',
+          bullets: [
+            '<strong>표준 화면 그대로 응대:</strong> 영업사원이 Sales Cloud <code>Task</code>(상태·코멘트) 및 <code>Opportunity</code> 직접 업데이트',
+            '<strong>실시간 Read-Only 병합:</strong> 포털 <code>↻ Sync</code> 시 확정 단가·코멘트·Salesforce Lightning 링크 즉시 반영',
+            '<strong>Price Lock 상태 머신:</strong> <code>Reference Budget</code> → <code>BSR Confirmed (Price Locked)</code> 전/후 Diff 비교'
+          ]
+        }
+      ];
+
+      let activePersona = 'builder';
+      let activeStep = 0;
+
+      const personaBtns = [...document.querySelectorAll('.persona-btn')];
+      const stepBoxes = [...document.querySelectorAll('.step-box')];
+      const stepDetailTitle = document.getElementById('stepDetailTitle');
+      const stepDetailTag = document.getElementById('stepDetailTag');
+      const stepDetailPrompt = document.getElementById('stepDetailPrompt');
+      const stepDetailList = document.getElementById('stepDetailList');
+
+      function renderStepDetail() {
+        const st = STEPS[activeStep];
+        const p = PERSONAS[activePersona];
+        stepBoxes.forEach((box, i) => {
+          box.classList.toggle('active', i === activeStep);
+          box.classList.toggle('persona-hot', i !== activeStep && p.hotSteps.includes(i));
+        });
+        stepDetailTitle.textContent = st.title;
+        stepDetailTag.textContent = st.tag;
+        stepDetailPrompt.textContent = `${p.promptPrefix} — ${st.prompt}`;
+        stepDetailList.innerHTML = st.bullets.map((b) => `<li>${b}</li>`).join('');
+      }
+
+      personaBtns.forEach((btn) => {
+        btn.addEventListener('click', () => {
+          activePersona = btn.dataset.persona;
+          personaBtns.forEach((b) => {
+            const act = b === btn;
+            b.classList.toggle('active', act);
+            b.setAttribute('aria-selected', String(act));
+          });
+          activeStep = PERSONAS[activePersona].defaultStep;
+          renderStepDetail();
+        });
+      });
+
+      stepBoxes.forEach((box) => {
+        box.addEventListener('click', () => {
+          activeStep = Number(box.dataset.step);
+          renderStepDetail();
+        });
+      });
+      renderStepDetail();
+
+      // Slide 3 Bottom Right: Scale-Up & Slim-Down
+      const SCALE_CONFIG = {
+        slim: {
+          foot: '<span><strong>Phase 1 다이어트:</strong> 우선순위 페르소나 · SPA/TECH 중심으로 최소 범위 즉시 오픈</span><span class="badge navy">빠른 초기 가동</span>',
+          items: [
+            { title: '핵심 페르소나 선별', desc: 'Builder 등 우선 고객군 집중 오픈으로 초기 운영 부담 최소화', on: true },
+            { title: 'SPA · TECH 우선', desc: '단가 보호·기술 확인 2종 우선 활성화 후 단계적 추가', on: true },
+            { title: 'ERP / SAP 직접 연동', desc: 'Phase 1 제외 (Sales Cloud 원장 + Drop-in 슬롯 유지)', on: false }
+          ]
+        },
+        full: {
+          foot: '<span><strong>Full Enterprise:</strong> 코드 폐기 없이 Layer C 어댑터 교체로 전사 확장</span><span class="badge green">전면 통합 운영</span>',
+          items: [
+            { title: '전 페르소나 포털', desc: '빌더·자산관리·유통사 통합 Experience Cloud 전환', on: true },
+            { title: '자체 MDM · PIM', desc: 'CatalogDomainAdapter 경계만 교체해 사내 마스터 직결', on: true },
+            { title: 'SAP ERP · WMS', desc: '실시간 재고·계약 단가·여신·전자서명 Drop-in 확장', on: true }
+          ]
+        }
+      };
+
+      const scaleItemsEl = document.getElementById('scaleItems');
+      const scaleFootEl = document.getElementById('scaleFoot');
+      const scopeBtns = [...document.querySelectorAll('[data-scope]')];
+
+      function renderScope(mode) {
+        scopeBtns.forEach((b) => {
+          const active = b.dataset.scope === mode;
+          b.classList.toggle('active', active);
+          b.classList.toggle('navy', active && mode === 'slim');
+          b.classList.toggle('red', active && mode === 'full');
+          b.setAttribute('aria-selected', String(active));
+        });
+        const cfg = SCALE_CONFIG[mode];
+        scaleItemsEl.innerHTML = cfg.items.map((item) => `
+          <div class="scale-chip ${item.on ? 'on' : 'off'}">
+            <div class="scale-chip-top">
+              <h5>${item.title}</h5>
+              <span class="badge ${item.on ? 'green' : 'slate'}" style="padding: 1px 6px; font-size: 11px;">${item.on ? 'ON' : '슬롯'}</span>
+            </div>
+            <p>${item.desc}</p>
+          </div>
+        `).join('');
+        scaleFootEl.innerHTML = cfg.foot;
+      }
+
+      scopeBtns.forEach((b) => b.addEventListener('click', () => renderScope(b.dataset.scope)));
+      renderScope('slim');
+
+      goToSlide(parseSlideFromHash(), { historyMode: 'replace' });
+    })();
+  </script>
+</body>
+</html>

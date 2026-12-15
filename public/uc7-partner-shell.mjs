@@ -124,6 +124,11 @@ export function createUc7PartnerShell({
   onStatus = () => {},
   onAskCopilot = () => {},
   getTier1PromoteIntent = () => null,
+  initialNav = null,
+  onNavigate = () => {},
+  getHistoryState = () => ({ canBack: false, canForward: false, backLabel: '', forwardLabel: '' }),
+  onHistoryBack = () => {},
+  onHistoryForward = () => {},
 } = {}) {
   const normalizedHostMode = hostMode === 'salesforce' ? 'salesforce' : 'web';
   const resolvedHeaderEl = headerEl || rootEl?.querySelector?.('[data-uc7-partner-header]') || null;
@@ -297,6 +302,9 @@ export function createUc7PartnerShell({
     const personas = Array.isArray(meData.availablePersonas) ? meData.availablePersonas : [];
     const tier1Intent = typeof getTier1PromoteIntent === 'function' ? getTier1PromoteIntent() : null;
     const taxBadge = acct.resale_cert_verified ? 'Resale Cert · Tax $0' : 'Est. Tax 8.25%';
+    const hist = typeof getHistoryState === 'function'
+      ? (getHistoryState() || { canBack: false, canForward: false, backLabel: '', forwardLabel: '' })
+      : { canBack: false, canForward: false, backLabel: '', forwardLabel: '' };
 
     resolvedHeaderEl.innerHTML = `
       <div class="uc7-ph-row1">
@@ -320,15 +328,21 @@ export function createUc7PartnerShell({
         </div>
       </div>
       <div class="uc7-ph-row2">
-        <nav class="uc7-ph-tabs" role="tablist" aria-label="Partner Portal Sections">
-          ${PARTNER_TABS.map((t) => `
-            <button type="button" role="tab" aria-selected="${activeTab === t.id ? 'true' : 'false'}"
-              class="uc7-ph-tab ${activeTab === t.id ? 'is-active' : ''}" data-uc7-tab-btn="${t.id}">
-              ${escapeHtml(t.label)}
-              ${t.id === 'bsr_requests' ? `<span class="uc7-ph-count">${Number(meData.counts?.openRequests || 0)}</span>` : ''}
-            </button>
-          `).join('')}
-        </nav>
+        <div class="uc7-ph-row2-left">
+          <div class="uc7-ph-nav-group" role="group" aria-label="Workspace History">
+            <button type="button" class="uc7-ph-nav-btn" data-uc7-ph="hist_back" ${hist.canBack ? '' : 'disabled'} title="${escapeHtml(hist.backLabel ? `Back to ${hist.backLabel}` : 'No previous view')}" aria-label="Back">←</button>
+            <button type="button" class="uc7-ph-nav-btn" data-uc7-ph="hist_fwd" ${hist.canForward ? '' : 'disabled'} title="${escapeHtml(hist.forwardLabel ? `Forward to ${hist.forwardLabel}` : 'No next view')}" aria-label="Forward">→</button>
+          </div>
+          <nav class="uc7-ph-tabs" role="tablist" aria-label="Partner Portal Sections">
+            ${PARTNER_TABS.map((t) => `
+              <button type="button" role="tab" aria-selected="${activeTab === t.id ? 'true' : 'false'}"
+                class="uc7-ph-tab ${activeTab === t.id ? 'is-active' : ''}" data-uc7-tab-btn="${t.id}">
+                ${escapeHtml(t.label)}
+                ${t.id === 'bsr_requests' ? `<span class="uc7-ph-count">${Number(meData.counts?.openRequests || 0)}</span>` : ''}
+              </button>
+            `).join('')}
+          </nav>
+        </div>
         <div class="uc7-ph-right-meta">
           ${activeProject ? `<span class="uc7-ph-proj-pill" title="${escapeHtml(activeProject.project_name)}">${escapeHtml(activeProject.project_id)} · ${escapeHtml(formatProjectStatus(activeProject.effective_status || activeProject.status))}</span>` : ''}
           <button type="button" class="uc7-ph-btn" data-uc7-ph="refresh" title="Refresh partner workspace">↻ Sync</button>
@@ -336,10 +350,19 @@ export function createUc7PartnerShell({
       </div>
     `;
 
+    resolvedHeaderEl.querySelector('[data-uc7-ph="hist_back"]')?.addEventListener('click', () => {
+      onHistoryBack();
+    }, sigOpts);
+
+    resolvedHeaderEl.querySelector('[data-uc7-ph="hist_fwd"]')?.addEventListener('click', () => {
+      onHistoryForward();
+    }, sigOpts);
+
     resolvedHeaderEl.querySelector('[data-uc7-ph="persona"]')?.addEventListener('change', async (e) => {
       demoPersonaKey = e.target.value || '';
       activeProject = null;
       await withLoading('Switching partner persona...', () => loadAll({ preserveProjectId: false }));
+      emitNav({ replace: false });
       onStatus(`Switched partner persona to ${meData?.partnerAccount?.company_name || demoPersonaKey}.`);
     }, sigOpts);
 
@@ -376,10 +399,32 @@ export function createUc7PartnerShell({
     });
   }
 
-  async function switchTab(tabId) {
+  function getNavSnapshot() {
+    const tabMeta = PARTNER_TABS.find((t) => t.id === activeTab);
+    const projLabel = activeTab === 'projects_bom' || activeTab === 'submittals'
+      ? (activeProject?.project_id ? ` · ${activeProject.project_id}` : '')
+      : '';
+    return {
+      tab: activeTab,
+      projectId: activeProject?.project_id || '',
+      personaKey: demoPersonaKey || meData?.partnerAccount?.demo_persona_key || '',
+      label: `${tabMeta?.label || activeTab}${projLabel}`,
+    };
+  }
+
+  function emitNav({ replace = false } = {}) {
+    if (destroyed || !active) return;
+    onNavigate(getNavSnapshot(), { replace });
+    renderHeader();
+  }
+
+  async function switchTab(tabId, { fromHistory = false } = {}) {
     if (destroyed || !PARTNER_TABS.some((t) => t.id === tabId)) return;
     if (tabId !== 'a2ui_canvas') lastViewBeforeA2ui = tabId;
     activeTab = tabId;
+    if (!fromHistory) {
+      onNavigate(getNavSnapshot(), { replace: false });
+    }
     renderHeader();
     if (tabId === 'a2ui_canvas') {
       showStaticPane(false);
@@ -1261,13 +1306,27 @@ export function createUc7PartnerShell({
   async function activate() {
     if (!apiClient || active || destroyed) return;
     active = true;
+    if (initialNav && typeof initialNav === 'object') {
+      if (initialNav.personaKey) demoPersonaKey = String(initialNav.personaKey);
+      if (initialNav.tab && PARTNER_TABS.some((t) => t.id === initialNav.tab)) {
+        activeTab = initialNav.tab;
+      }
+    }
     if (activeTab !== 'a2ui_canvas') {
       showStaticPane(true);
     }
     try {
       await withLoading('Loading Partner Portal...', async () => {
-        await loadAll({ preserveProjectId: false });
+        if (initialNav?.projectId) {
+          activeProject = { project_id: String(initialNav.projectId) };
+          await loadAll({ preserveProjectId: true });
+        } else {
+          await loadAll({ preserveProjectId: false });
+        }
       });
+      if (active && !destroyed) {
+        emitNav({ replace: true });
+      }
     } catch (err) {
       if (!meData) {
         active = false;
@@ -1275,6 +1334,23 @@ export function createUc7PartnerShell({
       }
       throw err;
     }
+  }
+
+  async function restoreNavigationState({ tab = 'my_desk', projectId = '', personaKey = '' } = {}) {
+    if (!active || destroyed || !apiClient) return;
+    const nextPersona = String(personaKey || '');
+    const currentPersona = String(demoPersonaKey || meData?.partnerAccount?.demo_persona_key || '');
+    if (nextPersona && nextPersona !== currentPersona) {
+      demoPersonaKey = nextPersona;
+      activeProject = projectId ? { project_id: String(projectId) } : null;
+      await withLoading('Restoring partner view...', () => loadAll({ preserveProjectId: Boolean(projectId) }));
+    } else if (projectId && projectId !== activeProject?.project_id) {
+      try {
+        activeProject = await apiClient.getProject(projectId);
+        activeSubmittalAudit = null;
+      } catch (_) {}
+    }
+    await switchTab(tab, { fromHistory: true });
   }
 
   function deactivate() {
@@ -1319,6 +1395,9 @@ export function createUc7PartnerShell({
     deactivate,
     destroy,
     switchTab,
+    restoreNavigationState,
+    renderHeader,
+    getNavSnapshot,
     openRequestComposer: async ({ requestType = 'SPA', summary = '' } = {}) => {
       preselectRequestType = String(requestType || 'SPA').toUpperCase();
       preselectRequestSummary = String(summary || '');

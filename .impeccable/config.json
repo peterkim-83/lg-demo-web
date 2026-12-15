@@ -9,6 +9,12 @@
         "value": "material symbols outlined",
         "createdAt": "2026-12-12T03:42:34.172Z",
         "reason": "Agent: Google icon glyph font required by existing UC6/UC7 contract"
+      },
+      {
+        "rule": "design-system-font",
+        "value": "pretendard variable",
+        "createdAt": "2026-12-15T02:27:33.732Z",
+        "reason": "Korean executive presentation deck uses Pretendard Variable alongside IBM Plex Sans and JetBrains Mono for CJK projector legibility"
       }
     ]
   }
