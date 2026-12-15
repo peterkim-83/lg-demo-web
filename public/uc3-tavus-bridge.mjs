@@ -88,15 +88,18 @@ export async function createTavusBridge({
   let currentSourceNode = null;
   let activeInferenceId = null;
   let sentChunkCount = 0;
+  let lastAudioRouteKey = null;
+  let droppedPcmEpisodeKey = null;
 
   function syncAudioOutput() {
     const activeSlot = slotStates[displayCharacter];
+    const hasAudio = Boolean(activeSlot?.audioTrack);
     const useTavusAudio = (
       !disposed &&
       syncMode === 'locked' &&
       Boolean(currentSourceNode) &&
       activeSlot?.status === 'ready' &&
-      Boolean(activeSlot.audioTrack)
+      hasAudio
     );
     if (audioEl) {
       audioEl.muted = useTavusAudio;
@@ -108,6 +111,23 @@ export async function createTavusBridge({
     }
     if (useTavusAudio && videos?.[displayCharacter]?.srcObject) {
       videos[displayCharacter].play().catch(() => {});
+    }
+    const route = useTavusAudio ? 'avatar' : 'ultravox';
+    const routeKey = `${route}:${displayCharacter}:${activeSlot?.status || 'unavailable'}:${hasAudio}:${Boolean(currentSourceNode)}:${syncMode}:${disposed}`;
+    if (routeKey !== lastAudioRouteKey) {
+      lastAudioRouteKey = routeKey;
+      onTimelineEvent?.('audio_route_changed', {
+        provider: 'tavus',
+        route,
+        displayCharacter,
+        pcmCharacter,
+        syncMode,
+        slotStatus: activeSlot?.status || 'unavailable',
+        hasAudio,
+        hasSourceNode: Boolean(currentSourceNode),
+        ultravoxAudioMuted: Boolean(audioEl?.muted),
+        disposed,
+      });
     }
   }
 
@@ -155,8 +175,21 @@ export async function createTavusBridge({
 
   function sendEchoChunk(int16Array) {
     const slot = slotStates[pcmCharacter];
-    if (!slot?.joined || !slot.call || !slot.conversationId) return;
+    if (!slot?.joined || !slot.call || !slot.conversationId) {
+      const episodeKey = `${pcmCharacter}:${slot?.status || 'unavailable'}:${Boolean(slot?.joined)}`;
+      if (droppedPcmEpisodeKey !== episodeKey) {
+        droppedPcmEpisodeKey = episodeKey;
+        onTimelineEvent?.('pcm_dropped_slot_not_ready', {
+          provider: 'tavus',
+          character: pcmCharacter,
+          slotStatus: slot?.status || 'unavailable',
+          joined: Boolean(slot?.joined),
+        });
+      }
+      return;
+    }
     if (!activeInferenceId) activeInferenceId = newInferenceId();
+    droppedPcmEpisodeKey = null;
     sentChunkCount += 1;
     if (sentChunkCount === 1) {
       onTimelineEvent?.('tavus_utterance_first_chunk', { character: pcmCharacter, inferenceId: activeInferenceId });

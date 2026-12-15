@@ -91,3 +91,31 @@ export function categorizeCallError(error) {
     canRetry: true,
   };
 }
+
+export function formatTimelineLogNdjson(entries) {
+  if (!Array.isArray(entries) || entries.length === 0) return '';
+  return entries.map(entry => JSON.stringify(entry)).join('\n');
+}
+
+export async function copyTimelineLog(
+  entries,
+  { clipboard = globalThis?.navigator?.clipboard, onFallbackDump = null } = {}
+) {
+  const count = Array.isArray(entries) ? entries.length : 0;
+  const text = formatTimelineLogNdjson(entries);
+  if (!text) {
+    return { ok: false, count: 0, mode: 'empty', text: '' };
+  }
+  if (typeof clipboard?.writeText === 'function') {
+    try {
+      await clipboard.writeText(text);
+      return { ok: true, count, mode: 'clipboard', text };
+    } catch {}
+  }
+  if (typeof onFallbackDump === 'function') {
+    onFallbackDump(text);
+  } else {
+    console.info('[uc3-timeline-dump]\n' + text);
+  }
+  return { ok: false, count, mode: 'console', text };
+}

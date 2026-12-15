@@ -79,15 +79,18 @@ export async function createSimliBridge({
   let audioEl = sessionAudioElement || null;
   let currentSourceNode = null;
   let sentChunkCount = 0;
+  let lastAudioRouteKey = null;
+  let droppedPcmEpisodeKey = null;
 
   function syncAudioOutput() {
     const activeSlot = slotStates[displayCharacter];
+    const hasAudio = Boolean(activeSlot?.hasAudio);
     const useAvatarAudio = (
       !disposed &&
       syncMode === 'locked' &&
       Boolean(currentSourceNode) &&
       activeSlot?.status === 'ready' &&
-      Boolean(activeSlot.hasAudio)
+      hasAudio
     );
     if (audioEl) {
       audioEl.muted = useAvatarAudio;
@@ -108,6 +111,23 @@ export async function createSimliBridge({
           avatarAudioEl.play?.().catch?.(() => {});
         }
       }
+    }
+    const route = useAvatarAudio ? 'avatar' : 'ultravox';
+    const routeKey = `${route}:${displayCharacter}:${activeSlot?.status || 'unavailable'}:${hasAudio}:${Boolean(currentSourceNode)}:${syncMode}:${disposed}`;
+    if (routeKey !== lastAudioRouteKey) {
+      lastAudioRouteKey = routeKey;
+      onTimelineEvent?.('audio_route_changed', {
+        provider: 'simli',
+        route,
+        displayCharacter,
+        pcmCharacter,
+        syncMode,
+        slotStatus: activeSlot?.status || 'unavailable',
+        hasAudio,
+        hasSourceNode: Boolean(currentSourceNode),
+        ultravoxAudioMuted: Boolean(audioEl?.muted),
+        disposed,
+      });
     }
   }
 
@@ -134,9 +154,22 @@ export async function createSimliBridge({
 
   function sendPcmChunk(int16Array) {
     const slot = slotStates[pcmCharacter];
-    if (!slot?.joined || !slot.client) return;
+    if (!slot?.joined || !slot.client) {
+      const episodeKey = `${pcmCharacter}:${slot?.status || 'unavailable'}:${Boolean(slot?.joined)}`;
+      if (droppedPcmEpisodeKey !== episodeKey) {
+        droppedPcmEpisodeKey = episodeKey;
+        onTimelineEvent?.('pcm_dropped_slot_not_ready', {
+          provider: 'simli',
+          character: pcmCharacter,
+          slotStatus: slot?.status || 'unavailable',
+          joined: Boolean(slot?.joined),
+        });
+      }
+      return;
+    }
     const bytes = int16ToPcmBytes(int16Array);
     if (bytes.length === 0) return;
+    droppedPcmEpisodeKey = null;
     sentChunkCount += 1;
     if (sentChunkCount === 1) {
       onTimelineEvent?.('simli_utterance_first_chunk', {

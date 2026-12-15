@@ -1,6 +1,7 @@
 import { UltravoxSession, connectUc3Session } from './uc3-session.mjs';
 import { initLeadForm } from './liam-leads.mjs';
 import { initLiamLauncher } from './liam-launcher.mjs';
+import { copyTimelineLog } from './uc3-call-modal-helpers.mjs';
 import { initUc6Studio } from './uc6-browser-admin.mjs';
 import { initUc7A2uiDemo } from './uc7-a2ui-demo.mjs';
 
@@ -637,6 +638,9 @@ Customer: Thank you. Goodbye.`
   const uc3Visualizer = document.getElementById('uc3-visualizer');
   const uc3Script = document.getElementById('uc3-scriptContent');
   const uc3AgentGrid = document.getElementById('uc3-agentGrid');
+  const uc3ForensicBar = document.getElementById('uc3-forensicBar');
+  const uc3ForensicMeta = document.getElementById('uc3-forensicMeta');
+  const uc3HostCopyLogBtn = document.getElementById('uc3-hostCopyLogBtn');
 
   const leadForm = document.getElementById('uc3-leadForm');
   const readLead = initLeadForm(leadForm);
@@ -686,6 +690,38 @@ Customer: Thank you. Goodbye.`
   let isUC3Ending = false;
   let uc3SessionSeq = 0;
   let activeUc3SessionSeq = 0;
+  let hostCopyFeedbackTimer = null;
+
+  function syncUc3ForensicBar() {
+    if (!uc3ForensicBar) return;
+    const log = window.__UC3_HANDOFF_LOG__;
+    const count = Array.isArray(log) ? log.length : 0;
+    const show = currentUc3AgentId === 'liam' && count > 0;
+    uc3ForensicBar.hidden = !show;
+    if (show && uc3ForensicMeta) {
+      uc3ForensicMeta.textContent = `최근 통화 타임라인 로그 (${count}건)`;
+    }
+  }
+
+  uc3HostCopyLogBtn?.addEventListener('click', async () => {
+    const result = await copyTimelineLog(window.__UC3_HANDOFF_LOG__);
+    clearTimeout(hostCopyFeedbackTimer);
+    if (result.mode === 'clipboard') {
+      uc3HostCopyLogBtn.textContent = `복사됨 (${result.count}건)`;
+      uc3HostCopyLogBtn.classList.add('is-copied');
+    } else if (result.mode === 'console') {
+      uc3HostCopyLogBtn.textContent = '콘솔 출력';
+      uc3HostCopyLogBtn.classList.remove('is-copied');
+    } else {
+      uc3HostCopyLogBtn.textContent = '로그 없음';
+      uc3HostCopyLogBtn.classList.remove('is-copied');
+    }
+    hostCopyFeedbackTimer = setTimeout(() => {
+      hostCopyFeedbackTimer = null;
+      uc3HostCopyLogBtn.textContent = '타임라인 로그 복사';
+      uc3HostCopyLogBtn.classList.remove('is-copied');
+    }, 1500);
+  });
 
   const launcher = initLiamLauncher(
     document.getElementById('uc3-liamLogin'),
@@ -695,6 +731,7 @@ Customer: Thank you. Goodbye.`
     {
       modalEl: document.getElementById('uc3-callModal'),
       onCallFinished({ callId, hadError }) {
+        syncUc3ForensicBar();
         if (!callId || hadError || callId === finalizedUc3CallId) return;
         void finalizeUC3Call({
           autoTriggered: true,
@@ -743,6 +780,7 @@ Customer: Thank you. Goodbye.`
     const isLiam = currentUc3AgentId === 'liam';
     document.getElementById('uc3-scriptPanel').hidden = isLiam;
     leadForm.hidden = !isLiam;
+    syncUc3ForensicBar();
     if (isLiam) {
       launcher.prepare().catch(error => { if (currentUc3AgentId === 'liam') uc3StatusText.textContent = error.message; });
       return;
@@ -1014,6 +1052,7 @@ Customer: Thank you. Goodbye.`
       } catch (error) { uc3StatusText.textContent = error.message; }
       finally {
         currentCallId = null;
+        syncUc3ForensicBar();
         if (!isUC3Ending) resetUC3ToIdle();
       }
       return;

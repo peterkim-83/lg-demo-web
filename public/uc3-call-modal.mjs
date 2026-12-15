@@ -15,8 +15,10 @@ import { createCallToneController } from './uc3-call-tones.mjs';
 import {
   buildToolActivityLabel,
   categorizeCallError,
+  copyTimelineLog,
   extractDiscussedModels,
   formatCallDuration,
+  formatTimelineLogNdjson,
 } from './uc3-call-modal-helpers.mjs';
 
 const CHARACTER_META = {
@@ -54,8 +56,10 @@ const SARAH_PREWARM_TTL_MS = 25000;
 export {
   buildToolActivityLabel,
   categorizeCallError,
+  copyTimelineLog,
   extractDiscussedModels,
   formatCallDuration,
+  formatTimelineLogNdjson,
 };
 
 export function createUc3CallModalController(modalEl) {
@@ -140,6 +144,9 @@ export function createUc3CallModalController(modalEl) {
   const closeGuardEl = q('#uc3-close-guard');
   const guardConfirmBtn = q('#uc3-guard-confirm');
   const guardCancelBtn = q('#uc3-guard-cancel');
+  const modalCopyLogBtn = q('#uc3-modal-copy-log');
+  const modalCopyLogLabelEl = q('#uc3-modal-copy-log-label');
+  const modalLogCountEl = q('#uc3-modal-log-count');
   const endBtn = q('#uc3-modal-end');
   const srLiveEl = q('#uc3-sr-live');
 
@@ -353,6 +360,7 @@ export function createUc3CallModalController(modalEl) {
       timelineLog: [],
       seenAgentOrdinals: new Set(),
       loggedFinalAgentOrdinals: new Set(),
+      copyFeedbackTimer: null,
       finish: null,
     };
 
@@ -367,6 +375,10 @@ export function createUc3CallModalController(modalEl) {
         ...detail,
       };
       state.timelineLog.push(entry);
+      console.info('[uc3-timeline]', `+${entry.tMs}ms`, event, detail);
+      if (modalLogCountEl) {
+        modalLogCountEl.textContent = String(state.timelineLog.length);
+      }
     }
 
     function clearSarahPrewarmTimer() {
@@ -680,6 +692,7 @@ export function createUc3CallModalController(modalEl) {
       clearSarahPrewarmTimer();
       clearDisconnectDrainTimer();
       clearTimeout(state.toolActivityTimer);
+      clearTimeout(state.copyFeedbackTimer);
       if (state.callTimerInterval !== null) {
         clearInterval(state.callTimerInterval);
         state.callTimerInterval = null;
@@ -764,6 +777,7 @@ export function createUc3CallModalController(modalEl) {
 
     // Bind interactive controls for this active run (using .onclick to avoid listener stacking across runs)
     audioUnlockBtn.onclick = async () => {
+      logTimeline('audio_unlock_clicked', { audioContextState: state.audioContext?.state || 'none' });
       try { await state.audioContext?.resume(); } catch {}
       for (const media of [videoLiam, videoSarah, audioLiam, audioSarah]) {
         if (media?.srcObject) media.play().catch(() => {});
@@ -795,19 +809,36 @@ export function createUc3CallModalController(modalEl) {
       setPresenterMenuOpen(false);
     };
 
-    popoverCopyLogBtn.onclick = async () => {
-      const text = state.timelineLog.map(entry => JSON.stringify(entry)).join('\n');
-      try {
-        await navigator.clipboard.writeText(text);
-        popoverCopyLogBtn.querySelector('.uc3-popover-meta').textContent = '복사됨';
-        setTimeout(() => {
-          const meta = popoverCopyLogBtn.querySelector('.uc3-popover-meta');
-          if (meta) meta.textContent = 'JSON';
-        }, 1500);
-      } catch {
-        console.info('[uc3-timeline-dump]\n' + text);
+    async function handleCopyTimelineLog() {
+      const result = await copyTimelineLog(state.timelineLog);
+      clearTimeout(state.copyFeedbackTimer);
+      const popoverMeta = popoverCopyLogBtn.querySelector('.uc3-popover-meta');
+      if (result.mode === 'clipboard') {
+        if (modalCopyLogLabelEl) modalCopyLogLabelEl.textContent = '복사됨';
+        modalCopyLogBtn?.classList.add('is-copied');
+        if (popoverMeta) popoverMeta.textContent = '복사됨';
+      } else if (result.mode === 'console') {
+        if (modalCopyLogLabelEl) modalCopyLogLabelEl.textContent = '콘솔 출력';
+        modalCopyLogBtn?.classList.remove('is-copied');
+        if (popoverMeta) popoverMeta.textContent = '콘솔 출력';
+      } else {
+        if (modalCopyLogLabelEl) modalCopyLogLabelEl.textContent = '로그 없음';
+        modalCopyLogBtn?.classList.remove('is-copied');
+        if (popoverMeta) popoverMeta.textContent = '없음';
       }
-    };
+      state.copyFeedbackTimer = setTimeout(() => {
+        state.copyFeedbackTimer = null;
+        if (modalCopyLogLabelEl) modalCopyLogLabelEl.textContent = '로그 복사';
+        modalCopyLogBtn?.classList.remove('is-copied');
+        const meta = popoverCopyLogBtn.querySelector('.uc3-popover-meta');
+        if (meta) meta.textContent = 'JSON';
+      }, 1500);
+    }
+
+    popoverCopyLogBtn.onclick = handleCopyTimelineLog;
+    if (modalCopyLogBtn) {
+      modalCopyLogBtn.onclick = handleCopyTimelineLog;
+    }
 
     const requestCloseOrGuard = () => {
       if (!state.ended) {
@@ -871,6 +902,14 @@ export function createUc3CallModalController(modalEl) {
     muteBtn.setAttribute('aria-pressed', 'false');
     muteLabelEl.textContent = '음소거';
     micStatusEl.textContent = '마이크 권한 확인 중...';
+    if (modalLogCountEl) modalLogCountEl.textContent = '0';
+    if (modalCopyLogLabelEl) modalCopyLogLabelEl.textContent = '로그 복사';
+    if (modalCopyLogBtn) {
+      modalCopyLogBtn.classList.remove('is-copied');
+      modalCopyLogBtn.disabled = false;
+    }
+    const popoverCopyMeta = popoverCopyLogBtn.querySelector('.uc3-popover-meta');
+    if (popoverCopyMeta) popoverCopyMeta.textContent = 'JSON';
     endBtn.textContent = '통화 종료';
     endBtn.classList.remove('is-neutral');
     endBtn.disabled = false;
@@ -921,7 +960,17 @@ export function createUc3CallModalController(modalEl) {
             drainMs = 120;
           }
         }
-        logTimeline('character_switched', { nextCharacter, reason, graceful: isGraceful, drainMs });
+        logTimeline('character_switched', {
+          nextCharacter,
+          reason,
+          graceful: isGraceful,
+          drainMs,
+          syncMode: state.syncMode,
+          ultravoxStatus: state.lastStatus,
+          liamSlot: state.latestBridgeState.slots.liam,
+          sarahSlot: state.latestBridgeState.slots.sarah,
+          sarahHasAudio: Boolean(state.latestBridgeState.hasAudio?.sarah),
+        });
         state.avatarBridge?.setActiveCharacter(nextCharacter, { graceful: isGraceful, drainMs });
         updateRoster(nextCharacter, { prewarming: false, handoffCompleted: nextCharacter === 'sarah' });
         if (nextCharacter === 'sarah') {
@@ -945,7 +994,10 @@ export function createUc3CallModalController(modalEl) {
       if (!state.audioContext) {
         state.audioContext = new AudioContext();
       }
-      state.audioContext.addEventListener('statechange', updateAudioUnlockBanner);
+      state.audioContext.addEventListener('statechange', () => {
+        logTimeline('audio_context_state_change', { state: state.audioContext?.state || 'none' });
+        updateAudioUnlockBanner();
+      });
       state.audioContext.resume().catch(() => {});
       updateAudioUnlockBanner();
 
@@ -960,6 +1012,12 @@ export function createUc3CallModalController(modalEl) {
       if (state.ended) return;
 
       state.callId = callPayload.callId;
+      logTimeline('call_created', {
+        callId: callPayload.callId,
+        avatarProvider: provider,
+        hasAvatarPayload: Boolean(callPayload.simli || callPayload.talkingAvatar || callPayload.tavus),
+        avatarError: callPayload.talkingAvatarError || callPayload.simliError || callPayload.tavusError || null,
+      });
       onCallCreated?.(callPayload.callId);
       renderConnectSteps(3);
 
@@ -995,6 +1053,11 @@ export function createUc3CallModalController(modalEl) {
           (msg?.type === 'playback_clear_buffer' || msg?.type === 'user_started_speaking') &&
           state.lastStatus === 'speaking'
         ) {
+          logTimeline('avatar_interrupt_sent', {
+            triggerType: msg.type,
+            activeCharacter: state.characterController.activeCharacter,
+            displayCharacter: state.latestBridgeState.activeCharacter,
+          });
           state.avatarBridge?.interrupt();
         }
       });
@@ -1075,6 +1138,12 @@ export function createUc3CallModalController(modalEl) {
             return;
           }
           state.avatarBridge = bridge;
+          logTimeline('avatar_bridge_attached', {
+            provider,
+            activeCharacter: state.characterController.activeCharacter,
+            hasPendingSarah: Boolean(state.pendingSarahSession),
+            hasSourceNode: Boolean(state.session?.agentSourceNode),
+          });
           state.avatarBridge.attachSessionAudioElement(state.session.audioElement);
           state.avatarBridge.setSyncMode(state.syncMode);
           state.avatarBridge.setActiveCharacter(state.characterController.activeCharacter);
@@ -1106,6 +1175,10 @@ export function createUc3CallModalController(modalEl) {
 
         const handleBridgeInitError = (providerName, err) => {
           console.warn(`[uc3-${providerName}] bridge initialization failed:`, err);
+          logTimeline('avatar_bridge_init_error', {
+            provider: providerName,
+            error: err?.message || String(err || ''),
+          });
           if (state.session?.audioElement) state.session.audioElement.muted = false;
           videoLiam.muted = true;
           videoSarah.muted = true;

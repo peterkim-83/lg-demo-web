@@ -169,6 +169,10 @@
                 <span class="ml-2 text-primary">통화 중...</span>
               </div>
             </div>
+            <div class="uc3-forensic-bar" id="uc3-forensicBar" hidden>
+              <span class="uc3-forensic-meta" id="uc3-forensicMeta">최근 통화 타임라인 로그</span>
+              <button type="button" class="uc3-forensic-copy-btn" id="uc3-hostCopyLogBtn">타임라인 로그 복사</button>
+            </div>
 
             <div class="loading-area mt-4" id="uc3-loading" style="display: none;">
               <div class="hourglass">⏳</div>
@@ -463,7 +467,17 @@
               <button type="button" class="uc3-guard-btn" id="uc3-guard-cancel">계속</button>
             </div>
 
-            <button type="button" class="uc3-footer-btn uc3-btn-end" id="uc3-modal-end">통화 종료</button>
+            <div class="uc3-footer-right">
+              <button type="button" class="uc3-footer-btn uc3-btn-copy-log" id="uc3-modal-copy-log" title="타임스탬프 기반 핸드오프·오디오 상세 타임라인 로그 복사 (NDJSON)">
+                <svg width="15" height="15" viewBox="0 0 24 24" fill="none" stroke="currentColor" stroke-width="1.75" stroke-linecap="round" stroke-linejoin="round" aria-hidden="true">
+                  <rect x="9" y="9" width="13" height="13" rx="2" ry="2"/>
+                  <path d="M5 15H4a2 2 0 0 1-2-2V4a2 2 0 0 1 2-2h9a2 2 0 0 1 2 2v1"/>
+                </svg>
+                <span id="uc3-modal-copy-log-label">로그 복사</span>
+                <span class="uc3-log-count-pill uc3-mono" id="uc3-modal-log-count">0</span>
+              </button>
+              <button type="button" class="uc3-footer-btn uc3-btn-end" id="uc3-modal-end">통화 종료</button>
+            </div>
           </footer>
           <div class="sr-only" id="uc3-sr-live" aria-live="polite" aria-atomic="true"></div>
         </dialog>

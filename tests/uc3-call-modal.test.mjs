@@ -4,8 +4,10 @@ import { readFile } from 'node:fs/promises';
 import {
   buildToolActivityLabel,
   categorizeCallError,
+  copyTimelineLog,
   extractDiscussedModels,
   formatCallDuration,
+  formatTimelineLogNdjson,
 } from '../public/uc3-call-modal-helpers.mjs';
 
 test('formatCallDuration formats seconds into MM:SS with zero clamping', () => {
@@ -83,7 +85,14 @@ test('static contracts: UC3 Executive Broadcast Modal markup, CSS craft rules, a
   // No debug controls inside the avatar stage itself
   const stageMatch = modalBlockMatch[0].match(/<section class="uc3-stage"[\s\S]*?<\/section>/);
   assert.ok(stageMatch);
-  assert.doesNotMatch(stageMatch[0], /uc3-popover-sync-btn|uc3-popover-copy-btn/);
+  assert.doesNotMatch(stageMatch[0], /uc3-popover-sync-btn|uc3-popover-copy-btn|uc3-modal-copy-log/);
+
+  // Always-visible forensic copy button in modal footer and post-call host panel
+  const footerMatch = modalBlockMatch[0].match(/<footer class="uc3-modal-footer"[\s\S]*?<\/footer>/);
+  assert.ok(footerMatch, 'modal footer must exist');
+  assert.match(footerMatch[0], /id="uc3-modal-copy-log"/);
+  assert.match(footerMatch[0], /id="uc3-modal-log-count"/);
+  assert.match(indexHtml, /id="uc3-hostCopyLogBtn"/);
 
   // Design system tokens & focus rules in modal CSS
   assert.match(modalCss, /IBM Plex Sans/);
@@ -98,4 +107,58 @@ test('static contracts: UC3 Executive Broadcast Modal markup, CSS craft rules, a
   assert.match(modalSrc, /disconnect_drain_start/);
   assert.match(modalSrc, /graceful/);
   assert.match(modalSrc, /showModal\(\)/);
+  assert.match(modalSrc, /\[uc3-timeline\]/);
+  assert.match(modalSrc, /#uc3-modal-copy-log/);
+  assert.match(modalSrc, /call_created/);
+  assert.match(modalSrc, /avatar_bridge_attached/);
+  assert.match(modalSrc, /avatar_interrupt_sent/);
+});
+
+test('formatTimelineLogNdjson formats timeline entries as NDJSON lines', () => {
+  assert.equal(formatTimelineLogNdjson([]), '');
+  assert.equal(formatTimelineLogNdjson(null), '');
+  const entries = [
+    { tMs: 0, iso: '2026-12-15T00:00:00.000Z', event: 'call_join' },
+    { tMs: 420, iso: '2026-12-15T00:00:00.420Z', event: 'character_switched', nextCharacter: 'sarah' },
+  ];
+  const ndjson = formatTimelineLogNdjson(entries);
+  const lines = ndjson.split('\n');
+  assert.equal(lines.length, 2);
+  assert.deepEqual(JSON.parse(lines[0]), entries[0]);
+  assert.deepEqual(JSON.parse(lines[1]), entries[1]);
+});
+
+test('copyTimelineLog handles empty, clipboard success, and fallback console dump', async () => {
+  const emptyRes = await copyTimelineLog([]);
+  assert.deepEqual(emptyRes, { ok: false, count: 0, mode: 'empty', text: '' });
+
+  const entries = [{ tMs: 12, event: 'call_join' }];
+  let copiedText = '';
+  const okRes = await copyTimelineLog(entries, {
+    clipboard: {
+      async writeText(text) {
+        copiedText = text;
+      },
+    },
+  });
+  assert.equal(okRes.ok, true);
+  assert.equal(okRes.mode, 'clipboard');
+  assert.equal(okRes.count, 1);
+  assert.equal(copiedText, JSON.stringify(entries[0]));
+
+  let dumpedText = '';
+  const fallbackRes = await copyTimelineLog(entries, {
+    clipboard: {
+      async writeText() {
+        throw new Error('NotAllowedError');
+      },
+    },
+    onFallbackDump(text) {
+      dumpedText = text;
+    },
+  });
+  assert.equal(fallbackRes.ok, false);
+  assert.equal(fallbackRes.mode, 'console');
+  assert.equal(fallbackRes.count, 1);
+  assert.equal(dumpedText, JSON.stringify(entries[0]));
 });

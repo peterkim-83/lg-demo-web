@@ -80,15 +80,18 @@ export async function createTalkingAvatarBridge({
   let audioEl = sessionAudioElement || null;
   let currentSourceNode = null;
   let sentChunkCount = 0;
+  let lastAudioRouteKey = null;
+  let droppedPcmEpisodeKey = null;
 
   function syncAudioOutput() {
     const activeSlot = slotStates[displayCharacter];
+    const hasAudio = Boolean(activeSlot?.audioTrack);
     const useAvatarAudio = (
       !disposed &&
       syncMode === 'locked' &&
       Boolean(currentSourceNode) &&
       activeSlot?.status === 'ready' &&
-      Boolean(activeSlot.audioTrack)
+      hasAudio
     );
     if (audioEl) {
       audioEl.muted = useAvatarAudio;
@@ -100,6 +103,23 @@ export async function createTalkingAvatarBridge({
       if (useAvatarAudio && character === displayCharacter && videoEl.srcObject) {
         videoEl.play?.().catch?.(() => {});
       }
+    }
+    const route = useAvatarAudio ? 'avatar' : 'ultravox';
+    const routeKey = `${route}:${displayCharacter}:${activeSlot?.status || 'unavailable'}:${hasAudio}:${Boolean(currentSourceNode)}:${syncMode}:${disposed}`;
+    if (routeKey !== lastAudioRouteKey) {
+      lastAudioRouteKey = routeKey;
+      onTimelineEvent?.('audio_route_changed', {
+        provider: 'talking-avatar',
+        route,
+        displayCharacter,
+        pcmCharacter,
+        syncMode,
+        slotStatus: activeSlot?.status || 'unavailable',
+        hasAudio,
+        hasSourceNode: Boolean(currentSourceNode),
+        ultravoxAudioMuted: Boolean(audioEl?.muted),
+        disposed,
+      });
     }
   }
 
@@ -140,9 +160,22 @@ export async function createTalkingAvatarBridge({
 
   function sendPcmChunk(int16Array) {
     const slot = slotStates[pcmCharacter];
-    if (!slot?.joined || !slot.ws || slot.ws.readyState !== 1) return;
+    if (!slot?.joined || !slot.ws || slot.ws.readyState !== 1) {
+      const episodeKey = `${pcmCharacter}:${slot?.status || 'unavailable'}:${Boolean(slot?.joined)}`;
+      if (droppedPcmEpisodeKey !== episodeKey) {
+        droppedPcmEpisodeKey = episodeKey;
+        onTimelineEvent?.('pcm_dropped_slot_not_ready', {
+          provider: 'talking-avatar',
+          character: pcmCharacter,
+          slotStatus: slot?.status || 'unavailable',
+          joined: Boolean(slot?.joined),
+        });
+      }
+      return;
+    }
     const frame = encodeTalkingAvatarAudioFrame(int16Array, slot.sampleRate, 0);
     if (frame.length === 0) return;
+    droppedPcmEpisodeKey = null;
     sentChunkCount += 1;
     if (sentChunkCount === 1) {
       onTimelineEvent?.('talking_avatar_utterance_first_chunk', {
