@@ -6,6 +6,7 @@ import {
   UC7_B2B_CATALOG_ID,
   UC7_CATEGORIES,
   UC7_COMPETITOR_REFS,
+  UC7_COPILOT_UI_CONFIG,
   UC7_NA_LG_CATALOG,
   UC7_PRESET_PROMPTS,
   UC7_SURFACE_ID,
@@ -1472,4 +1473,18 @@ test('UC7 navigation history supports Back/Forward, branch truncation, deduplica
 
   browserHist.destroy();
   assert.equal(listeners.size, 0);
+});
+
+test('UC7_COPILOT_UI_CONFIG.promptGroups yields strictly sequential 1..14 preset labels with no duplicates or gaps', () => {
+  const orderedIndices = UC7_COPILOT_UI_CONFIG.promptGroups.flatMap((g) => g.indices);
+  assert.equal(orderedIndices.length, UC7_PRESET_PROMPTS.length);
+  assert.equal(new Set(orderedIndices).size, UC7_PRESET_PROMPTS.length);
+
+  orderedIndices.forEach((idx, pos) => {
+    const preset = UC7_PRESET_PROMPTS[idx];
+    assert.ok(preset, `Missing preset at index ${idx}`);
+    const match = String(preset.label || '').match(/^(\d+)\.\s+(.+)$/);
+    assert.ok(match, `Preset label "${preset.label}" must start with "<num>. "`);
+    assert.equal(Number(match[1]), pos + 1, `Expected sequence #${pos + 1} for id="${preset.id}", got "${preset.label}"`);
+  });
 });

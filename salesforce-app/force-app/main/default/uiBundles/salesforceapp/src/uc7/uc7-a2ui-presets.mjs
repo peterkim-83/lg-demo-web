@@ -1200,12 +1200,12 @@ export const UC7_PRESET_PROMPTS = Object.freeze([
   },
   {
     id: 'inspect',
-    label: '6. Gallery & 2026 Rebate Inspector',
+    label: '11. Gallery & 2026 Rebate Inspector',
     prompt: 'Inspect LRMDS3006D gallery photos, finish variants, clearances, and kitchen packages'
   },
   {
     id: 'competitor_bosch',
-    label: '7. Brand Crosswalk (Bosch)',
+    label: '6. Brand Crosswalk (Bosch)',
     prompt: 'Find equivalent or upgrade LG models for our Bosch dishwashers'
   },
   {
@@ -1215,27 +1215,27 @@ export const UC7_PRESET_PROMPTS = Object.freeze([
   },
   {
     id: 'compare',
-    label: '9. 3-Model Spec Comparison',
+    label: '12. 3-Model Spec Comparison',
     prompt: 'Compare LRSXC2306S, CBIH3013BE, and LDNTH862S side by side'
   },
   {
     id: 'booking',
-    label: '10. Schedule Consultation',
+    label: '13. Schedule Consultation',
     prompt: 'Schedule an on-site B2B engineering consultation for LRSXC2306S'
   },
   {
     id: 'unit_mix_bom',
-    label: '11. 90-Unit Multi-Family Suite BOM',
+    label: '9. 90-Unit Multi-Family Suite BOM',
     prompt: 'Build a full appliance suite BOM for a 90-unit project: 30 micro-studios, 45 1BR all-electric units, and 15 ADA units'
   },
   {
     id: 'rfp_ve_board',
-    label: '12. Multi-Brand RFP → LG VE',
+    label: '7. Multi-Brand RFP → LG VE',
     prompt: 'Value-engineer our 40-unit architect schedule: GE GNE27JYMFS, Bosch SHV9PCM3N, KitchenAid KFED500EBS, and Whirlpool WFW6605MC into one LG package'
   },
   {
     id: 'pareto_explorer',
-    label: '13. Pareto Price vs dBA Map',
+    label: '10. Pareto Price vs dBA Map',
     prompt: 'Plot all LG dishwashers by price vs noise level (dBA) to find the Pareto sweet spot under $1,200'
   },
   {

@@ -2031,6 +2031,7 @@ export function mountUc7Studio({
   // Render categorized starter prompt chips from UC7_COPILOT_UI_CONFIG
   if (dom.presetStrip) {
     dom.presetStrip.replaceChildren();
+    let displaySeq = 0;
     UC7_COPILOT_UI_CONFIG.promptGroups.forEach((group) => {
       const box = document.createElement('div');
       box.className = 'uc7-preset-group';
@@ -2044,7 +2045,7 @@ export function mountUc7Studio({
         const btn = document.createElement('button');
         btn.type = 'button';
         btn.className = 'uc7-preset-chip';
-        btn.textContent = preset.label;
+        btn.textContent = `${++displaySeq}. ${String(preset.label || '').replace(/^\d+\.\s*/, '')}`;
         btn.addEventListener('click', () => {
           if (dom.chatInput) {
             dom.chatInput.value = preset.prompt;
