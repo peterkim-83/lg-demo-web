@@ -590,6 +590,13 @@ def test_firebase_liam_config_caller_extracts_jwt_claims(tmp_path, monkeypatch):
     assert len(me_resp.body["availablePersonas"]) == 3
     assert me_resp.body["partnerAccount"]["company_name"] == "Summit Ridge Multifamily LLC"
 
+    # Salesforce service key callers never receive the Web-only Demo Rep Simulator toggle
+    sf_caller = {"auth_type": "salesforce_service_key", "uid": "sf-service", "email": "sf-proxy@lge.com"}
+    sf_me_resp = asyncio.run(partner_router.partner_me(_DummyReq(), _caller=sf_caller))
+    assert sf_me_resp.status_code == 200
+    assert sf_me_resp.body["demoPersonaSwitchAllowed"] is True
+    assert sf_me_resp.body["demoBsrSimulatorEnabled"] is False
+
 
 def test_non_pricing_confirm_preserves_unlocked_and_locked_pricing(tmp_path, monkeypatch):
     uc7_a2ui, partner_db, pricing_provider, _, collab_service, _, sk_db, partner_db_path = _setup_env(tmp_path, monkeypatch)

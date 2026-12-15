@@ -80,8 +80,37 @@
     padding: 8px 16px;
     gap: 8px;
   }
+  #view-uc7 .uc7-ph-row1,
+  #view-uc7 .uc7-ph-row2 {
+    padding: 4px 12px;
+    gap: 6px;
+  }
+  #view-uc7 .uc7-ph-identity {
+    gap: 6px;
+  }
+  #view-uc7 .uc7-ph-bsr {
+    max-width: 165px;
+  }
+  #view-uc7 .uc7-ph-select {
+    max-width: 185px;
+  }
+  #view-uc7 .uc7-ph-proj-pill {
+    max-width: 190px;
+    overflow: hidden;
+    text-overflow: ellipsis;
+    white-space: nowrap;
+  }
   #view-uc7.is-inspector-open .uc7-workspace {
     grid-template-columns: var(--uc7-chat-width) minmax(0, 1fr);
+  }
+  #view-uc7.is-inspector-open .uc7-drawer-backdrop:not([hidden]) {
+    display: block;
+    position: absolute;
+    inset: 0;
+    z-index: 25;
+    background: rgba(20, 22, 25, 0.34);
+    backdrop-filter: blur(1px);
+    cursor: pointer;
   }
   #view-uc7.is-inspector-open .uc7-inspector-drawer {
     position: absolute;
@@ -91,7 +120,23 @@
     width: 340px;
     max-width: 85%;
     z-index: 30;
-    box-shadow: -8px 0 24px rgba(16, 18, 22, 0.28);
+    border-left: 1px solid #3D4450;
+    box-shadow: -14px 0 36px rgba(16, 18, 22, 0.42);
+  }
+}
+
+@media (max-width: 1120px) {
+  #view-uc7 .uc7-partner-header {
+    max-height: none;
+    overflow: visible;
+  }
+  #view-uc7 .uc7-ph-row1,
+  #view-uc7 .uc7-ph-row2 {
+    flex-wrap: wrap;
+    row-gap: 4px;
+  }
+  #view-uc7 .uc7-ph-select {
+    max-width: 165px;
   }
 }
 
@@ -147,6 +192,26 @@
   flex-shrink: 1;
   min-width: 0;
   max-width: 100%;
+}
+
+#view-uc7 .uc7-header-extra-slot {
+  display: inline-flex;
+  align-items: center;
+  flex-wrap: wrap;
+  gap: 8px;
+  min-width: 0;
+}
+
+#view-uc7 .uc7-header-extra-slot:empty {
+  display: none;
+}
+
+#view-uc7 .uc7-eyebrow {
+  font-size: 10.5px;
+  font-weight: 700;
+  letter-spacing: 0.45px;
+  text-transform: uppercase;
+  color: var(--uc7-primary);
 }
 
 #view-uc7 .uc7-auth-strip {
@@ -775,6 +840,10 @@
   color: var(--uc7-warn);
 }
 
+#view-uc7 .uc7-drawer-backdrop {
+  display: none;
+}
+
 #view-uc7 .uc7-status-line {
   display: flex;
   align-items: center;
@@ -784,14 +853,16 @@
   font-family: var(--uc7-font-mono);
   color: var(--uc7-ink-subtle);
   margin: 0;
+  min-width: 0;
   white-space: nowrap;
   overflow: hidden;
   text-overflow: ellipsis;
 }
 
+#view-uc7 .uc7-status-line > .uc7-status-text,
 #view-uc7 .uc7-status-line > span {
   min-width: 0;
-  flex: 1;
+  flex: 1 1 auto;
   overflow: hidden;
   text-overflow: ellipsis;
   white-space: nowrap;
@@ -1404,18 +1475,36 @@
   border-bottom: 1px solid #E5E3DC;
   font-size: 12px;
 }
-#view-uc7 .uc7-ph-identity,
-#view-uc7 .uc7-ph-controls,
+#view-uc7 .uc7-ph-identity {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 1 1 auto;
+  min-width: 0;
+  overflow: hidden;
+}
+#view-uc7 .uc7-ph-controls {
+  display: flex;
+  align-items: center;
+  gap: 8px;
+  flex: 0 1 auto;
+  flex-shrink: 0;
+  min-width: 0;
+}
 #view-uc7 .uc7-ph-right-meta {
   display: flex;
   align-items: center;
   gap: 8px;
+  flex-shrink: 0;
   min-width: 0;
 }
 #view-uc7 .uc7-ph-company {
   font-weight: 700;
   color: var(--uc7-ink);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
 }
 #view-uc7 .uc7-ph-chip {
   padding: 2px 8px;
@@ -1426,6 +1515,7 @@
   font-weight: 600;
   color: var(--uc7-ink-muted);
   white-space: nowrap;
+  flex-shrink: 0;
 }
 #view-uc7 .uc7-ph-chip.is-muted {
   background: #EDF7F3;
@@ -1436,6 +1526,10 @@
   font-size: 11.5px;
   color: var(--uc7-ink-subtle);
   white-space: nowrap;
+  overflow: hidden;
+  text-overflow: ellipsis;
+  min-width: 0;
+  flex-shrink: 1;
 }
 #view-uc7 .uc7-ph-select-wrap {
   display: inline-flex;
@@ -1443,6 +1537,8 @@
   gap: 5px;
   font-size: 11.5px;
   color: var(--uc7-ink-subtle);
+  min-width: 0;
+  white-space: nowrap;
 }
 #view-uc7 .uc7-ph-select,
 #view-uc7 .uc7-pp-input {
@@ -1453,6 +1549,11 @@
   background: #FFFFFF;
   font-size: 12px;
   color: var(--uc7-ink);
+}
+#view-uc7 .uc7-ph-select {
+  max-width: 240px;
+  min-width: 110px;
+  text-overflow: ellipsis;
 }
 #view-uc7 .uc7-pp-input {
   flex: 1;
@@ -1469,6 +1570,7 @@
   color: var(--uc7-ink-muted);
   cursor: pointer;
   white-space: nowrap;
+  flex-shrink: 0;
   transition: background-color 150ms ease-out, border-color 150ms ease-out, color 150ms ease-out;
 }
 #view-uc7 .uc7-ph-btn:hover:not(:disabled) {

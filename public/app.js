@@ -40,6 +40,18 @@ document.addEventListener('DOMContentLoaded', () => {
   const demoCards = document.querySelectorAll('.demo-card');
   const sections = document.querySelectorAll('.view-section');
 
+  let uc7Instance = null;
+  function ensureUc7Mounted() {
+    if (uc7Instance) return uc7Instance;
+    const section = document.getElementById('view-uc7');
+    if (!section) return null;
+    uc7Instance = initUc7A2uiDemo({
+      section,
+      apiBaseUrl: CONFIG.UC6_BROWSER_ADMIN_API_BASE
+    });
+    return uc7Instance;
+  }
+
   function switchView(targetId) {
     sections.forEach(sec => sec.classList.remove('active'));
     const target = document.getElementById(targetId);
@@ -51,6 +63,9 @@ document.addEventListener('DOMContentLoaded', () => {
     });
 
     document.body.classList.toggle('uc7-active', targetId === 'view-uc7');
+    if (targetId === 'view-uc7') {
+      ensureUc7Mounted();
+    }
 
     if (targetId !== 'view-uc3' && window.uvSession) {
       window.uvSession.leaveCall();
@@ -5222,12 +5237,11 @@ Customer: Thank you. Goodbye.`
   });
 
   // ==========================================
-  // ✨ Use Case 7: LG B2B A2UI v1.0 Studio
+  // ✨ Use Case 7: LG B2B A2UI v1.0 Studio (1-time Lazy Mount)
   // ==========================================
-  initUc7A2uiDemo({
-    section: document.getElementById('view-uc7'),
-    apiBaseUrl: CONFIG.UC6_BROWSER_ADMIN_API_BASE
-  });
+  if (document.getElementById('view-uc7')?.classList.contains('active')) {
+    ensureUc7Mounted();
+  }
 
 
   // Keyboard Left/Right Navigation Hook for UC5 V2.1

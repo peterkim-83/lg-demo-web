@@ -313,39 +313,45 @@ test('UC7 splitA2uiMessagesIntoWaves feeds progressive waves cleanly into REAL M
   assert.ok(rootComp);
 });
 
-test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fold wiring are intact', async () => {
-  const [html, appJs, styleCss, coreCss, webHostCss, fbJson] = await Promise.all([
+test('UC7 light-theme, streaming UI, collapsible prompts, lazy mount, and global sidebar fold wiring are intact', async () => {
+  const [html, appJs, styleCss, coreCss, webHostCss, fbJson, demoSrc, studioAppSrc] = await Promise.all([
     readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
     readFile(new URL('../public/app.js', import.meta.url), 'utf8'),
     readFile(new URL('../public/style.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-web-host.css', import.meta.url), 'utf8'),
-    readFile(new URL('../firebase.json', import.meta.url), 'utf8')
+    readFile(new URL('../firebase.json', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8'),
   ]);
   const uc7Css = `${coreCss}\n${webHostCss}`;
 
   assert.match(html, /data-target="view-uc7"/);
   assert.match(html, /id="sidebarToggleBtn"/);
-  assert.match(html, /id="view-uc7"/);
-  assert.equal(html.includes('id="uc7-stageRail"'), false);
-  assert.match(html, /id="uc7-adminBar"/);
-  assert.match(html, /id="uc7-adminFoldBtn"/);
-  assert.match(html, /id="uc7-adminUnfoldBtn"/);
-  assert.equal(html.includes('id="uc7-reasoningSelect"'), false);
-  assert.match(html, /id="uc7-turnTypeBadge"/);
-  assert.equal(html.includes('id="uc7-streamSkeleton"'), false);
-  assert.match(html, /id="uc7-stagePills"/);
-  assert.match(html, /id="uc7-scrollBottomBtn"/);
-  assert.match(html, /id="uc7-chatScroll"/);
-  assert.match(html, /id="uc7-liveSkulyticsCheck"/);
-  assert.match(html, /id="uc7-streamBanner"[\s\S]*?id="uc7-copyEmailBtn"[\s\S]*?id="uc7-exportHtmlBtn"/);
-  assert.match(html, /id="uc7-promptsDisclosure"/);
-  assert.match(html, /id="uc7-streamBanner"/);
+  assert.match(html, /<section class="view-section" id="view-uc7" lang="en-US"><\/section>/);
   assert.match(html, /Material\+Symbols\+Outlined/);
   assert.match(html, /JetBrains\+Mono/);
-  assert.match(html, /class="uc7-surface-host a2ui-light"\s+id="uc7-surfaceHost"/);
   assert.match(html, /uc7-studio-core\.css/);
   assert.match(html, /uc7-web-host\.css/);
+
+  assert.equal(studioAppSrc.includes('id="uc7-stageRail"'), false);
+  assert.match(demoSrc, /id="uc7-adminBar"|mountUc7Studio/);
+  assert.match(studioAppSrc, /id="uc7-adminBar"/);
+  assert.match(demoSrc, /id="uc7-adminFoldBtn"/);
+  assert.match(studioAppSrc, /id="uc7-adminUnfoldBtn"/);
+  assert.equal(studioAppSrc.includes('id="uc7-reasoningSelect"'), false);
+  assert.match(studioAppSrc, /id="uc7-turnTypeBadge"/);
+  assert.equal(studioAppSrc.includes('id="uc7-streamSkeleton"'), false);
+  assert.match(studioAppSrc, /id="uc7-stagePills"/);
+  assert.match(studioAppSrc, /id="uc7-scrollBottomBtn"/);
+  assert.match(studioAppSrc, /id="uc7-chatScroll"/);
+  assert.match(demoSrc, /id="uc7-liveSkulyticsCheck"/);
+  assert.match(studioAppSrc, /id="uc7-streamBanner"[\s\S]*?id="uc7-copyEmailBtn"[\s\S]*?id="uc7-exportHtmlBtn"/);
+  assert.match(studioAppSrc, /id="uc7-promptsDisclosure"/);
+  assert.match(studioAppSrc, /id="uc7-drawerBackdrop"/);
+  assert.match(studioAppSrc, /class="uc7-surface-host a2ui-light"\s+id="uc7-surfaceHost"/);
+
+  assert.match(appJs, /ensureUc7Mounted/);
   assert.match(appJs, /initUc7A2uiDemo/);
   assert.match(appJs, /uc7-active/);
   assert.match(appJs, /lge-demo-sidebar-collapsed/);
@@ -355,6 +361,7 @@ test('UC7 light-theme, streaming UI, collapsible prompts, and global sidebar fol
   assert.match(uc7Css, /tabular-nums/);
   assert.match(uc7Css, /body\.uc7-active #main-content/);
   assert.match(uc7Css, /#view-uc7\s+a2ui-surface\s+a2ui-basic-column/);
+  assert.match(uc7Css, /@media\s*\(max-width:\s*1360px\)/);
   assert.equal(uc7Css.includes('.uc7-msg-user {\n  align-self: flex-end;\n  background: #4f46e5;'), false);
   assert.match(fbJson, /\/app\.js/);
   assert.match(fbJson, /\/uc7-\*\.mjs/);
@@ -383,22 +390,21 @@ test('UC7 DateTimeInput uses English-only custom calendar popover with zero Kore
 });
 
 test('UC7 thumbnail images support clickable 50% viewport zoom lightbox', async () => {
-  const [html, uc7Css, catSrc, demoSrc] = await Promise.all([
-    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+  const [uc7Css, catSrc, studioAppSrc] = await Promise.all([
     readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8')
   ]);
 
-  assert.match(html, /id="uc7-imageModal"/);
-  assert.match(html, /id="uc7-imageModalImg"/);
-  assert.match(html, /id="uc7-imageModalCloseBtn"/);
+  assert.match(studioAppSrc, /id="uc7-imageModal"/);
+  assert.match(studioAppSrc, /id="uc7-imageModalImg"/);
+  assert.match(studioAppSrc, /id="uc7-imageModalCloseBtn"/);
   assert.match(uc7Css, /width:\s*50vw;/);
   assert.match(uc7Css, /height:\s*min\(50vh,\s*520px\);/);
   assert.match(uc7Css, /cursor:\s*zoom-in;/);
   assert.match(catSrc, /new CustomEvent\('uc7-image-zoom'/);
-  assert.match(demoSrc, /addEventListener\('uc7-image-zoom'/);
-  assert.match(demoSrc, /openImageLightbox/);
+  assert.match(studioAppSrc, /addEventListener\('uc7-image-zoom'/);
+  assert.match(studioAppSrc, /openImageLightbox/);
 });
 
 test('UC7 catalog uses real verified Skulytics LG images or clean Side-by-Side neutral placeholder (F11)', () => {
@@ -522,28 +528,28 @@ test('UC7 Phase D Guided Narrowing: ambiguous scoping, out-of-scope, trade-off, 
 });
 
 test('UC7 UX Patterns: auto-expanding textarea, circular arrow Send icon, Stream-toggle layout tokens, and Concierge reset', async () => {
-  const [html, coreCss, webHostCss, demoSrc] = await Promise.all([
-    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+  const [coreCss, webHostCss, demoSrc, studioAppSrc] = await Promise.all([
     readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-web-host.css', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8'),
   ]);
   const css = `${coreCss}\n${webHostCss}`;
 
-  assert.match(html, /<textarea[^>]*class="uc7-chat-input"[^>]*id="uc7-chatInput"[^>]*rows="1"/);
-  assert.match(html, /<button[^>]*id="uc7-sendBtn"[^>]*>[\s\S]*?<svg[^>]*class="uc7-send-icon"/);
+  assert.match(studioAppSrc, /<textarea[^>]*class="uc7-chat-input"[^>]*id="uc7-chatInput"[^>]*rows="1"/);
+  assert.match(studioAppSrc, /<button[^>]*id="uc7-sendBtn"[^>]*>[\s\S]*?<svg[^>]*class="uc7-send-icon"/);
   assert.match(css, /--uc7-chat-width:\s*340px;/);
   assert.match(css, /#view-uc7\.is-inspector-open\s*\{[\s\S]*?--uc7-chat-width:\s*304px;/);
   assert.match(css, /--uc7-canvas-max-width:\s*1380px/);
   assert.match(css, /body\.uc7-active #sidebar\s*\{[\s\S]*?width:\s*64px;/);
   assert.match(css, /body\.uc7-active #sidebar:not\(\.uc7-rail-dismissed\):hover/);
-  assert.match(demoSrc, /let initialAdminFolded = true;/);
-  assert.match(demoSrc, /autoResizeChatInput/);
-  assert.match(demoSrc, /uc7-empty-starters/);
-  assert.match(demoSrc, /uc7-preset-group/);
-  assert.match(demoSrc, /scrollChatToBottom/);
-  assert.match(demoSrc, /renderConciergeHome/);
-  assert.match(demoSrc, /is-inspector-open/);
+  assert.match(demoSrc, /readInitialAdminFolded/);
+  assert.match(studioAppSrc, /autoResizeChatInput/);
+  assert.match(studioAppSrc, /uc7-empty-starters/);
+  assert.match(studioAppSrc, /uc7-preset-group/);
+  assert.match(studioAppSrc, /scrollChatToBottom/);
+  assert.match(studioAppSrc, /renderConciergeHome/);
+  assert.match(studioAppSrc, /is-inspector-open/);
 
   const engine = createUc7LocalEngine();
   engine.handlePrompt('Find ENERGY STAR refrigerators for 35 units under $3500');
@@ -848,11 +854,11 @@ test('UC7 Phase 1A Scaffold -> Phase 1B Crosswalk -> Phase 2 Commentary transiti
 });
 
 test('UC7 Wave 2 Industrial Monograph & F11–F20 fixes pass validation and invariants', async () => {
-  const [catSrc, presetSrc, exportSrc, demoSrc] = await Promise.all([
+  const [catSrc, presetSrc, exportSrc, studioAppSrc] = await Promise.all([
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-presets.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-export.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8')
   ]);
 
   // F14, F19, F20, F21: Zero Plus Jakarta Sans / Inter / Arial / side-tab / rAF debounce / validateIsoDateInput
@@ -917,16 +923,16 @@ test('UC7 Wave 2 Industrial Monograph & F11–F20 fixes pass validation and inva
   const backRes = navEngine.handleAction({ name: 'back_to_matches', context: {} });
   assert.equal(backRes.stage, 'discover');
   assert.match(presetSrc, /back_to_matches/);
-  assert.match(demoSrc, /lastTurnMessages/);
-  assert.match(demoSrc, /confirmPending/);
-  assert.match(demoSrc, /uc7-undoResetBtn/);
+  assert.match(studioAppSrc, /lastTurnMessages/);
+  assert.match(studioAppSrc, /confirmPending/);
+  assert.match(studioAppSrc, /uc7-undoResetBtn/);
 });
 
 test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal focus restore, and Monograph export integrity', async () => {
-  const [coreCss, webHostCss, htmlSrc, demoSrc, catSrc] = await Promise.all([
+  const [coreCss, webHostCss, studioAppSrc, demoSrc, catSrc] = await Promise.all([
     readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-web-host.css', import.meta.url), 'utf8'),
-    readFile(new URL('../public/index.html', import.meta.url), 'utf8'),
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8')
   ]);
@@ -939,10 +945,10 @@ test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal f
   assert.match(cssSrc, /--uc7-control-border:\s*#87837A/);
   assert.match(cssSrc, /max-height:\s*calc\(100vh - 36px\)/);
 
-  // 2. Host HTML & Demo controller modal focus restore
-  assert.match(htmlSrc, /id="uc7-chatInput"[^>]*aria-label=/);
-  assert.match(demoSrc, /getDeepActiveElement/);
-  assert.match(demoSrc, /LG-A2UI-RFP-VE-BOARD/);
+  // 2. Studio markup & controller modal focus restore
+  assert.match(studioAppSrc, /id="uc7-chatInput"[^>]*rows="1"\s+aria-label=/);
+  assert.match(studioAppSrc, /getDeepActiveElement/);
+  assert.match(studioAppSrc, /LG-A2UI-RFP-VE-BOARD/);
   assert.match(demoSrc, /syncUc7RailOnBodyChange/);
 
   // 3. Shadow-DOM compact sticky dock & ARIA calendar trigger
@@ -977,28 +983,29 @@ test('UC7 Wave 3 audit regressions: rail dismissal, a11y/reduced-motion, modal f
   assert.match(catSrc, /class LgDeferredTextField/);
   assert.match(catSrc, /uc7-form-submit-attempt/);
   assert.match(catSrc, /@blur=/);
-  assert.match(demoSrc, /revealAndCheckSurfaceFormValidation/);
+  assert.match(studioAppSrc, /revealAndCheckSurfaceFormValidation/);
   const bookingPrompt = UC7_PRESET_PROMPTS.find((p) => p.id === 'booking')?.prompt;
   const bookTurn = engine.handlePrompt(bookingPrompt);
   assertValidWithRealProcessor(MessageProcessor, [lgB2bCatalog, basicCatalog], STRICT_VALIDATION, bookTurn.a2ui_messages, 'booking-deferred-tf');
 });
 
-test('UC7 Pre-UI ADVISORY preserve contract and <=3 bridge chips in WebApp demo', async () => {
-  const [demoSrc, cssSrc] = await Promise.all([
+test('UC7 Pre-UI ADVISORY preserve contract and <=3 bridge chips in shared Studio App', async () => {
+  const [studioAppSrc, demoSrc, cssSrc] = await Promise.all([
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8')
   ]);
-  assert.match(demoSrc, /ui_action\s*===\s*'preserve'/);
-  assert.match(demoSrc, /advisory_bridges/);
-  assert.match(demoSrc, /\.slice\(0,\s*3\)/);
-  assert.match(demoSrc, /attachAdvisoryBridges/);
-  assert.match(demoSrc, /preferredTemplate/);
-  assert.match(demoSrc, /stage\s*!==\s*'routing'/);
-  assert.match(demoSrc, /ev\.data\.phase\s*===\s*'grounding'/);
+  assert.match(studioAppSrc, /ui_action\s*===\s*'preserve'/);
+  assert.match(studioAppSrc, /advisory_bridges/);
+  assert.match(studioAppSrc, /\.slice\(0,\s*3\)/);
+  assert.match(studioAppSrc, /attachAdvisoryBridges/);
+  assert.match(studioAppSrc, /preferredTemplate/);
+  assert.match(studioAppSrc, /stage\s*!==\s*'routing'/);
+  assert.match(studioAppSrc, /ev\.data\.phase\s*===\s*'grounding'/);
   assert.match(cssSrc, /#view-uc7 \.uc7-msg-bridges/);
   assert.match(cssSrc, /#view-uc7 \.uc7-bridge-chip/);
   assert.match(cssSrc, /white-space:\s*pre-line/);
-  assert.equal(/[가-힣]/.test(demoSrc), false);
+  assert.equal(/[가-힣]/.test(studioAppSrc + demoSrc), false);
 });
 
 test('Phase 1: 2 new A2UI components (SubmittalReadinessBoard, BsrCollabRequestComposer) pass STRICT_VALIDATION', async () => {
@@ -1131,11 +1138,11 @@ test('Phase 1: Distributor Client Proposal View completely strips LG buy cost & 
 });
 
 test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards workspace_context, and preserves ADVISORY', async () => {
-  const [shellSrc, cssSrc, catSrc, demoSrc] = await Promise.all([
+  const [shellSrc, cssSrc, catSrc, studioAppSrc] = await Promise.all([
     readFile(new URL('../public/uc7-partner-shell.mjs', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-studio-core.css', import.meta.url), 'utf8'),
     readFile(new URL('../public/uc7-a2ui-catalog.mjs', import.meta.url), 'utf8'),
-    readFile(new URL('../public/uc7-a2ui-demo.mjs', import.meta.url), 'utf8')
+    readFile(new URL('../public/uc7-studio-app.mjs', import.meta.url), 'utf8')
   ]);
   assert.equal(/\bfetch\s*\(/.test(shellSrc), false, 'uc7-partner-shell.mjs must never call raw fetch()');
   assert.match(cssSrc, /#view-uc7 \.uc7-partner-header[\s\S]*max-height:\s*80px/);
@@ -1148,7 +1155,7 @@ test('Phase 1: Partner Shell uses transport adapter (zero raw fetch), forwards w
   assert.match(shellSrc, /Sales Rep Requests/);
   assert.match(shellSrc, /uc7-pp-loading-overlay/);
   assert.match(shellSrc, /withLoading/);
-  assert.match(demoSrc, /dom\.chatInput\.value\.trim\(\) === String\(message\)\.trim\(\)[\s\S]*dom\.chatInput\.value = ''/);
+  assert.match(studioAppSrc, /dom\.chatInput\.value\.trim\(\) === String\(message\)\.trim\(\)[\s\S]*dom\.chatInput\.value = ''/);
 
   // Zero developer jargon & zero raw BSR strings allowed in user-facing Partner Shell copy
   assert.equal(/skulytics\.db|partner_ops\.db|\bSQLite\b|gpt-5\.4-mini|Decision-1|\bBSR:|Pending BSR|Submit BSR|Demo BSR/i.test(shellSrc), false, 'partner-shell must not expose dev jargon or BSR acronym');
@@ -1264,4 +1271,42 @@ test('UC7 Concierge & OOS surfaces dynamically bind counts in Preset & Live mode
   assert.match(liveJson, /14 Brands/);
   assert.match(liveJson, /359 Active/);
   assert.match(liveJson, /19 verified Heat Pump & Ventless/);
+});
+
+test('UC7 studio-app pure ESM direct import & Progressive Replay scheduler wave dispatch and abort cancellation', async () => {
+  installMinimalDomShim();
+  const { createProgressiveReplayScheduler, mountUc7Studio } = await import('../public/uc7-studio-app.mjs');
+  assert.equal(typeof mountUc7Studio, 'function');
+
+  const engine = createUc7LocalEngine();
+  const res = engine.handlePrompt(UC7_PRESET_PROMPTS[0].prompt);
+
+  // 1) Multi-wave replay dispatches progressively
+  const scheduler = createProgressiveReplayScheduler({ intervalMs: 5, prefersReducedMotion: false });
+  const dispatched = [];
+  await scheduler.replayWaves(res.a2ui_messages, {
+    onWave: (waveMsgs, idx, total) => dispatched.push({ count: waveMsgs.length, idx, total }),
+  });
+  assert.ok(dispatched.length >= 3, `expected >= 3 replayed waves, got ${dispatched.length}`);
+  assert.equal(dispatched[dispatched.length - 1].idx, dispatched[dispatched.length - 1].total - 1);
+
+  // 2) AbortController stops remaining waves immediately
+  const abortCtrl = new AbortController();
+  const abortedDispatches = [];
+  await scheduler.replayWaves(res.a2ui_messages, {
+    signal: abortCtrl.signal,
+    onWave: (waveMsgs, idx) => {
+      abortedDispatches.push({ count: waveMsgs.length, idx });
+      if (idx === 0) abortCtrl.abort();
+    },
+  });
+  assert.equal(abortedDispatches.length, 1);
+
+  // 3) cancelAll clears pending replay timers and settles cleanly
+  const pendingPromise = scheduler.replayWaves(res.a2ui_messages, {
+    onWave: () => {},
+  });
+  scheduler.cancelAll();
+  const cancelRes = await pendingPromise;
+  assert.equal(cancelRes.cancelled, true);
 });

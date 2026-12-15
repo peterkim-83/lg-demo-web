@@ -141,8 +141,12 @@ export function createPartnerApiClient({
     portalRole: normalizedRole,
     transportKind: transport.kind,
 
-    getMe() {
-      return transport.request('GET', '/me', { query: withPersonaQuery() });
+    async getMe() {
+      const res = await transport.request('GET', '/me', { query: withPersonaQuery() });
+      if (transport.kind === 'salesforce_apex' && res && typeof res === 'object') {
+        return { ...res, demoBsrSimulatorEnabled: false };
+      }
+      return res;
     },
     resetDemo() {
       return transport.request('POST', '/demo/reset', { body: {} });

@@ -142,7 +142,7 @@ async def partner_me(request: Request, _caller: dict[str, Any] = Depends(verify_
             "partnerAccount": account,
             "demoPersonaSwitchAllowed": allow_switch,
             "availablePersonas": available_personas,
-            "demoBsrSimulatorEnabled": _is_bsr_or_demo_admin(_caller, cfg),
+            "demoBsrSimulatorEnabled": (_caller.get("auth_type") != "salesforce_service_key") and _is_bsr_or_demo_admin(_caller, cfg),
             "counts": {
                 "projects": len(projects),
                 "openRequests": sum(1 for r in requests_list if r.get("status") in ("OPEN", "IN_REVIEW")),

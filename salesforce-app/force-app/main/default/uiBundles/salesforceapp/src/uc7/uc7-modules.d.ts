@@ -168,3 +168,74 @@ declare module '@/uc7/uc7-partner-shell.mjs' {
     getTier1PromoteIntent?: () => Record<string, unknown> | null;
   }): Uc7PartnerShell;
 }
+
+declare module '@/uc7/uc7-studio-app.mjs' {
+  import type { PartnerTransport } from '@/uc7/uc7-partner-transport.mjs';
+  import type { Uc7PartnerShell } from '@/uc7/uc7-partner-shell.mjs';
+  import type { Uc7SseEvent } from '@/uc7/uc7-a2ui-presets.mjs';
+
+  export interface Uc7StudioActions {
+    signal?: AbortSignal;
+    setExecutionMode: (mode: 'live' | 'preset', opts?: { statusText?: string; clearChat?: boolean }) => void;
+    setAllowLiveSkulytics: (enabled: boolean) => void;
+    setAdminFolded: (folded: boolean) => void;
+    isAdminFolded: () => boolean;
+    refreshLiveHealth: () => Promise<Record<string, unknown> | null>;
+    renderConciergeHome: (opts?: { clearChat?: boolean; statusText?: string }) => void;
+    activatePartnerPortal: () => Promise<void>;
+    deactivatePartnerPortal: () => void;
+    setStatus: (text: string, isError?: boolean) => void;
+    setInspectorOpen: (open: boolean) => void;
+    getState: () => Record<string, unknown>;
+  }
+
+  export interface Uc7StudioInstance {
+    processor: unknown;
+    surfaceEl: HTMLElement | null;
+    state: Record<string, unknown>;
+    partnerShell: Uc7PartnerShell | null;
+    actions: Uc7StudioActions;
+    destroy: () => void;
+  }
+
+  export function renderSafeMarkdown(markdownText: string): string;
+  export function needsSurfaceRecreateForUpdate(existingIds: Iterable<string>, nextComponents: unknown[]): boolean;
+  export function splitA2uiMessagesIntoWaves(messages: Record<string, unknown>[]): Record<string, unknown>[][];
+  export function createProgressiveReplayScheduler(opts?: {
+    intervalMs?: number;
+    scheduleTimer?: (fn: () => void, ms: number) => unknown;
+    clearTimer?: (id: unknown) => void;
+    prefersReducedMotion?: boolean;
+  }): {
+    replayWaves: (
+      messages: Record<string, unknown>[],
+      opts?: {
+        signal?: AbortSignal;
+        onWave?: (waveMsgs: Record<string, unknown>[], index: number, total: number) => void;
+      }
+    ) => Promise<void>;
+    cancelAll: () => void;
+  };
+  export function formatUserFacingSource(rawSource?: string, opts?: { isPreserve?: boolean; isLocal?: boolean }): string;
+  export function sanitizeStatusBannerText(rawText?: string): string;
+  export function mountUc7Studio(opts: {
+    rootEl: HTMLElement | null;
+    partnerTransport?: PartnerTransport | null;
+    turnClient: {
+      sendTurn: (
+        payload: Record<string, unknown>,
+        onEvent?: (ev: Uc7SseEvent) => void
+      ) => Promise<Record<string, unknown>>;
+      deleteSession?: (sessionId: string) => Promise<unknown>;
+    };
+    healthClient?: {
+      getHealth: () => Promise<Record<string, unknown> | null>;
+    } | null;
+    title?: string;
+    eyebrow?: string;
+    initialMode?: 'live' | 'preset';
+    initialStatusText?: string;
+    initialAdminFolded?: boolean;
+    renderHeaderExtra?: ((slotEl: HTMLElement, studioActions: Uc7StudioActions) => (() => void) | void) | null;
+  }): Uc7StudioInstance | null;
+}

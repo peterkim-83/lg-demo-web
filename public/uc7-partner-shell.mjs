@@ -507,7 +507,7 @@ export function createUc7PartnerShell({
             <h2>${escapeHtml(p.project_name)}</h2>
           </div>
           <div class="uc7-pp-actions">
-            ${normalizedHostMode === 'salesforce' && p.sf_opportunity_url ? `<a class="uc7-pp-sf-link" href="${escapeHtml(p.sf_opportunity_url)}" target="_blank" rel="noopener noreferrer">Opportunity ↗</a>` : ''}
+            ${p.sf_opportunity_url ? `<a class="uc7-pp-sf-link" href="${escapeHtml(p.sf_opportunity_url)}" target="_blank" rel="noopener noreferrer">Opportunity ↗</a>` : ''}
             <span class="uc7-pp-status st-${escapeHtml((p.effective_status || p.status).toLowerCase())}">${escapeHtml(rev.pricing_badge || formatProjectStatus(p.status))}</span>
             <button type="button" class="uc7-ph-btn" data-uc7-pb="go_submittal">Submittal Gap Audit</button>
             <button type="button" class="uc7-ph-btn is-accent" data-uc7-pb="go_bsr">Request Sales Rep Review</button>
@@ -1037,7 +1037,7 @@ export function createUc7PartnerShell({
 
   function renderBsrRequests(sigOpts) {
     const rev = getActiveRevision();
-    const showSim = normalizedHostMode === 'web' && Boolean(meData?.demoBsrSimulatorEnabled);
+    const showSim = Boolean(meData?.demoBsrSimulatorEnabled);
     const defaultTotal = Number(rev?.reference_total_usd || 0);
     resolvedPaneEl.innerHTML = `
       <div class="uc7-pp-wrap">

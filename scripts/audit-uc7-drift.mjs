@@ -35,6 +35,7 @@ const SYNCED_FILES = [
   'uc7-a2ui-export.mjs',
   'uc7-partner-transport.mjs',
   'uc7-partner-shell.mjs',
+  'uc7-studio-app.mjs',
   'uc7-studio-core.css',
   'vendor/a2ui-v1.mjs',
 ];
@@ -147,8 +148,8 @@ function checkCssDrift() {
   if (existsSync(sfHostCssPath)) {
     const sfHostCss = readFileSync(sfHostCssPath, 'utf8');
     const sfHostLines = sfHostCss.split(/\r?\n/).length;
-    if (sfHostLines > 160) {
-      issues.push(`uc7-sf-host.css grew to ${sfHostLines} lines (max 160 lines; shared styles belong in public/uc7-studio-core.css)`);
+    if (sfHostLines > 80) {
+      issues.push(`uc7-sf-host.css grew to ${sfHostLines} lines (max 80 lines; shared styles belong in public/uc7-studio-core.css)`);
     }
     if (/\.uc7-(?:crm|opp|srq)-/.test(sfHostCss)) {
       issues.push('uc7-sf-host.css contains dead Stage 2 .uc7-crm-* / .uc7-opp-* / .uc7-srq-* selectors');
@@ -170,6 +171,7 @@ function checkStringsEnumsAndJargon() {
     resolve(PUBLIC_DIR, 'uc7-a2ui-demo.mjs'),
     resolve(PUBLIC_DIR, 'uc7-partner-transport.mjs'),
     resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs'),
+    resolve(PUBLIC_DIR, 'uc7-studio-app.mjs'),
     resolve(SF_BUNDLE_SRC, 'pages', 'Uc7StudioPage.tsx'),
     resolve(SF_BUNDLE_SRC, 'layout', 'appLayout.tsx'),
     resolve(REPO_ROOT, 'server', 'uc7_a2ui.py'),
@@ -255,11 +257,25 @@ function checkStringsEnumsAndJargon() {
 function checkSalesforceHostLeakage() {
   const issues = [];
   const shell = readFileSync(resolve(PUBLIC_DIR, 'uc7-partner-shell.mjs'), 'utf8');
-  if (!/const\s+showSim\s*=\s*normalizedHostMode\s*===\s*['"]web['"]/.test(shell)) {
-    issues.push('uc7-partner-shell.mjs missing strict normalizedHostMode === "web" gate for showSim');
+  const studioApp = readFileSync(resolve(PUBLIC_DIR, 'uc7-studio-app.mjs'), 'utf8');
+
+  if (!/const\s+showSim\s*=\s*Boolean\(meData\?\.demoBsrSimulatorEnabled\)/.test(shell)) {
+    issues.push('uc7-partner-shell.mjs must gate showSim on single-source meData?.demoBsrSimulatorEnabled');
   }
-  if (!/showSim\s*&&\s*isActionable/.test(shell)) {
+  if (/normalizedHostMode\s*===/.test(shell)) {
+    issues.push('uc7-partner-shell.mjs must NOT reintroduce normalizedHostMode UI forks');
+  }
+  if (/showSim\s*&&\s*isActionable/.test(shell) === false) {
     issues.push('uc7-partner-shell.mjs Demo Rep Review button is not gated behind showSim');
+  }
+  if (/\bhostMode\b/.test(studioApp)) {
+    issues.push('public/uc7-studio-app.mjs must NOT contain hostMode branches (use adapter slots instead)');
+  }
+  if (/document\.getElementById\b/.test(studioApp)) {
+    issues.push('public/uc7-studio-app.mjs must NOT query document.getElementById (scope all lookups to rootEl)');
+  }
+  if (/^\s*import\s+[\s\S]*?from\s+['"][^.]/m.test(studioApp)) {
+    issues.push('public/uc7-studio-app.mjs must use pure relative browser ESM imports only (no bare npm/alias imports)');
   }
 
   const sfSrcFiles = walkFiles(SF_BUNDLE_SRC).filter((fp) => {
@@ -282,27 +298,41 @@ function checkSalesforceHostLeakage() {
     });
   }
 
-  return { name: '4. Salesforce Host Leakage', ok: issues.length === 0, issues };
+  return { name: '4. Zero-Fork Isolation & Salesforce Host Leakage', ok: issues.length === 0, issues };
 }
 
 function checkCopilotAndStreamDrawerParity() {
   const issues = [];
   const demoPath = resolve(PUBLIC_DIR, 'uc7-a2ui-demo.mjs');
+  const studioAppPath = resolve(PUBLIC_DIR, 'uc7-studio-app.mjs');
   const sfPagePath = resolve(SF_BUNDLE_SRC, 'pages', 'Uc7StudioPage.tsx');
   const coreCssPath = resolve(PUBLIC_DIR, 'uc7-studio-core.css');
+  const indexHtmlPath = resolve(PUBLIC_DIR, 'index.html');
 
   const demoSrc = readFileSync(demoPath, 'utf8');
+  const studioAppSrc = readFileSync(studioAppPath, 'utf8');
   const sfPageSrc = readFileSync(sfPagePath, 'utf8');
   const coreCss = readFileSync(coreCssPath, 'utf8');
+  const indexHtml = readFileSync(indexHtmlPath, 'utf8');
 
-  if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(demoSrc)) {
-    issues.push('public/uc7-a2ui-demo.mjs does not consume shared UC7_COPILOT_UI_CONFIG');
+  if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(studioAppSrc)) {
+    issues.push('public/uc7-studio-app.mjs does not consume shared UC7_COPILOT_UI_CONFIG');
   }
-  if (!/\bUC7_COPILOT_UI_CONFIG\b/.test(sfPageSrc)) {
-    issues.push('Uc7StudioPage.tsx does not consume shared UC7_COPILOT_UI_CONFIG');
+  if (!/\bmountUc7Studio\b/.test(demoSrc)) {
+    issues.push('public/uc7-a2ui-demo.mjs must mount shared mountUc7Studio');
+  }
+  if (!/\bmountUc7Studio\b/.test(sfPageSrc) || !/@\/uc7\/uc7-studio-app\.mjs/.test(sfPageSrc)) {
+    issues.push('Uc7StudioPage.tsx must mount synced @/uc7/uc7-studio-app.mjs');
+  }
+  const sfPageLines = sfPageSrc.split(/\r?\n/).length;
+  if (sfPageLines > 180) {
+    issues.push(`Uc7StudioPage.tsx is ${sfPageLines} lines (max 180 lines; shared Studio UI belongs in uc7-studio-app.mjs)`);
   }
   if (!/@\/uc7\/uc7-studio-core\.css/.test(sfPageSrc)) {
     issues.push('Uc7StudioPage.tsx must import synced @/uc7/uc7-studio-core.css');
+  }
+  if (!/<section[^>]*id="view-uc7"[^>]*>\s*<\/section>/.test(indexHtml)) {
+    issues.push('public/index.html #view-uc7 must stay an empty mount container (DOM owned by uc7-studio-app.mjs)');
   }
   if (/Choose a procurement workflow|Ask about LG models, specs, or quotes/i.test(sfPageSrc)) {
     issues.push('Uc7StudioPage.tsx still contains divergent hardcoded Copilot welcome/placeholder strings');
@@ -319,17 +349,18 @@ function checkCopilotAndStreamDrawerParity() {
     'uc7-starter-prompt',
     'uc7-preset-group',
     'uc7-preset-group-label',
+    'uc7-drawer-backdrop',
   ];
   for (const cls of copilotClasses) {
     const re = new RegExp(`\\.${escapeRegExp(cls)}(?![a-zA-Z0-9_-])`);
-    if (!re.test(coreCss)) issues.push(`Copilot class .${cls} missing in public/uc7-studio-core.css`);
+    if (!re.test(coreCss)) issues.push(`Shared Studio class .${cls} missing in public/uc7-studio-core.css`);
   }
 
   if (!/#view-uc7\.is-inspector-open\s+\.uc7-workspace\b/.test(coreCss)) {
     issues.push('public/uc7-studio-core.css missing #view-uc7.is-inspector-open .uc7-workspace rule (Stream Drawer must dock at workspace level)');
   }
 
-  return { name: '5. Left Copilot & Stream Drawer Parity', ok: issues.length === 0, issues };
+  return { name: '5. App Core, Left Copilot & Stream Drawer Parity', ok: issues.length === 0, issues };
 }
 
 function main() {
