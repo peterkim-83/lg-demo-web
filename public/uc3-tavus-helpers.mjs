@@ -10,6 +10,25 @@ export function shouldForwardEchoChunk({ ultravoxStatus, rms, sentChunkCount, th
 
 export const REMOTE_DISCONNECT_DRAIN_LOCKED_MS = 850;
 export const REMOTE_DISCONNECT_DRAIN_LOW_LATENCY_MS = 250;
+export const HANDOFF_DRAIN_LOCKED_MS = 950;
+export const HANDOFF_DRAIN_LOW_LATENCY_MS = 180;
+export const HANDOFF_EARLY_SWITCH_HEADROOM_MS = 220;
+
+export function computeHandoffDrainMs({
+  hasAvatarBridge = false,
+  syncMode = 'locked',
+  lastSpeakingEndedAt = 0,
+  now = Date.now(),
+  lockedDrainMs = HANDOFF_DRAIN_LOCKED_MS,
+  lowLatencyDrainMs = HANDOFF_DRAIN_LOW_LATENCY_MS,
+} = {}) {
+  if (!hasAvatarBridge) return 0;
+  const windowMs = syncMode === 'locked' ? lockedDrainMs : lowLatencyDrainMs;
+  if (windowMs <= 0) return 0;
+  if (!Number.isFinite(lastSpeakingEndedAt) || lastSpeakingEndedAt <= 0) return windowMs;
+  const elapsed = Math.max(0, now - lastSpeakingEndedAt);
+  return Math.max(0, windowMs - elapsed);
+}
 
 export function computeDisconnectDrainMs({
   hasAvatarBridge = false,

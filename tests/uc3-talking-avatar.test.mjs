@@ -9,7 +9,10 @@ import {
 } from '../public/uc3-talking-avatar-helpers.mjs';
 import { createTalkingAvatarBridge } from '../public/uc3-talking-avatar-bridge.mjs';
 import { normalizeAvatarProvider } from '../public/uc3-simli-helpers.mjs';
-import { computeDisconnectDrainMs } from '../public/uc3-tavus-helpers.mjs';
+import {
+  computeDisconnectDrainMs,
+  computeHandoffDrainMs,
+} from '../public/uc3-tavus-helpers.mjs';
 
 test('encodeTalkingAvatarAudioFrame, hasAnyTalkingAvatarSession, and normalizeAvatarProvider work accurately', () => {
   assert.equal(normalizeAvatarProvider('talking-avatar', false), 'talking-avatar');
@@ -448,6 +451,156 @@ test('createTalkingAvatarBridge flushes silence tail on speaking->disconnecting 
     assert.equal(ws.sent.some(item => typeof item === 'string' && JSON.parse(item).type === 'clear'), false);
     assert.equal(timeline.some(([ev]) => ev === 'talking_avatar_interrupt'), false);
   } finally {
+    globalThis.AudioWorkletNode = origAudioWorkletNode;
+    globalThis.MediaStream = origMediaStream;
+  }
+});
+
+test('computeHandoffDrainMs preserves full locked tail buffer and subtracts elapsed time', () => {
+  assert.equal(computeHandoffDrainMs({ hasAvatarBridge: false, syncMode: 'locked' }), 0);
+  assert.equal(
+    computeHandoffDrainMs({ hasAvatarBridge: true, syncMode: 'locked', lastSpeakingEndedAt: 0 }),
+    950
+  );
+  assert.equal(
+    computeHandoffDrainMs({
+      hasAvatarBridge: true,
+      syncMode: 'locked',
+      lastSpeakingEndedAt: 1000,
+      now: 1250,
+    }),
+    700
+  );
+  assert.equal(
+    computeHandoffDrainMs({
+      hasAvatarBridge: true,
+      syncMode: 'locked',
+      lastSpeakingEndedAt: 1000,
+      now: 2500,
+    }),
+    0
+  );
+  assert.equal(
+    computeHandoffDrainMs({
+      hasAvatarBridge: true,
+      syncMode: 'low-latency',
+      lastSpeakingEndedAt: 1000,
+      now: 1050,
+    }),
+    130
+  );
+});
+
+test('createTalkingAvatarBridge clamps pending handoff drain when Sarah first chunk arrives early', async () => {
+  let workletInstance = null;
+  const origAudioWorkletNode = globalThis.AudioWorkletNode;
+  const origMediaStream = globalThis.MediaStream;
+
+  globalThis.AudioWorkletNode = class MockAudioWorkletNode {
+    constructor() {
+      this.port = { onmessage: null, postMessage() {} };
+      workletInstance = this;
+    }
+    connect() {}
+    disconnect() {}
+  };
+  globalThis.MediaStream = class MockMediaStream {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+  };
+
+  const peerConnections = [];
+  class MockPeerConnection {
+    constructor() {
+      this.ontrack = null;
+      this.onconnectionstatechange = null;
+      peerConnections.push(this);
+    }
+    async setRemoteDescription() {}
+    async createAnswer() { return { type: 'answer', sdp: 'v=0-answer' }; }
+    async setLocalDescription(desc) { this.localDescription = desc; }
+    close() {}
+  }
+  class MockWebSocket {
+    constructor() {
+      this.readyState = 1;
+      this.sent = [];
+      this.onmessage = null;
+      queueMicrotask(() => {
+        this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) });
+      });
+    }
+    send(payload) {
+      this.sent.push(payload);
+      if (typeof payload === 'string') {
+        const msg = JSON.parse(payload);
+        if (msg.type === 'view') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: 'view_offer', id: msg.id, viewId: 'v-1', sdp: 'v=0-offer' }) });
+          });
+        } else if (msg.type === 'view_answer') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: 'view_ready', id: msg.id, viewId: msg.viewId }) });
+            const pc = peerConnections.at(-1);
+            pc?.ontrack?.({ track: { kind: 'video', id: 'vid-1' } });
+            pc?.ontrack?.({ track: { kind: 'audio', id: 'aud-1' } });
+          });
+        }
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+
+  const mockAudioContext = {
+    destination: {},
+    audioWorklet: { async addModule() {} },
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; },
+  };
+  const videos = { liam: createMockVideoElement(), sarah: createMockVideoElement() };
+  const timeline = [];
+  const displaySwitches = [];
+  let bridge = null;
+
+  try {
+    bridge = await createTalkingAvatarBridge({
+      audioContext: mockAudioContext,
+      sessions: {
+        liam: { wsUrl: 'wss://example/ws/liam', sampleRate: 24000 },
+        sarah: { wsUrl: 'wss://example/ws/sarah', sampleRate: 24000 },
+      },
+      videos,
+      connectTimeoutMs: 200,
+      WebSocketImpl: MockWebSocket,
+      RTCPeerConnectionImpl: MockPeerConnection,
+      onTimelineEvent: (ev, detail) => timeline.push([ev, detail]),
+      onDisplaySwitched: (from, to) => displaySwitches.push([from, to]),
+    });
+
+    await new Promise(r => setTimeout(r, 25));
+    bridge.syncAgentSource({ connect() {}, disconnect() {} });
+
+    bridge.setActiveCharacter('sarah', { graceful: true, drainMs: 650 });
+    assert.equal(bridge.getState().activeCharacter, 'liam');
+
+    bridge.setUltravoxStatus('speaking');
+    const pcm = new Int16Array(TALKING_AVATAR_CHUNK_SAMPLES);
+    pcm.fill(3000);
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcm.buffer, rms: 0.1 } });
+
+    const clampEv = timeline.find(([ev]) => ev === 'handoff_drain_clamped');
+    assert.ok(clampEv, 'expected handoff_drain_clamped when Sarah first chunk arrives during long drain');
+    assert.equal(clampEv[1].clampedMs, 220);
+
+    await new Promise(r => setTimeout(r, 270));
+    assert.equal(bridge.getState().activeCharacter, 'sarah');
+    assert.deepEqual(displaySwitches, [['liam', 'sarah']]);
+    const switchedEv = timeline.find(([ev]) => ev === 'display_switched');
+    assert.equal(switchedEv[1].earlyClamped, true);
+  } finally {
+    await bridge?.dispose({ graceful: true });
     globalThis.AudioWorkletNode = origAudioWorkletNode;
     globalThis.MediaStream = origMediaStream;
   }

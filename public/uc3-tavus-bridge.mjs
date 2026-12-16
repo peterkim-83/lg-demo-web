@@ -1,5 +1,6 @@
 import {
   CHUNK_SAMPLES,
+  HANDOFF_EARLY_SWITCH_HEADROOM_MS,
   TARGET_SAMPLE_RATE,
   buildTavusEchoMessage,
   buildTavusInterruptMessage,
@@ -82,6 +83,8 @@ export async function createTavusBridge({
   let pcmCharacter = 'liam';
   let displayCharacter = 'liam';
   let displaySwitchTimer = null;
+  let pendingDisplayTarget = null;
+  let displaySwitchDeadlineAt = 0;
   let ultravoxStatus = 'idle';
   let syncMode = initialSyncMode === 'low-latency' ? 'low-latency' : 'locked';
   let audioEl = sessionAudioElement || null;
@@ -166,6 +169,55 @@ export async function createTavusBridge({
     onStateChange?.(getSnapshot());
   }
 
+  function completeDisplaySwitch(target, { earlyClamped = false } = {}) {
+    displaySwitchTimer = null;
+    pendingDisplayTarget = null;
+    displaySwitchDeadlineAt = 0;
+    if (disposed || displayCharacter === target) return;
+    const prevDisplay = displayCharacter;
+    displayCharacter = target;
+    onTimelineEvent?.('display_switched', {
+      from: prevDisplay,
+      to: target,
+      syncMode,
+      earlyClamped,
+    });
+    emitState();
+    onDisplaySwitched?.(prevDisplay, target);
+  }
+
+  function scheduleDisplaySwitch(target, delayMs, { earlyClamped = false } = {}) {
+    if (displaySwitchTimer !== null) {
+      clearTimeout(displaySwitchTimer);
+      displaySwitchTimer = null;
+    }
+    if (delayMs <= 0) {
+      completeDisplaySwitch(target, { earlyClamped });
+      return;
+    }
+    pendingDisplayTarget = target;
+    displaySwitchDeadlineAt = Date.now() + delayMs;
+    displaySwitchTimer = setTimeout(() => {
+      completeDisplaySwitch(target, { earlyClamped });
+    }, delayMs);
+  }
+
+  function clampPendingDisplaySwitchForFirstChunk() {
+    if (displaySwitchTimer === null || !pendingDisplayTarget || pendingDisplayTarget !== pcmCharacter) return;
+    const maxRemainingMs = syncMode === 'locked' ? HANDOFF_EARLY_SWITCH_HEADROOM_MS : 0;
+    const remainingMs = Math.max(0, displaySwitchDeadlineAt - Date.now());
+    if (remainingMs > maxRemainingMs) {
+      onTimelineEvent?.('handoff_drain_clamped', {
+        provider: 'tavus',
+        target: pendingDisplayTarget,
+        prevRemainingMs: remainingMs,
+        clampedMs: maxRemainingMs,
+        syncMode,
+      });
+      scheduleDisplaySwitch(pendingDisplayTarget, maxRemainingMs, { earlyClamped: true });
+    }
+  }
+
   function newInferenceId() {
     if (typeof crypto !== 'undefined' && typeof crypto.randomUUID === 'function') {
       return crypto.randomUUID();
@@ -193,6 +245,7 @@ export async function createTavusBridge({
     sentChunkCount += 1;
     if (sentChunkCount === 1) {
       onTimelineEvent?.('tavus_utterance_first_chunk', { character: pcmCharacter, inferenceId: activeInferenceId });
+      clampPendingDisplaySwitchForFirstChunk();
     }
     const msg = buildTavusEchoMessage({
       conversationId: slot.conversationId,
@@ -466,6 +519,8 @@ export async function createTavusBridge({
         clearTimeout(displaySwitchTimer);
         displaySwitchTimer = null;
       }
+      pendingDisplayTarget = null;
+      displaySwitchDeadlineAt = 0;
       if (target === pcmCharacter && target === displayCharacter) return;
 
       if (graceful) {
@@ -477,23 +532,13 @@ export async function createTavusBridge({
           onTimelineEvent?.('pcm_target_changed', { from: prevPcm, to: target, graceful: true, drainMs });
         }
         if (drainMs > 0 && displayCharacter !== target) {
-          displaySwitchTimer = setTimeout(() => {
-            displaySwitchTimer = null;
-            if (disposed) return;
-            const prevDisplay = displayCharacter;
-            displayCharacter = target;
-            onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
-            onDisplaySwitched?.(prevDisplay, target);
-            emitState();
-          }, drainMs);
+          scheduleDisplaySwitch(target, drainMs);
           emitState();
           return;
         }
         if (displayCharacter !== target) {
-          const prevDisplay = displayCharacter;
-          displayCharacter = target;
-          onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
-          onDisplaySwitched?.(prevDisplay, target);
+          completeDisplaySwitch(target);
+          return;
         }
         emitState();
         return;
@@ -506,10 +551,8 @@ export async function createTavusBridge({
         onTimelineEvent?.('pcm_target_changed', { from: prevPcm, to: target, graceful: false, drainMs: 0 });
       }
       if (displayCharacter !== target) {
-        const prevDisplay = displayCharacter;
-        displayCharacter = target;
-        onTimelineEvent?.('display_switched', { from: prevDisplay, to: target, syncMode });
-        onDisplaySwitched?.(prevDisplay, target);
+        completeDisplaySwitch(target);
+        return;
       }
       emitState();
     },
@@ -525,6 +568,8 @@ export async function createTavusBridge({
         clearTimeout(displaySwitchTimer);
         displaySwitchTimer = null;
       }
+      pendingDisplayTarget = null;
+      displaySwitchDeadlineAt = 0;
       if (graceful) {
         finishUtterance();
         try { workletNode.port.postMessage({ type: 'reset' }); } catch {}

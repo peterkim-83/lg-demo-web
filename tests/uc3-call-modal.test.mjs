@@ -100,10 +100,13 @@ test('static contracts: UC3 Executive Broadcast Modal markup, CSS craft rules, a
   assert.match(modalCss, /#A50034/i);
   assert.match(modalCss, /#F6F5F2/i);
   assert.match(modalCss, /:focus-visible/);
+  assert.match(modalCss, /\.uc3-avatar-video\.is-crossfading-out/);
 
   // Launcher & modal controller wiring
   assert.doesNotMatch(launcherSrc, /window\.open\s*\(/);
   assert.match(modalSrc, /computeDisconnectDrainMs/);
+  assert.match(modalSrc, /computeHandoffDrainMs/);
+  assert.match(modalSrc, /is-crossfading-out/);
   assert.match(modalSrc, /disconnect_drain_start/);
   assert.match(modalSrc, /graceful/);
   assert.match(modalSrc, /showModal\(\)/);

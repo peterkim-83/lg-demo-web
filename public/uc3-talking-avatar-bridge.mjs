@@ -1,4 +1,7 @@
-import { shouldForwardEchoChunk } from './uc3-tavus-helpers.mjs';
+import {
+  HANDOFF_EARLY_SWITCH_HEADROOM_MS,
+  shouldForwardEchoChunk,
+} from './uc3-tavus-helpers.mjs';
 import {
   TALKING_AVATAR_CHUNK_SAMPLES,
   TALKING_AVATAR_SAMPLE_RATE,
@@ -75,6 +78,8 @@ export async function createTalkingAvatarBridge({
   let pcmCharacter = 'liam';
   let displayCharacter = 'liam';
   let displaySwitchTimer = null;
+  let pendingDisplayTarget = null;
+  let displaySwitchDeadlineAt = 0;
   let ultravoxStatus = 'idle';
   let syncMode = initialSyncMode === 'low-latency' ? 'low-latency' : 'locked';
   let audioEl = sessionAudioElement || null;
@@ -158,6 +163,55 @@ export async function createTalkingAvatarBridge({
     onStateChange?.(getSnapshot());
   }
 
+  function completeDisplaySwitch(target, { earlyClamped = false } = {}) {
+    displaySwitchTimer = null;
+    pendingDisplayTarget = null;
+    displaySwitchDeadlineAt = 0;
+    if (disposed || displayCharacter === target) return;
+    const prevDisplay = displayCharacter;
+    displayCharacter = target;
+    onTimelineEvent?.('display_switched', {
+      from: prevDisplay,
+      to: target,
+      syncMode,
+      earlyClamped,
+    });
+    emitState();
+    onDisplaySwitched?.(prevDisplay, target);
+  }
+
+  function scheduleDisplaySwitch(target, delayMs, { earlyClamped = false } = {}) {
+    if (displaySwitchTimer !== null) {
+      clearTimeout(displaySwitchTimer);
+      displaySwitchTimer = null;
+    }
+    if (delayMs <= 0) {
+      completeDisplaySwitch(target, { earlyClamped });
+      return;
+    }
+    pendingDisplayTarget = target;
+    displaySwitchDeadlineAt = Date.now() + delayMs;
+    displaySwitchTimer = setTimeout(() => {
+      completeDisplaySwitch(target, { earlyClamped });
+    }, delayMs);
+  }
+
+  function clampPendingDisplaySwitchForFirstChunk() {
+    if (displaySwitchTimer === null || !pendingDisplayTarget || pendingDisplayTarget !== pcmCharacter) return;
+    const maxRemainingMs = syncMode === 'locked' ? HANDOFF_EARLY_SWITCH_HEADROOM_MS : 0;
+    const remainingMs = Math.max(0, displaySwitchDeadlineAt - Date.now());
+    if (remainingMs > maxRemainingMs) {
+      onTimelineEvent?.('handoff_drain_clamped', {
+        provider: 'talking-avatar',
+        target: pendingDisplayTarget,
+        prevRemainingMs: remainingMs,
+        clampedMs: maxRemainingMs,
+        syncMode,
+      });
+      scheduleDisplaySwitch(pendingDisplayTarget, maxRemainingMs, { earlyClamped: true });
+    }
+  }
+
   function sendPcmChunk(int16Array) {
     const slot = slotStates[pcmCharacter];
     if (!slot?.joined || !slot.ws || slot.ws.readyState !== 1) {
@@ -182,6 +236,7 @@ export async function createTalkingAvatarBridge({
         character: pcmCharacter,
         byteLength: frame.length,
       });
+      clampPendingDisplaySwitchForFirstChunk();
     }
     try {
       slot.ws.send(frame);
@@ -568,6 +623,8 @@ export async function createTalkingAvatarBridge({
         clearTimeout(displaySwitchTimer);
         displaySwitchTimer = null;
       }
+      pendingDisplayTarget = null;
+      displaySwitchDeadlineAt = 0;
       if (target === pcmCharacter && target === displayCharacter) return;
 
       if (graceful) {
@@ -584,31 +641,13 @@ export async function createTalkingAvatarBridge({
           });
         }
         if (drainMs > 0 && displayCharacter !== target) {
-          displaySwitchTimer = setTimeout(() => {
-            displaySwitchTimer = null;
-            if (disposed) return;
-            const prevDisplay = displayCharacter;
-            displayCharacter = target;
-            onTimelineEvent?.('display_switched', {
-              from: prevDisplay,
-              to: target,
-              syncMode,
-            });
-            onDisplaySwitched?.(prevDisplay, target);
-            emitState();
-          }, drainMs);
+          scheduleDisplaySwitch(target, drainMs);
           emitState();
           return;
         }
         if (displayCharacter !== target) {
-          const prevDisplay = displayCharacter;
-          displayCharacter = target;
-          onTimelineEvent?.('display_switched', {
-            from: prevDisplay,
-            to: target,
-            syncMode,
-          });
-          onDisplaySwitched?.(prevDisplay, target);
+          completeDisplaySwitch(target);
+          return;
         }
         emitState();
         return;
@@ -626,14 +665,8 @@ export async function createTalkingAvatarBridge({
         });
       }
       if (displayCharacter !== target) {
-        const prevDisplay = displayCharacter;
-        displayCharacter = target;
-        onTimelineEvent?.('display_switched', {
-          from: prevDisplay,
-          to: target,
-          syncMode,
-        });
-        onDisplaySwitched?.(prevDisplay, target);
+        completeDisplaySwitch(target);
+        return;
       }
       emitState();
     },
@@ -649,6 +682,8 @@ export async function createTalkingAvatarBridge({
         clearTimeout(displaySwitchTimer);
         displaySwitchTimer = null;
       }
+      pendingDisplayTarget = null;
+      displaySwitchDeadlineAt = 0;
       if (graceful) {
         finishUtterance();
         try { workletNode.port.postMessage({ type: 'reset' }); } catch {}

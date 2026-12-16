@@ -1,6 +1,7 @@
 import { LIAM_ADDITIONAL_MESSAGES, UltravoxSession, connectUc3Session } from './uc3-session.mjs';
 import {
   computeDisconnectDrainMs,
+  computeHandoffDrainMs,
   createCharacterController,
   createTranscriptStore,
   isHandoffInvokingMessage,
@@ -52,6 +53,7 @@ const BASE_STATUS_LABELS = {
 };
 
 const SARAH_PREWARM_TTL_MS = 25000;
+const LIAM_POST_HANDOFF_STOP_DELAY_MS = 480;
 
 export {
   buildToolActivityLabel,
@@ -331,6 +333,7 @@ export function createUc3CallModalController(modalEl) {
       sarahSessionFailedMessage: '',
       pendingSarahSession: null,
       liamStoppedAfterHandoff: false,
+      liamStopTimer: null,
       sarahPrewarmTimer: null,
       disconnectDrainTimer: null,
       callTimerInterval: null,
@@ -455,6 +458,9 @@ export function createUc3CallModalController(modalEl) {
         : (state.characterController?.activeCharacter || 'liam');
 
       videoLiam.classList.toggle('is-active', avatarEnabled && activeChar === 'liam');
+      if (activeChar === 'liam') {
+        videoLiam.classList.remove('is-crossfading-out');
+      }
       videoSarah.classList.toggle('is-active', avatarEnabled && activeChar === 'sarah');
 
       const meta = CHARACTER_META[activeChar] || CHARACTER_META.liam;
@@ -691,8 +697,12 @@ export function createUc3CallModalController(modalEl) {
       state.abortController.abort();
       clearSarahPrewarmTimer();
       clearDisconnectDrainTimer();
+      clearTimeout(state.liamStopTimer);
+      state.liamStopTimer = null;
       clearTimeout(state.toolActivityTimer);
       clearTimeout(state.copyFeedbackTimer);
+      videoLiam.classList.remove('is-crossfading-out');
+      videoSarah.classList.remove('is-crossfading-out');
       if (state.callTimerInterval !== null) {
         clearInterval(state.callTimerInterval);
         state.callTimerInterval = null;
@@ -916,8 +926,8 @@ export function createUc3CallModalController(modalEl) {
 
     videoLiam.srcObject = null;
     videoSarah.srcObject = null;
-    videoLiam.classList.remove('is-active');
-    videoSarah.classList.remove('is-active');
+    videoLiam.classList.remove('is-active', 'is-crossfading-out');
+    videoSarah.classList.remove('is-active', 'is-crossfading-out');
     audioUnlockBar.hidden = true;
 
     stageOverlay.hidden = false;
@@ -950,16 +960,13 @@ export function createUc3CallModalController(modalEl) {
           requestSarahAvatar(reason || 'character_switched');
         }
         const isGraceful = reason === 'tool_used_after_speech' || reason === 'tool_used';
-        let drainMs = 0;
-        if (isGraceful && state.avatarBridge) {
-          if (state.syncMode === 'locked') {
-            drainMs = state.lastSpeakingEndedAt > 0
-              ? Math.max(0, 450 - (Date.now() - state.lastSpeakingEndedAt))
-              : 450;
-          } else {
-            drainMs = 120;
-          }
-        }
+        const drainMs = isGraceful
+          ? computeHandoffDrainMs({
+              hasAvatarBridge: Boolean(state.avatarBridge),
+              syncMode: state.syncMode,
+              lastSpeakingEndedAt: state.lastSpeakingEndedAt,
+            })
+          : 0;
         logTimeline('character_switched', {
           nextCharacter,
           reason,
@@ -1113,17 +1120,25 @@ export function createUc3CallModalController(modalEl) {
           onDisplaySwitched(prevChar, nextChar) {
             if (prevChar === 'liam' && nextChar === 'sarah' && !state.liamStoppedAfterHandoff && state.avatarBridge) {
               state.liamStoppedAfterHandoff = true;
-              void Promise.resolve(state.avatarBridge.stopCharacter('liam')).then(stoppedId => {
-                if (provider === 'tavus' && stoppedId) {
-                  void endTavusSessions?.({
-                    singleSession: { character: 'liam', conversationId: stoppedId },
+              videoLiam.classList.add('is-crossfading-out');
+              clearTimeout(state.liamStopTimer);
+              state.liamStopTimer = setTimeout(() => {
+                state.liamStopTimer = null;
+                videoLiam.classList.remove('is-crossfading-out');
+                if (state.ended || !state.avatarBridge) return;
+                void Promise.resolve(state.avatarBridge.stopCharacter('liam')).then(stoppedId => {
+                  if (provider === 'tavus' && stoppedId) {
+                    void endTavusSessions?.({
+                      singleSession: { character: 'liam', conversationId: stoppedId },
+                    });
+                  }
+                  logTimeline('avatar_liam_stopped_after_handoff', {
+                    provider,
+                    stoppedId: stoppedId || null,
+                    crossfadeDelayMs: LIAM_POST_HANDOFF_STOP_DELAY_MS,
                   });
-                }
-                logTimeline('avatar_liam_stopped_after_handoff', {
-                  provider,
-                  stoppedId: stoppedId || null,
                 });
-              });
+              }, LIAM_POST_HANDOFF_STOP_DELAY_MS);
             }
           },
           onStateChange(nextState) {
