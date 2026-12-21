@@ -10,7 +10,8 @@ import {
 
 const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
 const MAX_PRE_READY_CHUNKS = 38;
-const HANDOFF_TARGET_READY_HOLD_MS = 1200;
+const HANDOFF_TARGET_READY_HOLD_MS = 1800;
+const VIDEO_READY_FALLBACK_MS = 350;
 
 export async function createTalkingAvatarBridge({
   audioContext,
@@ -71,7 +72,31 @@ export async function createTalkingAvatarBridge({
       preReadyQueue: [],
       pendingUtteranceDone: false,
       readyWaiters: [],
+      viewReady: false,
+      iceConnected: false,
+      videoFrameReady: false,
+      requiresTransportReady: false,
+      videoReadyFallbackTimer: null,
+      cleanupVideoListeners: null,
     };
+  }
+
+  function clearSlotVideoListeners(slot) {
+    if (!slot) return;
+    if (slot.videoReadyFallbackTimer !== null) {
+      clearTimeout(slot.videoReadyFallbackTimer);
+      slot.videoReadyFallbackTimer = null;
+    }
+    if (typeof slot.cleanupVideoListeners === 'function') {
+      try { slot.cleanupVideoListeners(); } catch {}
+      slot.cleanupVideoListeners = null;
+    }
+  }
+
+  function isSlotMediaPipelineReady(slot) {
+    if (!slot || !slot.videoTrack) return false;
+    if (!slot.requiresTransportReady) return true;
+    return Boolean(slot.audioTrack && slot.viewReady && slot.iceConnected && slot.videoFrameReady);
   }
 
   function isSlotAudioVideoReady(slot) {
@@ -158,6 +183,24 @@ export async function createTalkingAvatarBridge({
       return;
     }
     videoEl.playsInline = true;
+    const existingStream = videoEl.srcObject;
+    if (
+      existingStream &&
+      typeof existingStream.getTracks === 'function' &&
+      typeof existingStream.addTrack === 'function'
+    ) {
+      const existingTracks = existingStream.getTracks();
+      const targetSet = new Set(tracks);
+      const isSubset = existingTracks.every(t => targetSet.has(t));
+      if (isSubset) {
+        const existingSet = new Set(existingTracks);
+        for (const t of tracks) {
+          if (!existingSet.has(t)) existingStream.addTrack(t);
+        }
+        videoEl.play?.().catch?.(() => {});
+        return;
+      }
+    }
     videoEl.srcObject = typeof MediaStream === 'function' ? new MediaStream(tracks) : { tracks };
     videoEl.play?.().catch?.(() => {});
   }
@@ -433,9 +476,14 @@ export async function createTalkingAvatarBridge({
       slot.connectTimer = null;
     }
     rejectPendingRequests(slot, new Error('Session closed'));
+    clearSlotVideoListeners(slot);
     slot.ready = false;
     slot.joined = false;
     slot.negotiating = false;
+    slot.viewReady = false;
+    slot.iceConnected = false;
+    slot.videoFrameReady = false;
+    slot.requiresTransportReady = false;
     slot.videoTrack = null;
     slot.audioTrack = null;
     slot.preReadyQueue.length = 0;
@@ -446,6 +494,7 @@ export async function createTalkingAvatarBridge({
     if (pc) {
       try { pc.ontrack = null; } catch {}
       try { pc.onconnectionstatechange = null; } catch {}
+      try { pc.oniceconnectionstatechange = null; } catch {}
       try { pc.close(); } catch {}
     }
 
@@ -465,6 +514,101 @@ export async function createTalkingAvatarBridge({
     resolveSlotReadyWaiters(slot, { ready: false, status: slot.status || nextStatus || 'ended' });
   }
 
+  function armVideoFrameReadyWatch(character, slot) {
+    if (!slot?.requiresTransportReady || slot.videoFrameReady || slot.cleanupVideoListeners) return;
+    const videoEl = videos?.[character];
+    if (!videoEl || typeof videoEl.addEventListener !== 'function' || Number(videoEl.readyState) >= 2) {
+      slot.videoFrameReady = true;
+      return;
+    }
+    const events = ['loadeddata', 'canplay', 'playing'];
+    const onReady = () => {
+      if (disposed || slot.videoFrameReady) return;
+      slot.videoFrameReady = true;
+      clearSlotVideoListeners(slot);
+      onTimelineEvent?.('talking_avatar_video_frame_ready', {
+        character,
+        readyState: Number(videoEl.readyState) || 0,
+      });
+      checkSlotMediaReady(character);
+    };
+    for (const evt of events) {
+      videoEl.addEventListener(evt, onReady, { once: true });
+    }
+    slot.cleanupVideoListeners = () => {
+      for (const evt of events) {
+        try { videoEl.removeEventListener?.(evt, onReady); } catch {}
+      }
+    };
+  }
+
+  function armVideoReadyFallbackIfTransportLive(character, slot) {
+    if (
+      !slot?.requiresTransportReady ||
+      slot.videoFrameReady ||
+      !slot.viewReady ||
+      !slot.iceConnected ||
+      !slot.videoTrack ||
+      !slot.audioTrack
+    ) {
+      return;
+    }
+    const videoEl = videos?.[character];
+    if (Number(videoEl?.readyState) >= 2) {
+      slot.videoFrameReady = true;
+      clearSlotVideoListeners(slot);
+      return;
+    }
+    if (slot.videoReadyFallbackTimer !== null) return;
+    slot.videoReadyFallbackTimer = setTimeout(() => {
+      slot.videoReadyFallbackTimer = null;
+      if (disposed || slot.videoFrameReady) return;
+      slot.videoFrameReady = true;
+      clearSlotVideoListeners(slot);
+      onTimelineEvent?.('talking_avatar_video_frame_ready', {
+        character,
+        readyState: Number(videos?.[character]?.readyState) || 0,
+        fallbackTimer: true,
+      });
+      checkSlotMediaReady(character);
+    }, VIDEO_READY_FALLBACK_MS);
+  }
+
+  function checkSlotMediaReady(character) {
+    const slot = slotStates[character];
+    if (disposed || !slot) return;
+    if (slot.requiresTransportReady) {
+      armVideoFrameReadyWatch(character, slot);
+      armVideoReadyFallbackIfTransportLive(character, slot);
+    }
+    if (!isSlotMediaPipelineReady(slot)) return;
+    const wasReady = slot.status === 'ready' && slot.joined;
+    slot.joined = true;
+    slot.status = 'ready';
+    if (slot.connectTimer !== null) {
+      clearTimeout(slot.connectTimer);
+      slot.connectTimer = null;
+    }
+    if (!wasReady && slot.requiresTransportReady) {
+      onTimelineEvent?.('talking_avatar_slot_ready', {
+        character,
+        kind: 'media',
+        videoReadyState: Number(videos?.[character]?.readyState) || 0,
+      });
+    }
+    if (isSlotAudioVideoReady(slot)) {
+      resolveSlotReadyWaiters(slot, { ready: true, status: slot.status });
+      flushPreReadyQueue(character);
+      if (waitingReadyTarget === character) {
+        releaseWaitingReadyHoldIfTarget(character);
+      } else {
+        emitState();
+      }
+    } else {
+      emitState();
+    }
+  }
+
   async function negotiateWebRtc(character, slot) {
     if (disposed || !slot.ws || slot.ws.readyState !== 1 || slot.negotiating) return;
     slot.negotiating = true;
@@ -473,47 +617,74 @@ export async function createTalkingAvatarBridge({
       slot.pc = null;
       try { prevPc.ontrack = null; } catch {}
       try { prevPc.onconnectionstatechange = null; } catch {}
+      try { prevPc.oniceconnectionstatechange = null; } catch {}
       try { prevPc.close(); } catch {}
+    }
+    clearSlotVideoListeners(slot);
+    slot.viewReady = false;
+    slot.iceConnected = false;
+    slot.videoFrameReady = false;
+    slot.videoTrack = null;
+    slot.audioTrack = null;
+    if (prevPc && videos?.[character]) {
+      videos[character].srcObject = null;
     }
     try {
       const pc = new RTCPeerConnectionImpl({ iceServers: DEFAULT_ICE_SERVERS });
       slot.pc = pc;
+      slot.requiresTransportReady = typeof pc.addEventListener === 'function';
       pc.ontrack = ev => {
         if (disposed || slot.pc !== pc || !ev?.track) return;
         if (ev.track.kind === 'video') {
           slot.videoTrack = ev.track;
-          slot.joined = true;
-          slot.status = 'ready';
-          if (slot.connectTimer !== null) {
-            clearTimeout(slot.connectTimer);
-            slot.connectTimer = null;
-          }
           refreshMediaStream(character);
-          onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'video' });
-          emitState();
+          if (slot.requiresTransportReady) {
+            onTimelineEvent?.('talking_avatar_track_received', { character, kind: 'video' });
+            checkSlotMediaReady(character);
+          } else {
+            slot.joined = true;
+            slot.status = 'ready';
+            if (slot.connectTimer !== null) {
+              clearTimeout(slot.connectTimer);
+              slot.connectTimer = null;
+            }
+            onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'video' });
+            emitState();
+          }
         } else if (ev.track.kind === 'audio') {
           slot.audioTrack = ev.track;
           refreshMediaStream(character);
-          onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'audio' });
-          if (isSlotAudioVideoReady(slot)) {
-            resolveSlotReadyWaiters(slot, { ready: true, status: slot.status });
-            flushPreReadyQueue(character);
-            if (waitingReadyTarget === character) {
-              releaseWaitingReadyHoldIfTarget(character);
-            } else {
-              emitState();
-            }
+          if (slot.requiresTransportReady) {
+            onTimelineEvent?.('talking_avatar_track_received', { character, kind: 'audio' });
           } else {
-            emitState();
+            onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'audio' });
           }
+          checkSlotMediaReady(character);
         }
       };
-      pc.onconnectionstatechange = () => {
+      const handleTransportState = () => {
         if (disposed || slot.pc !== pc) return;
         if (pc.connectionState === 'failed' && slot.ready && slot.ws?.readyState === 1) {
           void negotiateWebRtc(character, slot);
+          return;
+        }
+        if (
+          !slot.iceConnected &&
+          (pc.connectionState === 'connected' ||
+            pc.iceConnectionState === 'connected' ||
+            pc.iceConnectionState === 'completed')
+        ) {
+          slot.iceConnected = true;
+          onTimelineEvent?.('talking_avatar_transport_connected', {
+            character,
+            connectionState: pc.connectionState || null,
+            iceConnectionState: pc.iceConnectionState || null,
+          });
+          checkSlotMediaReady(character);
         }
       };
+      pc.onconnectionstatechange = handleTransportState;
+      pc.oniceconnectionstatechange = handleTransportState;
 
       const offer = await sendWsRequest(slot, { type: 'view' });
       if (disposed || slot.pc !== pc) return;
@@ -526,6 +697,10 @@ export async function createTalkingAvatarBridge({
         viewId: offer.viewId,
         sdp: pc.localDescription?.sdp || answer?.sdp,
       });
+      if (disposed || slot.pc !== pc) return;
+      slot.viewReady = true;
+      handleTransportState();
+      checkSlotMediaReady(character);
     } catch (err) {
       console.warn(`[uc3-talking-avatar] WebRTC negotiation failed (${character}):`, err);
       if (!disposed && slot.status !== 'ended') {

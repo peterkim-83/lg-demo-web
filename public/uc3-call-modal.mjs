@@ -1119,6 +1119,9 @@ export function createUc3CallModalController(modalEl) {
         if (!avatarEnabled || provider !== 'talking-avatar' || state.ended || earlyBridgeStarted) return bridgePromise;
         if (!hasAnyTalkingAvatarSession(payload)) return bridgePromise;
         earlyBridgeStarted = true;
+        if (payload?.sessions?.sarah?.wsUrl) {
+          state.sarahSessionRequested = true;
+        }
         bridgePromise = createTalkingAvatarBridge({
           audioContext: state.audioContext,
           sessions: payload.sessions,

@@ -246,12 +246,16 @@ export function initLiamLauncher(
         return payload;
       });
 
+      const initialCharacters = targetProvider === 'talking-avatar' ? ['liam', 'sarah'] : ['liam'];
       if (targetProvider !== 'none') {
         startedCharacters.add(`${targetProvider}:liam`);
       }
       const avatarRace = targetProvider === 'none'
         ? Promise.resolve({ payload: null, error: null })
-        : requestAvatarSessions(targetProvider, ['liam'], token, signal).then(res => {
+        : requestAvatarSessions(targetProvider, initialCharacters, token, signal).then(res => {
+          if (res?.payload?.sessions?.sarah?.wsUrl) {
+            startedCharacters.add(`${targetProvider}:sarah`);
+          }
           if (!callClosed && targetProvider === 'talking-avatar' && res?.payload) {
             try {
               onEarlyAvatarPayload?.(targetProvider, res.payload);
