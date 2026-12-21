@@ -1015,7 +1015,128 @@ export function createUc3CallModalController(modalEl) {
       await prepareAuth?.();
       if (state.ended) return;
 
-      const callPayload = await createCallAndAvatar(provider, state.abortController.signal);
+      const bridgeCallbacks = avatarEnabled ? {
+        onTimelineEvent(event, detail) {
+          logTimeline(event, detail);
+        },
+        onDisplaySwitched(prevChar, nextChar) {
+          if (prevChar === 'liam' && nextChar === 'sarah' && !state.liamStoppedAfterHandoff && state.avatarBridge) {
+            state.liamStoppedAfterHandoff = true;
+            videoLiam.classList.add('is-crossfading-out');
+            clearTimeout(state.liamStopTimer);
+            state.liamStopTimer = setTimeout(() => {
+              state.liamStopTimer = null;
+              videoLiam.classList.remove('is-crossfading-out');
+              if (state.ended || !state.avatarBridge) return;
+              void Promise.resolve(state.avatarBridge.stopCharacter('liam')).then(stoppedId => {
+                if (provider === 'tavus' && stoppedId) {
+                  void endTavusSessions?.({
+                    singleSession: { character: 'liam', conversationId: stoppedId },
+                  });
+                }
+                logTimeline('avatar_liam_stopped_after_handoff', {
+                  provider,
+                  stoppedId: stoppedId || null,
+                  crossfadeDelayMs: LIAM_POST_HANDOFF_STOP_DELAY_MS,
+                });
+              });
+            }, LIAM_POST_HANDOFF_STOP_DELAY_MS);
+          }
+        },
+        onStateChange(nextState) {
+          state.latestBridgeState = nextState;
+          renderStageSurface();
+        },
+      } : null;
+
+      const attachReadyBridge = bridge => {
+        if (state.ended) {
+          void bridge.dispose();
+          return;
+        }
+        state.avatarBridge = bridge;
+        logTimeline('avatar_bridge_attached', {
+          provider,
+          activeCharacter: state.characterController.activeCharacter,
+          hasPendingSarah: Boolean(state.pendingSarahSession),
+          hasSourceNode: Boolean(state.session?.agentSourceNode),
+        });
+        if (state.session) {
+          state.avatarBridge.attachSessionAudioElement(state.session.audioElement);
+        }
+        state.avatarBridge.setSyncMode(state.syncMode);
+        state.avatarBridge.setActiveCharacter(state.characterController.activeCharacter);
+        if (state.session) {
+          state.avatarBridge.setUltravoxStatus(state.session.status);
+          state.avatarBridge.syncAgentSource(state.session.agentSourceNode);
+        }
+        if (state.pendingSarahSession) {
+          const queued = state.pendingSarahSession;
+          state.pendingSarahSession = null;
+          state.avatarBridge.startCharacter('sarah', queued);
+        } else if (state.sarahSessionFailedMessage) {
+          state.avatarBridge.markCharacterFailed('sarah', state.sarahSessionFailedMessage);
+        }
+        if (state.characterController.activeCharacter === 'sarah' && !state.liamStoppedAfterHandoff) {
+          state.liamStoppedAfterHandoff = true;
+          void Promise.resolve(state.avatarBridge.stopCharacter('liam')).then(stoppedId => {
+            if (provider === 'tavus' && stoppedId) {
+              void endTavusSessions?.({
+                singleSession: { character: 'liam', conversationId: stoppedId },
+              });
+            }
+            logTimeline('avatar_liam_stopped_after_handoff', {
+              provider,
+              stoppedId: stoppedId || null,
+            });
+          });
+        }
+        renderStageSurface();
+      };
+
+      const handleBridgeInitError = (providerName, err) => {
+        console.warn(`[uc3-${providerName}] bridge initialization failed:`, err);
+        logTimeline('avatar_bridge_init_error', {
+          provider: providerName,
+          error: err?.message || String(err || ''),
+        });
+        if (state.session?.audioElement) state.session.audioElement.muted = false;
+        videoLiam.muted = true;
+        videoSarah.muted = true;
+        if (audioLiam) audioLiam.muted = true;
+        if (audioSarah) audioSarah.muted = true;
+        state.latestBridgeState = {
+          activeCharacter: state.characterController.activeCharacter,
+          slots: { liam: 'fallback', sarah: 'fallback' },
+          hasAudio: { liam: false, sarah: false },
+        };
+        renderStageSurface();
+      };
+
+      let bridgePromise = null;
+      let earlyBridgeStarted = false;
+      const startTalkingAvatarBridgeEarly = payload => {
+        if (!avatarEnabled || provider !== 'talking-avatar' || state.ended || earlyBridgeStarted) return bridgePromise;
+        if (!hasAnyTalkingAvatarSession(payload)) return bridgePromise;
+        earlyBridgeStarted = true;
+        bridgePromise = createTalkingAvatarBridge({
+          audioContext: state.audioContext,
+          sessions: payload.sessions,
+          videos: { liam: videoLiam, sarah: videoSarah },
+          sessionAudioElement: state.session?.audioElement || null,
+          syncMode: state.syncMode,
+          ...bridgeCallbacks,
+        }).then(attachReadyBridge).catch(err => handleBridgeInitError('talking-avatar', err));
+        return bridgePromise;
+      };
+
+      const callPayload = await createCallAndAvatar(provider, state.abortController.signal, {
+        onEarlyAvatarPayload(earlyProvider, earlyPayload) {
+          if (earlyProvider === 'talking-avatar' && hasAnyTalkingAvatarSession(earlyPayload)) {
+            startTalkingAvatarBridgeEarly(earlyPayload);
+          }
+        },
+      });
       if (state.ended) return;
 
       state.callId = callPayload.callId;
@@ -1032,6 +1153,11 @@ export function createUc3CallModalController(modalEl) {
         audioContext: state.audioContext,
         additionalMessages: new Set(LIAM_ADDITIONAL_MESSAGES),
       });
+      if (state.avatarBridge) {
+        state.avatarBridge.attachSessionAudioElement(state.session.audioElement);
+        state.avatarBridge.setUltravoxStatus(state.session.status);
+        state.avatarBridge.syncAgentSource(state.session.agentSourceNode);
+      }
 
       state.session.addEventListener('data_message', ev => {
         const msg = ev.message;
@@ -1078,16 +1204,17 @@ export function createUc3CallModalController(modalEl) {
         const beforeOrdinals = new Set(state.transcriptStore.list().map(item => item.ordinal));
         state.transcriptStore.update(list, state.characterController.activeCharacter);
 
-        if (lastAgent?.text) {
+        const trimmedAgentText = String(lastAgent?.text || '').trim();
+        if (trimmedAgentText) {
           if (Number.isFinite(lastAgent.ordinal) && !state.seenAgentOrdinals.has(lastAgent.ordinal)) {
             state.seenAgentOrdinals.add(lastAgent.ordinal);
             logTimeline('agent_transcript_new', {
               ordinal: lastAgent.ordinal,
               activeCharacter: state.characterController.activeCharacter,
-              preview: lastAgent.text.slice(0, 60),
+              preview: trimmedAgentText.slice(0, 60),
             });
           }
-          const switched = state.characterController.handleAgentTranscript(lastAgent.text, {
+          const switched = state.characterController.handleAgentTranscript(trimmedAgentText, {
             ordinal: lastAgent.ordinal,
           });
           if (switched && Number.isFinite(lastAgent.ordinal) && !beforeOrdinals.has(lastAgent.ordinal)) {
@@ -1095,7 +1222,7 @@ export function createUc3CallModalController(modalEl) {
           } else if (
             state.characterController.activeCharacter === 'liam' &&
             !state.sarahSessionRequested &&
-            shouldPrewarmSarahForAgentTranscript(lastAgent.text)
+            shouldPrewarmSarahForAgentTranscript(trimmedAgentText)
           ) {
             requestSarahAvatar('prewarm_transcript');
           }
@@ -1105,7 +1232,7 @@ export function createUc3CallModalController(modalEl) {
             logTimeline('agent_transcript_final', {
               ordinal: lastAgent.ordinal,
               speakerLabel: stored?.speakerLabel || state.characterController.activeCharacter,
-              preview: lastAgent.text.slice(-60),
+              preview: trimmedAgentText.slice(-60),
             });
           }
         }
@@ -1113,100 +1240,6 @@ export function createUc3CallModalController(modalEl) {
       });
 
       if (avatarEnabled) {
-        const bridgeCallbacks = {
-          onTimelineEvent(event, detail) {
-            logTimeline(event, detail);
-          },
-          onDisplaySwitched(prevChar, nextChar) {
-            if (prevChar === 'liam' && nextChar === 'sarah' && !state.liamStoppedAfterHandoff && state.avatarBridge) {
-              state.liamStoppedAfterHandoff = true;
-              videoLiam.classList.add('is-crossfading-out');
-              clearTimeout(state.liamStopTimer);
-              state.liamStopTimer = setTimeout(() => {
-                state.liamStopTimer = null;
-                videoLiam.classList.remove('is-crossfading-out');
-                if (state.ended || !state.avatarBridge) return;
-                void Promise.resolve(state.avatarBridge.stopCharacter('liam')).then(stoppedId => {
-                  if (provider === 'tavus' && stoppedId) {
-                    void endTavusSessions?.({
-                      singleSession: { character: 'liam', conversationId: stoppedId },
-                    });
-                  }
-                  logTimeline('avatar_liam_stopped_after_handoff', {
-                    provider,
-                    stoppedId: stoppedId || null,
-                    crossfadeDelayMs: LIAM_POST_HANDOFF_STOP_DELAY_MS,
-                  });
-                });
-              }, LIAM_POST_HANDOFF_STOP_DELAY_MS);
-            }
-          },
-          onStateChange(nextState) {
-            state.latestBridgeState = nextState;
-            renderStageSurface();
-          },
-        };
-
-        const attachReadyBridge = bridge => {
-          if (state.ended) {
-            void bridge.dispose();
-            return;
-          }
-          state.avatarBridge = bridge;
-          logTimeline('avatar_bridge_attached', {
-            provider,
-            activeCharacter: state.characterController.activeCharacter,
-            hasPendingSarah: Boolean(state.pendingSarahSession),
-            hasSourceNode: Boolean(state.session?.agentSourceNode),
-          });
-          state.avatarBridge.attachSessionAudioElement(state.session.audioElement);
-          state.avatarBridge.setSyncMode(state.syncMode);
-          state.avatarBridge.setActiveCharacter(state.characterController.activeCharacter);
-          state.avatarBridge.setUltravoxStatus(state.session.status);
-          state.avatarBridge.syncAgentSource(state.session.agentSourceNode);
-          if (state.pendingSarahSession) {
-            const queued = state.pendingSarahSession;
-            state.pendingSarahSession = null;
-            state.avatarBridge.startCharacter('sarah', queued);
-          } else if (state.sarahSessionFailedMessage) {
-            state.avatarBridge.markCharacterFailed('sarah', state.sarahSessionFailedMessage);
-          }
-          if (state.characterController.activeCharacter === 'sarah' && !state.liamStoppedAfterHandoff) {
-            state.liamStoppedAfterHandoff = true;
-            void Promise.resolve(state.avatarBridge.stopCharacter('liam')).then(stoppedId => {
-              if (provider === 'tavus' && stoppedId) {
-                void endTavusSessions?.({
-                  singleSession: { character: 'liam', conversationId: stoppedId },
-                });
-              }
-              logTimeline('avatar_liam_stopped_after_handoff', {
-                provider,
-                stoppedId: stoppedId || null,
-              });
-            });
-          }
-          renderStageSurface();
-        };
-
-        const handleBridgeInitError = (providerName, err) => {
-          console.warn(`[uc3-${providerName}] bridge initialization failed:`, err);
-          logTimeline('avatar_bridge_init_error', {
-            provider: providerName,
-            error: err?.message || String(err || ''),
-          });
-          if (state.session?.audioElement) state.session.audioElement.muted = false;
-          videoLiam.muted = true;
-          videoSarah.muted = true;
-          if (audioLiam) audioLiam.muted = true;
-          if (audioSarah) audioSarah.muted = true;
-          state.latestBridgeState = {
-            activeCharacter: state.characterController.activeCharacter,
-            slots: { liam: 'fallback', sarah: 'fallback' },
-            hasAudio: { liam: false, sarah: false },
-          };
-          renderStageSurface();
-        };
-
         if (provider === 'simli' && hasAnySimliSession(callPayload.simli)) {
           createSimliBridge({
             audioContext: state.audioContext,
@@ -1217,15 +1250,8 @@ export function createUc3CallModalController(modalEl) {
             syncMode: state.syncMode,
             ...bridgeCallbacks,
           }).then(attachReadyBridge).catch(err => handleBridgeInitError('simli', err));
-        } else if (provider === 'talking-avatar' && hasAnyTalkingAvatarSession(callPayload.talkingAvatar)) {
-          createTalkingAvatarBridge({
-            audioContext: state.audioContext,
-            sessions: callPayload.talkingAvatar.sessions,
-            videos: { liam: videoLiam, sarah: videoSarah },
-            sessionAudioElement: state.session.audioElement,
-            syncMode: state.syncMode,
-            ...bridgeCallbacks,
-          }).then(attachReadyBridge).catch(err => handleBridgeInitError('talking-avatar', err));
+        } else if (provider === 'talking-avatar' && (earlyBridgeStarted || hasAnyTalkingAvatarSession(callPayload.talkingAvatar))) {
+          startTalkingAvatarBridgeEarly(callPayload.talkingAvatar);
         } else if (provider === 'tavus' && callPayload.tavus?.sessions) {
           createTavusBridge({
             audioContext: state.audioContext,
@@ -1242,6 +1268,25 @@ export function createUc3CallModalController(modalEl) {
             hasAudio: { liam: false, sarah: false },
           };
           renderStageSurface();
+        }
+      }
+
+      if (avatarEnabled && provider === 'talking-avatar' && bridgePromise) {
+        connectSubtitleEl.textContent = 'Liam 실사 아바타 영상·음성 채널을 동기화하고 있습니다...';
+        await bridgePromise;
+        if (state.ended) return;
+        if (state.avatarBridge?.waitForCharacterReady) {
+          const waitStart = performance.now();
+          const waitRes = await state.avatarBridge.waitForCharacterReady('liam', 11000);
+          logTimeline('avatar_initial_ready_wait_done', {
+            provider,
+            character: 'liam',
+            waitedMs: Math.round(performance.now() - waitStart),
+            ready: Boolean(waitRes?.ready),
+            slotStatus: waitRes?.status || 'unknown',
+            timedOut: Boolean(waitRes?.timedOut),
+          });
+          if (state.ended) return;
         }
       }
 

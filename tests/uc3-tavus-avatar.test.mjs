@@ -232,6 +232,26 @@ test('createTranscriptStore freezes earlier Liam ordinals after switching to Sar
   }).length, 1);
 });
 
+test('createTranscriptStore ignores whitespace-only ghost turns and trims real text', () => {
+  const store = createTranscriptStore({ customerName: 'James' });
+  store.update([
+    { ordinal: 0, speaker: 'agent', text: '\n', isFinal: false },
+    { ordinal: 1, speaker: 'agent', text: '\n  Hi James, Liam here.\n', isFinal: true },
+    { ordinal: 2, speaker: 'agent', text: '   \n\t  ', isFinal: true },
+  ], 'liam');
+
+  const items = store.list();
+  assert.equal(items.length, 1);
+  assert.equal(items[0].ordinal, 1);
+  assert.equal(items[0].text, 'Hi James, Liam here.');
+
+  // Subsequent whitespace-only update on an existing real ordinal preserves its text
+  store.update([
+    { ordinal: 1, speaker: 'agent', text: '\n', isFinal: true },
+  ], 'liam');
+  assert.equal(store.list()[0].text, 'Hi James, Liam here.');
+});
+
 test('static contracts: uc3-session 0.6.0 compatibility, worklet dynamic sampleRate, readLead schema, and Daily multi-instance', async () => {
   const [sessionSrc, workletSrc, leadsSrc, bridgeSrc] = await Promise.all([
     readFile(new URL('../public/uc3-session.mjs', import.meta.url), 'utf8'),

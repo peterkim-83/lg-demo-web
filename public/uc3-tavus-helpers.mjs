@@ -270,9 +270,12 @@ export function createTranscriptStore({ customerName = '' } = {}) {
       const list = Array.isArray(transcripts) ? transcripts : [];
       list.forEach((item, index) => {
         if (!item) return;
+        const cleanText = String(item.text || '').trim();
         const key = Number.isFinite(item.ordinal) ? item.ordinal : index;
         const existing = entries.get(key);
+        if (!existing && !cleanText) return;
         if (!existing || existing.speaker !== item.speaker) {
+          if (!cleanText) return;
           const character = item.speaker === 'agent'
             ? (activeCharacter === 'sarah' ? 'sarah' : 'liam')
             : 'user';
@@ -281,11 +284,11 @@ export function createTranscriptStore({ customerName = '' } = {}) {
             speaker: item.speaker,
             character,
             speakerLabel: labelFor(item.speaker, character),
-            text: item.text || '',
+            text: cleanText,
             isFinal: Boolean(item.isFinal),
           });
         } else {
-          existing.text = item.text || '';
+          existing.text = cleanText || existing.text;
           existing.isFinal = Boolean(item.isFinal);
         }
       });

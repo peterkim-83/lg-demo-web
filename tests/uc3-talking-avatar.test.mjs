@@ -263,7 +263,8 @@ test('createTalkingAvatarBridge handles WebRTC negotiation, PCM streaming, clear
     assert.equal(bridge.getState().activeCharacter, 'sarah');
     assert.deepEqual(displaySwitches, [['liam', 'sarah']]);
 
-    await bridge.stopCharacter('liam');
+    const stoppedId = await bridge.stopCharacter('liam');
+    assert.equal(stoppedId, 'ava19');
     assert.equal(liamWs.closedWith, 1000);
     assert.equal(bridge.getState().slots.liam, 'ended');
     assert.equal(videos.liam.srcObject, null);
@@ -599,6 +600,187 @@ test('createTalkingAvatarBridge clamps pending handoff drain when Sarah first ch
     assert.deepEqual(displaySwitches, [['liam', 'sarah']]);
     const switchedEv = timeline.find(([ev]) => ev === 'display_switched');
     assert.equal(switchedEv[1].earlyClamped, true);
+  } finally {
+    await bridge?.dispose({ graceful: true });
+    globalThis.AudioWorkletNode = origAudioWorkletNode;
+    globalThis.MediaStream = origMediaStream;
+  }
+});
+
+test('createTalkingAvatarBridge waits for audio+video, queues pre-ready PCM, avoids route bounce on handoff, and returns fallback on error', async () => {
+  let workletInstance = null;
+  const origAudioWorkletNode = globalThis.AudioWorkletNode;
+  const origMediaStream = globalThis.MediaStream;
+
+  globalThis.AudioWorkletNode = class MockAudioWorkletNode {
+    constructor() {
+      this.port = { onmessage: null, postMessage() {} };
+      workletInstance = this;
+    }
+    connect() {}
+    disconnect() {}
+  };
+  globalThis.MediaStream = class MockMediaStream {
+    constructor(tracks) {
+      this.tracks = tracks;
+    }
+  };
+
+  const sockets = new Map();
+  const peerConnections = new Map();
+  class MockPeerConnection {
+    constructor() {
+      this.ontrack = null;
+      this.onconnectionstatechange = null;
+      this.role = this._pendingRole;
+    }
+    async setRemoteDescription() {}
+    async createAnswer() { return { type: 'answer', sdp: 'v=0-answer' }; }
+    async setLocalDescription(desc) { this.localDescription = desc; }
+    close() {}
+  }
+  class MockWebSocket {
+    constructor(url) {
+      this.url = url;
+      this.role = url.includes('/sarah') ? 'sarah' : 'liam';
+      this.readyState = 1;
+      this.sent = [];
+      this.onmessage = null;
+      this.onerror = null;
+      this.onclose = null;
+      sockets.set(this.role, this);
+    }
+    emitReadyAndNegotiate() {
+      this.onmessage?.({ data: JSON.stringify({ type: 'ready' }) });
+    }
+    emitTracks(kind) {
+      const pc = peerConnections.get(this.role);
+      pc?.ontrack?.({ track: { kind, id: `${this.role}-${kind}` } });
+    }
+    send(payload) {
+      this.sent.push(payload);
+      if (typeof payload === 'string') {
+        const msg = JSON.parse(payload);
+        if (msg.type === 'view') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: 'view_offer', id: msg.id, viewId: 'v-1', sdp: 'v=0-offer' }) });
+          });
+        } else if (msg.type === 'view_answer') {
+          queueMicrotask(() => {
+            this.onmessage?.({ data: JSON.stringify({ type: 'view_ready', id: msg.id, viewId: msg.viewId }) });
+          });
+        }
+      }
+    }
+    close() {
+      this.readyState = 3;
+    }
+  }
+  class TrackingPeerConnection extends MockPeerConnection {
+    constructor(config) {
+      super(config);
+      const pendingRole = sockets.has('sarah') && !peerConnections.has('sarah') ? 'sarah' : 'liam';
+      peerConnections.set(pendingRole, this);
+    }
+  }
+
+  const mockAudioContext = {
+    destination: {},
+    audioWorklet: { async addModule() {} },
+    createGain() { return { gain: { value: 1 }, connect() {}, disconnect() {} }; },
+  };
+  const videos = { liam: createMockVideoElement(), sarah: createMockVideoElement() };
+  const sessionAudioEl = { muted: false };
+  const timeline = [];
+  let bridge = null;
+
+  try {
+    bridge = await createTalkingAvatarBridge({
+      audioContext: mockAudioContext,
+      sessions: {
+        liam: { wsUrl: 'wss://example/ws/liam', avatarId: 'ava19', sampleRate: 24000 },
+        sarah: null,
+      },
+      videos,
+      sessionAudioElement: sessionAudioEl,
+      syncMode: 'locked',
+      connectTimeoutMs: 500,
+      WebSocketImpl: MockWebSocket,
+      RTCPeerConnectionImpl: TrackingPeerConnection,
+      onTimelineEvent: (ev, detail) => timeline.push([ev, detail]),
+    });
+
+    bridge.syncAgentSource({ connect() {}, disconnect() {} });
+    const liamWait = bridge.waitForCharacterReady('liam', 500);
+
+    // Emit Liam ready + video only: waiter must NOT resolve yet, and no duplicate ultravox route event
+    sockets.get('liam').emitReadyAndNegotiate();
+    await new Promise(r => setTimeout(r, 20));
+    sockets.get('liam').emitTracks('video');
+    let liamResolved = false;
+    liamWait.then(() => { liamResolved = true; });
+    await new Promise(r => setTimeout(r, 15));
+    assert.equal(liamResolved, false);
+
+    // Emit Liam audio: now waiter resolves and route transitions once to avatar
+    sockets.get('liam').emitTracks('audio');
+    const liamRes = await liamWait;
+    assert.deepEqual(liamRes, { ready: true, status: 'ready' });
+    const liamRoutes = timeline.filter(([ev]) => ev === 'audio_route_changed').map(([, d]) => `${d.route}:${d.displayCharacter}`);
+    assert.deepEqual(liamRoutes, ['ultravox:liam', 'avatar:liam']);
+
+    // Start Sarah (still connecting), switch gracefully with short drain while Sarah speaks
+    bridge.startCharacter('sarah', { wsUrl: 'wss://example/ws/sarah', avatarId: 'ava7', sampleRate: 24000 });
+    const routeCountBeforeHandoff = timeline.filter(([ev]) => ev === 'audio_route_changed').length;
+
+    bridge.setActiveCharacter('sarah', { graceful: true, drainMs: 25 });
+    bridge.setUltravoxStatus('speaking');
+    const pcm1 = new Int16Array(TALKING_AVATAR_CHUNK_SAMPLES).fill(1111);
+    const pcm2 = new Int16Array(TALKING_AVATAR_CHUNK_SAMPLES).fill(2222);
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcm1.buffer, rms: 0.1 } });
+    workletInstance.port.onmessage({ data: { type: 'chunk', pcm: pcm2.buffer, rms: 0.1 } });
+
+    // Let the 25ms drain expire while Sarah is still connecting -> must hold on Liam without bouncing to ultravox
+    await new Promise(r => setTimeout(r, 45));
+    assert.equal(bridge.getState().activeCharacter, 'liam');
+    assert.equal(sessionAudioEl.muted, true);
+    assert.ok(timeline.some(([ev, d]) => ev === 'handoff_waiting_target_ready' && d.target === 'sarah'));
+    const bounceRoutes = timeline.filter(([ev]) => ev === 'audio_route_changed').slice(routeCountBeforeHandoff);
+    assert.equal(bounceRoutes.length, 0, 'must not bounce to ultravox while holding for Sarah ready');
+
+    // Now Sarah completes WebRTC video + audio -> queued PCM flushes in order and display switches cleanly
+    sockets.get('sarah').emitReadyAndNegotiate();
+    await new Promise(r => setTimeout(r, 20));
+    sockets.get('sarah').emitTracks('video');
+    assert.equal(bridge.getState().activeCharacter, 'liam');
+    sockets.get('sarah').emitTracks('audio');
+
+    assert.equal(bridge.getState().activeCharacter, 'sarah');
+    assert.equal(sessionAudioEl.muted, true);
+    const sarahBinary = sockets.get('sarah').sent.filter(item => item instanceof Uint8Array);
+    assert.equal(sarahBinary.length, 2);
+    const firstView = new DataView(sarahBinary[0].buffer, sarahBinary[0].byteOffset, sarahBinary[0].byteLength);
+    const secondView = new DataView(sarahBinary[1].buffer, sarahBinary[1].byteOffset, sarahBinary[1].byteLength);
+    assert.equal(firstView.getInt16(12, true), 1111);
+    assert.equal(secondView.getInt16(12, true), 2222);
+
+    const flushEv = timeline.find(([ev]) => ev === 'talking_avatar_preready_flushed');
+    assert.ok(flushEv);
+    assert.equal(flushEv[1].chunks, 2);
+    const switchedEv = timeline.find(([ev]) => ev === 'display_switched');
+    assert.equal(switchedEv[1].waitedForReady, true);
+
+    const postHandoffRoutes = timeline.filter(([ev]) => ev === 'audio_route_changed').slice(routeCountBeforeHandoff);
+    assert.deepEqual(
+      postHandoffRoutes.map(([, d]) => `${d.route}:${d.displayCharacter}`),
+      ['avatar:sarah']
+    );
+
+    // Verify waitForCharacterReady resolves false immediately on error/fallback
+    bridge.startCharacter('liam', { wsUrl: 'wss://example/ws/liam', avatarId: 'ava19', sampleRate: 24000 });
+    await bridge.stopCharacter('liam');
+    const endedRes = await bridge.waitForCharacterReady('liam', 500);
+    assert.deepEqual(endedRes, { ready: false, status: 'ended' });
   } finally {
     await bridge?.dispose({ graceful: true });
     globalThis.AudioWorkletNode = origAudioWorkletNode;

@@ -9,6 +9,8 @@ import {
 } from './uc3-talking-avatar-helpers.mjs';
 
 const DEFAULT_ICE_SERVERS = [{ urls: 'stun:stun.l.google.com:19302' }];
+const MAX_PRE_READY_CHUNKS = 38;
+const HANDOFF_TARGET_READY_HOLD_MS = 1200;
 
 export async function createTalkingAvatarBridge({
   audioContext,
@@ -66,7 +68,23 @@ export async function createTalkingAvatarBridge({
       pendingRequests: new Map(),
       requestSeq: 0,
       negotiating: false,
+      preReadyQueue: [],
+      pendingUtteranceDone: false,
+      readyWaiters: [],
     };
+  }
+
+  function isSlotAudioVideoReady(slot) {
+    return Boolean(slot && slot.joined && slot.status === 'ready' && slot.audioTrack);
+  }
+
+  function resolveSlotReadyWaiters(slot, result) {
+    if (!slot || !Array.isArray(slot.readyWaiters) || slot.readyWaiters.length === 0) return;
+    const waiters = slot.readyWaiters.splice(0, slot.readyWaiters.length);
+    for (const waiter of waiters) {
+      clearTimeout(waiter.timer);
+      waiter.resolve(result);
+    }
   }
 
   const slotStates = {
@@ -80,6 +98,8 @@ export async function createTalkingAvatarBridge({
   let displaySwitchTimer = null;
   let pendingDisplayTarget = null;
   let displaySwitchDeadlineAt = 0;
+  let waitingReadyTarget = null;
+  let waitingReadyTimer = null;
   let ultravoxStatus = 'idle';
   let syncMode = initialSyncMode === 'low-latency' ? 'low-latency' : 'locked';
   let audioEl = sessionAudioElement || null;
@@ -110,7 +130,7 @@ export async function createTalkingAvatarBridge({
       }
     }
     const route = useAvatarAudio ? 'avatar' : 'ultravox';
-    const routeKey = `${route}:${displayCharacter}:${activeSlot?.status || 'unavailable'}:${hasAudio}:${Boolean(currentSourceNode)}:${syncMode}:${disposed}`;
+    const routeKey = `${route}:${displayCharacter}:${Boolean(audioEl?.muted)}:${syncMode}:${disposed}`;
     if (routeKey !== lastAudioRouteKey) {
       lastAudioRouteKey = routeKey;
       onTimelineEvent?.('audio_route_changed', {
@@ -163,11 +183,60 @@ export async function createTalkingAvatarBridge({
     onStateChange?.(getSnapshot());
   }
 
-  function completeDisplaySwitch(target, { earlyClamped = false } = {}) {
+  function clearWaitingReadyHold() {
+    if (waitingReadyTimer !== null) {
+      clearTimeout(waitingReadyTimer);
+      waitingReadyTimer = null;
+    }
+    waitingReadyTarget = null;
+  }
+
+  function releaseWaitingReadyHoldIfTarget(character) {
+    if (waitingReadyTarget !== character) return;
+    clearWaitingReadyHold();
+    completeDisplaySwitch(character, { allowReadyHold: false, waitedForReady: true });
+  }
+
+  function flushPreReadyQueue(character) {
+    const slot = slotStates[character];
+    if (character !== pcmCharacter || !isSlotAudioVideoReady(slot) || slot.preReadyQueue.length === 0) return;
+    const queued = slot.preReadyQueue.splice(0, slot.preReadyQueue.length);
+    for (const chunk of queued) {
+      sendPcmChunk(chunk);
+    }
+    onTimelineEvent?.('talking_avatar_preready_flushed', {
+      character,
+      chunks: queued.length,
+    });
+    if (slot.pendingUtteranceDone) {
+      slot.pendingUtteranceDone = false;
+      finishUtterance();
+    }
+  }
+
+  function completeDisplaySwitch(target, { earlyClamped = false, allowReadyHold = false, waitedForReady = false } = {}) {
     displaySwitchTimer = null;
     pendingDisplayTarget = null;
     displaySwitchDeadlineAt = 0;
     if (disposed || displayCharacter === target) return;
+    if (allowReadyHold && syncMode === 'locked') {
+      const targetSlot = slotStates[target];
+      if (targetSlot && (targetSlot.status === 'connecting' || (targetSlot.status === 'ready' && !targetSlot.audioTrack))) {
+        clearWaitingReadyHold();
+        waitingReadyTarget = target;
+        onTimelineEvent?.('handoff_waiting_target_ready', {
+          provider: 'talking-avatar',
+          target,
+          maxHoldMs: HANDOFF_TARGET_READY_HOLD_MS,
+        });
+        waitingReadyTimer = setTimeout(() => {
+          clearWaitingReadyHold();
+          completeDisplaySwitch(target, { earlyClamped, allowReadyHold: false, waitedForReady: true });
+        }, HANDOFF_TARGET_READY_HOLD_MS);
+        return;
+      }
+    }
+    clearWaitingReadyHold();
     const prevDisplay = displayCharacter;
     displayCharacter = target;
     onTimelineEvent?.('display_switched', {
@@ -175,24 +244,26 @@ export async function createTalkingAvatarBridge({
       to: target,
       syncMode,
       earlyClamped,
+      waitedForReady,
     });
     emitState();
     onDisplaySwitched?.(prevDisplay, target);
   }
 
-  function scheduleDisplaySwitch(target, delayMs, { earlyClamped = false } = {}) {
+  function scheduleDisplaySwitch(target, delayMs, { earlyClamped = false, allowReadyHold = false } = {}) {
     if (displaySwitchTimer !== null) {
       clearTimeout(displaySwitchTimer);
       displaySwitchTimer = null;
     }
+    clearWaitingReadyHold();
     if (delayMs <= 0) {
-      completeDisplaySwitch(target, { earlyClamped });
+      completeDisplaySwitch(target, { earlyClamped, allowReadyHold });
       return;
     }
     pendingDisplayTarget = target;
     displaySwitchDeadlineAt = Date.now() + delayMs;
     displaySwitchTimer = setTimeout(() => {
-      completeDisplaySwitch(target, { earlyClamped });
+      completeDisplaySwitch(target, { earlyClamped, allowReadyHold });
     }, delayMs);
   }
 
@@ -208,7 +279,10 @@ export async function createTalkingAvatarBridge({
         clampedMs: maxRemainingMs,
         syncMode,
       });
-      scheduleDisplaySwitch(pendingDisplayTarget, maxRemainingMs, { earlyClamped: true });
+      scheduleDisplaySwitch(pendingDisplayTarget, maxRemainingMs, {
+        earlyClamped: true,
+        allowReadyHold: syncMode === 'locked',
+      });
     }
   }
 
@@ -248,6 +322,10 @@ export async function createTalkingAvatarBridge({
   function finishUtterance() {
     const slot = slotStates[pcmCharacter];
     if (sentChunkCount <= 0) {
+      if (slot?.preReadyQueue?.length > 0) {
+        slot.pendingUtteranceDone = true;
+        return;
+      }
       sentChunkCount = 0;
       return;
     }
@@ -267,6 +345,10 @@ export async function createTalkingAvatarBridge({
 
   function interrupt(targetCharacter = pcmCharacter) {
     const slot = slotStates[targetCharacter];
+    if (slot) {
+      slot.preReadyQueue.length = 0;
+      slot.pendingUtteranceDone = false;
+    }
     const shouldSend = Boolean(
       slot?.joined &&
       slot.ws &&
@@ -295,9 +377,23 @@ export async function createTalkingAvatarBridge({
   workletNode.port.onmessage = event => {
     if (disposed || event.data?.type !== 'chunk') return;
     const slot = slotStates[pcmCharacter];
+    const rms = Number(event.data.rms) || 0;
+    if (slot && (slot.status === 'connecting' || (slot.status === 'ready' && !slot.audioTrack))) {
+      if (!shouldForwardEchoChunk({
+        ultravoxStatus,
+        rms,
+        sentChunkCount: sentChunkCount + slot.preReadyQueue.length,
+      })) {
+        return;
+      }
+      if (slot.preReadyQueue.length >= MAX_PRE_READY_CHUNKS) {
+        slot.preReadyQueue.shift();
+      }
+      slot.preReadyQueue.push(new Int16Array(event.data.pcm));
+      return;
+    }
     if (!slot?.joined || slot.status !== 'ready') return;
 
-    const rms = Number(event.data.rms) || 0;
     if (!shouldForwardEchoChunk({ ultravoxStatus, rms, sentChunkCount })) return;
     sendPcmChunk(new Int16Array(event.data.pcm));
   };
@@ -342,6 +438,8 @@ export async function createTalkingAvatarBridge({
     slot.negotiating = false;
     slot.videoTrack = null;
     slot.audioTrack = null;
+    slot.preReadyQueue.length = 0;
+    slot.pendingUtteranceDone = false;
 
     const pc = slot.pc;
     slot.pc = null;
@@ -364,6 +462,7 @@ export async function createTalkingAvatarBridge({
     if (!disposed && slot.status !== 'unavailable' && nextStatus) {
       slot.status = nextStatus;
     }
+    resolveSlotReadyWaiters(slot, { ready: false, status: slot.status || nextStatus || 'ended' });
   }
 
   async function negotiateWebRtc(character, slot) {
@@ -396,7 +495,17 @@ export async function createTalkingAvatarBridge({
           slot.audioTrack = ev.track;
           refreshMediaStream(character);
           onTimelineEvent?.('talking_avatar_slot_ready', { character, kind: 'audio' });
-          emitState();
+          if (isSlotAudioVideoReady(slot)) {
+            resolveSlotReadyWaiters(slot, { ready: true, status: slot.status });
+            flushPreReadyQueue(character);
+            if (waitingReadyTarget === character) {
+              releaseWaitingReadyHoldIfTarget(character);
+            } else {
+              emitState();
+            }
+          } else {
+            emitState();
+          }
         }
       };
       pc.onconnectionstatechange = () => {
@@ -426,6 +535,7 @@ export async function createTalkingAvatarBridge({
         });
         await stopSlotResources(slot, 'fallback');
         refreshMediaStream(character);
+        releaseWaitingReadyHoldIfTarget(character);
         emitState();
       }
     } finally {
@@ -453,6 +563,7 @@ export async function createTalkingAvatarBridge({
       });
       void stopSlotResources(slot, 'fallback').then(() => {
         refreshMediaStream(character);
+        releaseWaitingReadyHoldIfTarget(character);
         emitState();
       });
     }, connectTimeoutMs);
@@ -494,6 +605,7 @@ export async function createTalkingAvatarBridge({
         });
         void stopSlotResources(slot, 'fallback').then(() => {
           refreshMediaStream(character);
+          releaseWaitingReadyHoldIfTarget(character);
           emitState();
         });
       }
@@ -507,6 +619,7 @@ export async function createTalkingAvatarBridge({
       });
       void stopSlotResources(slot, 'fallback').then(() => {
         refreshMediaStream(character);
+        releaseWaitingReadyHoldIfTarget(character);
         emitState();
       });
     };
@@ -516,6 +629,7 @@ export async function createTalkingAvatarBridge({
       const nextStatus = slot.status === 'ready' ? 'ended' : 'fallback';
       void stopSlotResources(slot, nextStatus).then(() => {
         refreshMediaStream(character);
+        releaseWaitingReadyHoldIfTarget(character);
         emitState();
       });
     };
@@ -543,6 +657,10 @@ export async function createTalkingAvatarBridge({
       const slot = slotStates[target];
       if (!sessionInfo?.wsUrl) {
         slot.status = 'fallback';
+        slot.preReadyQueue.length = 0;
+        slot.pendingUtteranceDone = false;
+        resolveSlotReadyWaiters(slot, { ready: false, status: 'fallback' });
+        releaseWaitingReadyHoldIfTarget(target);
         emitState();
         return;
       }
@@ -560,20 +678,50 @@ export async function createTalkingAvatarBridge({
       const slot = slotStates[target];
       if (slot.status === 'ready' || slot.status === 'ended') return;
       slot.status = 'fallback';
+      slot.preReadyQueue.length = 0;
+      slot.pendingUtteranceDone = false;
+      resolveSlotReadyWaiters(slot, { ready: false, status: 'fallback' });
       onTimelineEvent?.('talking_avatar_slot_error', {
         character: target,
         reason: String(reason || 'failed'),
       });
+      releaseWaitingReadyHoldIfTarget(target);
       emitState();
     },
 
     async stopCharacter(character) {
       const target = character === 'sarah' ? 'sarah' : 'liam';
+      const stoppedId = slotStates[target]?.avatarId || target;
       if (pcmCharacter === target) {
         interrupt(target);
       }
       await stopCharacterSlot(target);
+      releaseWaitingReadyHoldIfTarget(target);
       emitState();
+      return stoppedId;
+    },
+
+    waitForCharacterReady(character, timeoutMs = 11000) {
+      const target = character === 'sarah' ? 'sarah' : 'liam';
+      const slot = slotStates[target];
+      if (disposed || !slot || slot.status === 'fallback' || slot.status === 'unavailable' || slot.status === 'ended') {
+        return Promise.resolve({ ready: false, status: slot?.status || 'unavailable' });
+      }
+      if (isSlotAudioVideoReady(slot)) {
+        return Promise.resolve({ ready: true, status: slot.status });
+      }
+      return new Promise(resolve => {
+        const safeTimeoutMs = Math.max(0, Number(timeoutMs) || 0);
+        const entry = {
+          resolve,
+          timer: setTimeout(() => {
+            const idx = slot.readyWaiters.indexOf(entry);
+            if (idx >= 0) slot.readyWaiters.splice(idx, 1);
+            resolve({ ready: false, status: slot.status, timedOut: true });
+          }, safeTimeoutMs),
+        };
+        slot.readyWaiters.push(entry);
+      });
     },
 
     syncAgentSource(agentSourceNode) {
@@ -625,6 +773,7 @@ export async function createTalkingAvatarBridge({
       }
       pendingDisplayTarget = null;
       displaySwitchDeadlineAt = 0;
+      clearWaitingReadyHold();
       if (target === pcmCharacter && target === displayCharacter) return;
 
       if (graceful) {
@@ -641,12 +790,12 @@ export async function createTalkingAvatarBridge({
           });
         }
         if (drainMs > 0 && displayCharacter !== target) {
-          scheduleDisplaySwitch(target, drainMs);
+          scheduleDisplaySwitch(target, drainMs, { allowReadyHold: true });
           emitState();
           return;
         }
         if (displayCharacter !== target) {
-          completeDisplaySwitch(target);
+          completeDisplaySwitch(target, { allowReadyHold: true });
           return;
         }
         emitState();
@@ -684,6 +833,7 @@ export async function createTalkingAvatarBridge({
       }
       pendingDisplayTarget = null;
       displaySwitchDeadlineAt = 0;
+      clearWaitingReadyHold();
       if (graceful) {
         finishUtterance();
         try { workletNode.port.postMessage({ type: 'reset' }); } catch {}

@@ -214,7 +214,7 @@ export function initLiamLauncher(
       return { payload: null, error: null };
     }
 
-    async function createCallAndAvatar(targetProvider, signal) {
+    async function createCallAndAvatar(targetProvider, signal, { onEarlyAvatarPayload } = {}) {
       await prepare();
       if (!user) {
         login.hidden = false;
@@ -251,7 +251,14 @@ export function initLiamLauncher(
       }
       const avatarRace = targetProvider === 'none'
         ? Promise.resolve({ payload: null, error: null })
-        : requestAvatarSessions(targetProvider, ['liam'], token, signal);
+        : requestAvatarSessions(targetProvider, ['liam'], token, signal).then(res => {
+          if (!callClosed && targetProvider === 'talking-avatar' && res?.payload) {
+            try {
+              onEarlyAvatarPayload?.(targetProvider, res.payload);
+            } catch {}
+          }
+          return res;
+        });
 
       const { callId, joinUrl } = await ultravoxPromise;
       const { payload: avatarPayload, error: avatarError } = await avatarRace;
