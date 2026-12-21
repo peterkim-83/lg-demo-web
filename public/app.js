@@ -141,21 +141,33 @@ document.addEventListener('DOMContentLoaded', () => {
     if (!sidebar || !sidebarToggleBtn) return;
     const isCollapsed = Boolean(collapsed);
     sidebar.classList.toggle('is-collapsed', isCollapsed);
+    sidebar.classList.toggle('is-pinned', !isCollapsed);
+    sidebar.classList.toggle('rail-dismissed', isCollapsed);
     sidebarToggleBtn.setAttribute('aria-expanded', String(!isCollapsed));
     sidebarToggleBtn.title = isCollapsed ? 'Expand sidebar' : 'Collapse sidebar';
     sidebarToggleBtn.textContent = isCollapsed ? '»' : '«';
   }
 
   if (sidebar && sidebarToggleBtn) {
-    let initialCollapsed = false;
+    let initialCollapsed = true;
     try {
-      initialCollapsed = window.localStorage.getItem(SIDEBAR_STORAGE_KEY) === '1';
+      const saved = window.localStorage.getItem(SIDEBAR_STORAGE_KEY);
+      if (saved === '0') initialCollapsed = false;
+      else if (saved === '1') initialCollapsed = true;
     } catch (_) {}
     applySidebarCollapsed(initialCollapsed);
 
+    const resetRailDismiss = () => {
+      sidebar.classList.remove('rail-dismissed');
+    };
+    sidebar.addEventListener('pointerleave', resetRailDismiss);
+    sidebar.addEventListener('mouseleave', resetRailDismiss);
+
     sidebarToggleBtn.addEventListener('click', () => {
+      if (document.body.classList.contains('uc7-active')) return;
       const nextCollapsed = !sidebar.classList.contains('is-collapsed');
       applySidebarCollapsed(nextCollapsed);
+      if (nextCollapsed) sidebarToggleBtn.blur();
       try {
         window.localStorage.setItem(SIDEBAR_STORAGE_KEY, nextCollapsed ? '1' : '0');
       } catch (_) {}
@@ -545,7 +557,7 @@ document.addEventListener('DOMContentLoaded', () => {
       uc2Placeholder.style.display = 'block';
     } finally {
       uc2Btn.disabled = false;
-      uc2Btn.textContent = '▶ 초안 생성';
+      uc2Btn.innerHTML = '<span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">play_arrow</span>초안 생성';
     }
   });
 
@@ -831,7 +843,7 @@ Customer: Thank you. Goodbye.`
     uc3LogContent.innerHTML = '';
   }
 
-  function resetUC3ToIdle(buttonText = '📞 통화 시작') {
+  function resetUC3ToIdle(buttonText = '통화 시작') {
     uc3Start.disabled = false;
     uc3Start.innerText = buttonText;
     uc3Start.style.display = 'flex';
@@ -906,13 +918,13 @@ Customer: Thank you. Goodbye.`
 
     return `
     <div class="log-card calllog-card">
-      <div class="log-card-header"><h4>🎤 AI 통화 분석 리포트</h4><span class="status-badge ${badgeClass}">${escapeHtml(status)}</span></div>
+      <div class="log-card-header"><h4>AI 통화 분석 리포트</h4><span class="status-badge ${badgeClass}">${escapeHtml(status)}</span></div>
       <div class="log-card-body">
         <div class="log-section"><span class="log-label">대화 요약</span><div class="log-value summary-highlight">${escapeHtml(summary)}</div></div>
         ${conversationHtml}
         <div class="raw-json-area">
-          <details><summary class="raw-json-toggle">🔍 원본 JSON 데이터 보기</summary>
-          <pre style="font-size: 0.7rem; background: #f1f5f9; padding: 10px; margin-top: 8px; border-radius: 6px; overflow-x: auto; border: 1px solid #e2e8f0;">${escapeHtml(JSON.stringify(normalized, null, 2))}</pre></details>
+          <details><summary class="raw-json-toggle">원본 JSON 데이터 보기</summary>
+          <pre class="uc3-raw-json-pre">${escapeHtml(JSON.stringify(normalized, null, 2))}</pre></details>
         </div>
       </div>
     </div>`;
@@ -976,8 +988,8 @@ Customer: Thank you. Goodbye.`
       uc3Loading.style.display = 'none';
       uc3StatusText.innerText = '대기 중';
       uc3LogContent.innerHTML = `
-        <div style="color: var(--danger); padding: 16px; background: #fee2e2; border-radius: 8px; border: 1px solid #fecaca;">
-          <strong>⚠️ 데이터 로드 실패</strong><br><span style="font-size: 0.85rem;">${escapeHtml(error.message)}</span>
+        <div class="uc3-error-box">
+          <strong>데이터 로드 실패</strong><br><span>${escapeHtml(error.message)}</span>
         </div>`;
       uc3LogArea.style.display = 'flex';
       launcher.updateCallLogStatus({ state: 'error' });
@@ -985,7 +997,7 @@ Customer: Thank you. Goodbye.`
       if (sessionSeq === activeUc3SessionSeq) {
         currentCallId = null;
         isUC3Ending = false;
-        resetUC3ToIdle('📞 통화 다시 시작');
+        resetUC3ToIdle('통화 다시 시작');
       } else { isUC3Ending = false; }
     }
   }
@@ -1277,7 +1289,7 @@ Customer: Thank you. Goodbye.`
   }
 
   function uc4RenderEmptyState(message = '상단 질문 세트를 선택하면 세션 컨텍스트와 질문이 준비됩니다.') {
-    uc4ResultPanels.innerHTML = `<div class="uc4-result-panel uc4-result-empty is-active"><div class="uc4-empty-state"><div class="uc4-empty-icon">🧠</div><h3>Text-to-SQL 시연 준비 완료</h3><p>${uc4EscapeHtml(message)}</p></div></div>`;
+    uc4ResultPanels.innerHTML = `<div class="uc4-result-panel uc4-result-empty is-active"><div class="uc4-empty-state"><div class="uc4-empty-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--lg">database</span></div><h3>Text-to-SQL 시연 준비 완료</h3><p>${uc4EscapeHtml(message)}</p></div></div>`;
   }
 
   function uc4RenderLoadingState(question) {

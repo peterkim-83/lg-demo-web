@@ -4,8 +4,10 @@
   <meta charset="utf-8">
   <meta name="viewport" content="width=device-width,initial-scale=1">
   <title>Liam과 통화 · LG Electronics Australia</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css">
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet">
   <link rel="stylesheet" href="style.css">
+  <link rel="stylesheet" href="obsidian-theme.css">
 </head>
 <body class="liam-call">
   <main class="liam-call-shell">
@@ -19,7 +21,7 @@
           <div class="avatar-pulse"></div>
           <p id="avatar-fallback-text">아바타를 연결하고 있습니다...</p>
         </div>
-        <button type="button" id="audio-unlock-btn" class="avatar-unlock-btn" hidden>🔊 오디오·아바타 활성화</button>
+        <button type="button" id="audio-unlock-btn" class="avatar-unlock-btn" hidden>오디오·아바타 활성화</button>
         <div class="avatar-hud-top">
           <span id="character-badge" class="character-badge">Liam · Lead Assistant</span>
           <span id="call-status-pill" class="status-pill">준비 중</span>
@@ -40,7 +42,7 @@
       </div>
       <div id="call-transcript" class="call-transcript" lang="en" aria-live="polite"></div>
       <div class="call-actions">
-        <button type="button" class="btn btn-secondary" id="call-mute" disabled>🎙️ 음소거</button>
+        <button type="button" class="btn btn-secondary" id="call-mute" disabled>음소거</button>
         <button type="button" class="btn btn-danger" id="call-end">통화 종료</button>
       </div>
     </section>

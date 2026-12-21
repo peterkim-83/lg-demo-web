@@ -5,10 +5,12 @@
   <meta charset="utf-8" />
   <meta content="width=device-width, initial-scale=1.0" name="viewport" />
   <title>LGE DEMO AI Workspace</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
   <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;family=JetBrains+Mono:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
   <link href="https://fonts.googleapis.com/css2?family=Material+Symbols+Outlined:opsz,wght,FILL@20,400,1&amp;display=swap" rel="stylesheet" />
   <link href="style.css" rel="stylesheet" />
   <link href="uc3-call-modal.css" rel="stylesheet" />
+  <link href="obsidian-theme.css" rel="stylesheet" />
   <link href="uc7-studio-core.css" rel="stylesheet" />
   <link href="uc7-web-host.css" rel="stylesheet" />
 </head>
@@ -17,62 +19,85 @@
   <div class="app-container">
     <aside id="sidebar">
       <div class="sidebar-header">
-        <span class="brand-logo"><span class="brand-icon" aria-hidden="true">⚡</span><span class="brand-text">LGE DEMO</span></span>
-        <button type="button" id="sidebarToggleBtn" class="sidebar-toggle-btn" aria-label="Toggle navigation sidebar" aria-expanded="true" title="Collapse sidebar">«</button>
+        <span class="brand-logo"><span class="brand-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">bolt</span></span><span class="brand-text">LGE DEMO</span></span>
+        <button type="button" id="sidebarToggleBtn" class="sidebar-toggle-btn" aria-label="Toggle navigation sidebar" aria-expanded="false" title="Pin sidebar">»</button>
       </div>
       <nav class="sidebar-menu">
-        <button class="menu-item active" data-target="view-home" title="대시보드 홈"><span class="menu-icon" aria-hidden="true">🏠</span><span class="menu-label">대시보드 홈</span></button>
-        <button class="menu-item" data-target="view-uc1" title="1. PDF 추출 자동화"><span class="menu-icon" aria-hidden="true">📄</span><span class="menu-label">1. PDF 추출 자동화</span></button>
-        <button class="menu-item" data-target="view-uc2" title="2. 제안서 초안 생성"><span class="menu-icon" aria-hidden="true">📊</span><span class="menu-label">2. 제안서 초안 생성</span></button>
-        <button class="menu-item" data-target="view-uc3" title="3. Voice Agent Callbot"><span class="menu-icon" aria-hidden="true">🎙️</span><span class="menu-label">3. Voice Agent Callbot</span></button>
-        <button class="menu-item" data-target="view-uc4" title="4. Text-to-SQL"><span class="menu-icon" aria-hidden="true">🧠</span><span class="menu-label">4. Text-to-SQL</span></button>
-        <button class="menu-item" data-target="view-uc5" title="5. 임직원 교육 생성"><span class="menu-icon" aria-hidden="true">🎓</span><span class="menu-label">5. 임직원 교육 생성</span></button>
-        <button class="menu-item" data-target="view-uc6" title="6. 문서 생성 운영 관리"><span class="menu-icon" aria-hidden="true">🧾</span><span class="menu-label">6. 문서 생성 운영 관리</span></button>
-        <button class="menu-item" data-target="view-uc7" title="7. LG B2B A2UI Studio"><span class="menu-icon" aria-hidden="true">✨</span><span class="menu-label">7. LG B2B A2UI Studio</span></button>
+        <button class="menu-item active" data-target="view-home" title="대시보드 홈"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">home</span></span><span class="menu-label">대시보드 홈</span></button>
+        <button class="menu-item" data-target="view-uc1" title="1. PDF 추출 자동화"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">description</span></span><span class="menu-label">1. PDF 추출 자동화</span></button>
+        <button class="menu-item" data-target="view-uc2" title="2. 제안서 초안 생성"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">bar_chart</span></span><span class="menu-label">2. 제안서 초안 생성</span></button>
+        <button class="menu-item" data-target="view-uc3" title="3. Voice Agent Callbot"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">mic</span></span><span class="menu-label">3. Voice Agent Callbot</span></button>
+        <button class="menu-item" data-target="view-uc4" title="4. Text-to-SQL"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">database</span></span><span class="menu-label">4. Text-to-SQL</span></button>
+        <button class="menu-item" data-target="view-uc5" title="5. 임직원 교육 생성"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">school</span></span><span class="menu-label">5. 임직원 교육 생성</span></button>
+        <button class="menu-item" data-target="view-uc6" title="6. 문서 생성 운영 관리"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">article</span></span><span class="menu-label">6. 문서 생성 운영 관리</span></button>
+        <button class="menu-item" data-target="view-uc7" title="7. LG B2B A2UI Studio"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">auto_awesome</span></span><span class="menu-label">7. LG B2B A2UI Studio</span></button>
       </nav>
     </aside>
     <main id="main-content">
 
       <section class="view-section active" id="view-home">
         <div class="page-header text-center">
-          <img alt="Azure, n8n, Salesforce Integration" class="img-fluid header-banana-image" id="header-banana-image"
-            src="architecture.png" />
+          <div class="obs-arch-plate">
+            <img alt="Azure, n8n, Salesforce Integration" class="img-fluid header-banana-image" id="header-banana-image"
+              src="architecture.png" />
+          </div>
           <h1>Demo Use Cases</h1>
           <p>Azure 인프라와 n8n 자동화를 통해 세일즈포스 사용자가 활용할 수 있는 데모입니다.</p>
         </div>
         <div class="card-grid">
           <div class="demo-card" data-target="view-uc1">
-            <div class="card-icon">📄</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">description</span></div>
+              <span class="demo-card-index">UC 01</span>
+            </div>
             <div class="card-title">지자체 PDF 추출 자동화</div>
             <div class="card-desc">세출예산 사업명세서 추출 및 AI 기반 클러스터링을 통한 DB화 데모입니다.</div>
           </div>
           <div class="demo-card" data-target="view-uc2">
-            <div class="card-icon">📊</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">bar_chart</span></div>
+              <span class="demo-card-index">UC 02</span>
+            </div>
             <div class="card-title">CRM 기반 제안서 초안 생성</div>
             <div class="card-desc">CRM 데이터와 Web Search 결과를 활용하여 기업 템플릿 제안서를 생성합니다.</div>
           </div>
           <div class="demo-card" data-target="view-uc3">
-            <div class="card-icon">🎙️</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">mic</span></div>
+              <span class="demo-card-index">UC 03</span>
+            </div>
             <div class="card-title">음성 에이전트 Callbot</div>
             <div class="card-desc">자연스러운 대화와 가벼운 지식 문서를 기반으로 음성 답변을 제공합니다.</div>
           </div>
           <div class="demo-card" data-target="view-uc4">
-            <div class="card-icon">🧠</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">database</span></div>
+              <span class="demo-card-index">UC 04</span>
+            </div>
             <div class="card-title">Text-to-SQL 자연어 질의</div>
             <div class="card-desc">가상 세션 컨텍스트를 선택하고 CRM 데이터를 자연어로 질의하는 분석 데모입니다.</div>
           </div>
           <div class="demo-card" data-target="view-uc5">
-            <div class="card-icon">🎓</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">school</span></div>
+              <span class="demo-card-index">UC 05</span>
+            </div>
             <div class="card-title">임직원 교육 자료 생성</div>
             <div class="card-desc">교안 소스 문서와 템플릿을 기반으로 맞춤형 임직원 교육 스크립트 및 퀴즈를 생성합니다.</div>
           </div>
           <div class="demo-card" data-target="view-uc6">
-            <div class="card-icon">🧾</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">article</span></div>
+              <span class="demo-card-index">UC 06</span>
+            </div>
             <div class="card-title">FetchDoc 문서 생성 운영 관리</div>
             <div class="card-desc">게시된 문서 템플릿과 실행 데이터를 선택해 Databag 준비 상태, 생성 아티팩트, 다음 렌더링 단계를 확인하는 관리자용 데모입니다.</div>
           </div>
           <div class="demo-card" data-target="view-uc7">
-            <div class="card-icon">✨</div>
+            <div class="demo-card-top">
+              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">auto_awesome</span></div>
+              <span class="demo-card-index">UC 07</span>
+            </div>
             <div class="card-title">LG B2B A2UI Studio</div>
             <div class="card-desc">A2UI v1.0 프로토콜(@a2ui/lit)과 SQLite + Skulytics/Azure OpenAI 연계를 통한 북미 LG B2B 제품 추천·견적·상담예약 데모입니다.</div>
           </div>
@@ -81,13 +106,13 @@
 
       <section class="view-section" id="view-uc1">
         <div class="page-header">
-          <h1>📄 지자체/기관별 PDF의 세출예산 사업명세서 추출</h1>
+          <h1><span class="material-symbols-outlined obs-icon" aria-hidden="true">description</span>지자체/기관별 PDF의 세출예산 사업명세서 추출</h1>
           <p>로컬 PDF를 n8n으로 전송하고 AI 기반 필터링 및 클러스터링을 통해 DB화 합니다.</p>
         </div>
         <div class="content-card max-w-md mx-auto">
           <div id="uc1-form">
             <label class="file-upload-wrapper" for="pdfInput">
-              <span class="upload-icon">📄</span>
+              <span class="upload-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--lg">upload_file</span></span>
               <div id="uploadPrompt">분석할 지자체 PDF 선택</div>
               <div class="file-name" id="fileNameDisplay"></div>
             </label>
@@ -95,12 +120,12 @@
             <button class="btn btn-primary w-full" disabled="" id="uc1-submitBtn">추출 시작하기</button>
           </div>
           <div class="loading-area" id="uc1-loading" style="display: none;">
-            <div class="hourglass">⏳</div>
+            <div class="hourglass" aria-hidden="true"></div>
             <p class="status-msg">PDF 전송 및 AI 추출/분석 중입니다... (약 10초)</p>
           </div>
           <div class="result-area" id="uc1-result" style="display: none;">
-            <p class="success-text">✅ 추출 완료!</p>
-            <a class="btn btn-success" href="#" id="uc1-downloadLink" target="_blank">📥 결과 파일 다운로드</a>
+            <p class="success-text"><span class="material-symbols-outlined obs-icon" aria-hidden="true">check_circle</span>추출 완료!</p>
+            <a class="btn btn-success" href="#" id="uc1-downloadLink" target="_blank"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">download</span>결과 파일 다운로드</a>
             <button class="btn btn-outline w-full mt-2" onclick="resetUC1()">새로운 PDF 분석</button>
           </div>
         </div>
@@ -108,7 +133,7 @@
 
       <section class="view-section" id="view-uc2">
         <div class="page-header">
-          <h1>📊 CRM 데이터 및 Web Search 기반 제안서 초안 생성</h1>
+          <h1><span class="material-symbols-outlined obs-icon" aria-hidden="true">bar_chart</span>CRM 데이터 및 Web Search 기반 제안서 초안 생성</h1>
           <p>템플릿을 먼저 선택하면 입력 항목이 동적으로 바뀌며, 결과 PDF/PPTX 동작은 그대로 유지됩니다.</p>
         </div>
         <div class="content-card">
@@ -127,20 +152,20 @@
               <p class="field-hint" id="uc2-inputHint">기업명을 입력하면 맞춤형 제안서를 생성합니다.</p>
             </div>
             <div class="uc2-action">
-              <button class="btn btn-primary" id="uc2-runBtn">▶ 초안 생성</button>
+              <button class="btn btn-primary" id="uc2-runBtn"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">play_arrow</span>초안 생성</button>
             </div>
           </div>
           <div class="loading-area" id="uc2-loading" style="display: none;">
-            <div class="hourglass">⏳</div>
+            <div class="hourglass" aria-hidden="true"></div>
             <p class="status-msg">n8n 및 FastAPI 문서 생성 중...</p>
           </div>
           <div class="download-bar" id="uc2-downloadArea" style="display: none;">
-            <a class="btn btn-warning" href="#" id="uc2-pptxLink" target="_blank">📊 PPTX 다운로드</a>
-            <a class="btn btn-success" href="#" id="uc2-pdfLink" target="_blank">📄 PDF 다운로드</a>
+            <a class="btn btn-warning" href="#" id="uc2-pptxLink" target="_blank"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">slideshow</span>PPTX 다운로드</a>
+            <a class="btn btn-success" href="#" id="uc2-pdfLink" target="_blank"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">picture_as_pdf</span>PDF 다운로드</a>
           </div>
           <div class="viewer-wrapper">
             <div class="viewer-placeholder" id="uc2-placeholder">
-              <div class="icon">✨</div>
+              <div class="icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--lg">auto_awesome</span></div>
               <h3>생성된 16:9 PDF가 여기에 표시됩니다</h3>
             </div>
             <iframe id="uc2-pdfFrame" title="PDF Viewer"></iframe>
@@ -151,16 +176,15 @@
       <section class="view-section h-full-calc" id="view-uc3">
         <div class="split-container">
           <div class="split-left">
-            <h2>🎙️ 실시간 Voice Agent 통화</h2>
+            <h2><span class="material-symbols-outlined obs-icon" aria-hidden="true">mic</span>실시간 Voice Agent 통화</h2>
             <p class="subtitle mb-4">WebRTC 마이크 연결 및 콜 로그 구조화</p>
 
             <div class="uc3-agent-grid" id="uc3-agentGrid"></div>
 
             <div class="call-controls">
-              <p id="uc3-statusText" style="text-align: center; font-weight: 600; color: #4f46e5; margin-bottom: 10px;">
-                대기 중</p>
-              <button class="btn btn-success flex-1" id="uc3-startBtn">📞 통화 시작</button>
-              <button class="btn btn-danger flex-1" id="uc3-endBtn" style="display: none;">🛑 통화 종료</button>
+              <p id="uc3-statusText" class="uc3-status-text">대기 중</p>
+              <button class="btn btn-success flex-1" id="uc3-startBtn">통화 시작</button>
+              <button class="btn btn-danger flex-1" id="uc3-endBtn" style="display: none;">통화 종료</button>
               <div class="call-visualizer" id="uc3-visualizer" style="display: none;">
                 <div class="bar"></div>
                 <div class="bar"></div>
@@ -175,11 +199,11 @@
             </div>
 
             <div class="loading-area mt-4" id="uc3-loading" style="display: none;">
-              <div class="hourglass">⏳</div>
+              <div class="hourglass" aria-hidden="true"></div>
               <p class="status-msg">콜 로그 수집 및 AI 요약 중...</p>
             </div>
             <div class="log-area" id="uc3-logArea" style="display: none;">
-              <h3 class="log-title">📋 구조화된 콜 로그</h3>
+              <h3 class="log-title">구조화된 콜 로그</h3>
               <pre class="log-content" id="uc3-logContent"></pre>
             </div>
           </div>
@@ -485,7 +509,7 @@
 
       <section class="view-section uc4-view" id="view-uc4">
         <div class="page-header uc4-page-header">
-          <h1>🧠 CRM Text-to-SQL 자연어 질의</h1>
+          <h1><span class="material-symbols-outlined obs-icon" aria-hidden="true">database</span>CRM Text-to-SQL 자연어 질의</h1>
         </div>
         <div class="uc4-shell">
           <div class="uc4-scenario-grid" id="uc4-scenarioGrid"></div>
@@ -499,14 +523,14 @@
                   spellcheck="false"></textarea>
               </div>
               <div class="uc4-action-row">
-                <button class="btn btn-primary" disabled="" id="uc4-runBtn">▶ SQL 실행</button>
+                <button class="btn btn-primary" disabled="" id="uc4-runBtn"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">play_arrow</span>SQL 실행</button>
               </div>
             </div>
             <div class="content-card uc4-work-card uc4-right-work">
               <div class="uc4-result-panels" id="uc4-resultPanels">
                 <div class="uc4-result-panel uc4-result-empty is-active" id="uc4-emptyResultPanel">
                   <div class="uc4-empty-state">
-                    <div class="uc4-empty-icon">🧠</div>
+                    <div class="uc4-empty-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--lg">database</span></div>
                     <h3>Text-to-SQL 시연 준비 완료</h3>
                     <p>상단에서 WoW 시연용 질문 패턴을 선택하면 풍부한 runtime session information이 펼쳐지고, 좌측 입력창에 질문이 자동으로 채워집니다. 질문을 그대로
                       실행하거나 수정한 뒤 SQL 실행을 눌러 결과를 확인하세요.</p>
@@ -526,7 +550,7 @@
               <span class="uc5-control-label">1. 교육 원문 PDF</span>
               <div class="uc5-uploader-container">
                 <label class="uc5-upload-wrapper" id="uc5-dropzone" for="uc5-fileInput">
-                  <span class="uc5-upload-icon">📤</span>
+                  <span class="uc5-upload-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">upload_file</span></span>
                   <div class="uc5-upload-content" id="uc5-uploadPrompt">
                     <span class="uc5-upload-text">PDF를 드롭하거나 선택하세요</span>
                   </div>
@@ -546,7 +570,7 @@
                 <label class="uc5-template-card uc5-ai-recommend-card">
                   <input type="radio" name="uc5-macroShell" value="auto" checked />
                   <div class="uc5-card-inner">
-                    <span class="uc5-card-emoji">🧠</span>
+                    <span class="uc5-card-emoji" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">auto_awesome</span></span>
                     <div class="uc5-card-info">
                       <span class="uc5-card-title">AI가 추천</span>
                       <span class="uc5-card-desc">원문을 읽고 알맞은 구성과 조건 제안</span>
@@ -558,7 +582,7 @@
                 <label class="uc5-template-card">
                   <input type="radio" name="uc5-macroShell" value="learning_canvas" />
                   <div class="uc5-card-inner">
-                    <span class="uc5-card-emoji">🧩</span>
+                    <span class="uc5-card-emoji" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">extension</span></span>
                     <div class="uc5-card-info">
                       <span class="uc5-card-title">개념 이해형</span>
                       <span class="uc5-card-desc">원칙·정의·프레임워크 교육</span>
@@ -569,7 +593,7 @@
                 <label class="uc5-template-card">
                   <input type="radio" name="uc5-macroShell" value="process_playbook" />
                   <div class="uc5-card-inner">
-                    <span class="uc5-card-emoji">🗺️</span>
+                    <span class="uc5-card-emoji" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">account_tree</span></span>
                     <div class="uc5-card-info">
                       <span class="uc5-card-title">업무 절차형</span>
                       <span class="uc5-card-desc">단계·절차·체크리스트 교육</span>
@@ -580,7 +604,7 @@
                 <label class="uc5-template-card">
                   <input type="radio" name="uc5-macroShell" value="decision_simulator" />
                   <div class="uc5-card-inner">
-                    <span class="uc5-card-emoji">⚡</span>
+                    <span class="uc5-card-emoji" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">bolt</span></span>
                     <div class="uc5-card-info">
                       <span class="uc5-card-title">상황 판단형</span>
                       <span class="uc5-card-desc">시나리오·판단·퀴즈 교육</span>
@@ -685,8 +709,8 @@
                   <span class="uc5-info-value" id="uc5-activeLayoutText">교육 구성 대기</span>
                 </div>
                 <div class="uc5-view-switcher">
-                  <button class="uc5-switch-btn active" id="uc5-btnDesktop" data-view="desktop">💻 데스크톱</button>
-                  <button class="uc5-switch-btn" id="uc5-btnMobile" data-view="mobile">📱 모바일</button>
+                  <button class="uc5-switch-btn active" id="uc5-btnDesktop" data-view="desktop"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">desktop_windows</span>데스크톱</button>
+                  <button class="uc5-switch-btn" id="uc5-btnMobile" data-view="mobile"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">smartphone</span>모바일</button>
                 </div>
               </div>
             </div>
@@ -695,7 +719,7 @@
               <div class="uc5-chassis-wrapper">
                 <div class="uc5-preview-stage" id="uc5-previewStage">
                   <div class="uc5-empty-preview uc5-admin-empty-preview">
-                    <span class="uc5-empty-icon">🎓</span>
+                    <span class="uc5-empty-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--lg">school</span></span>
                     <h3>교육 미리보기</h3>
                     <p>PDF를 업로드한 뒤 AI 추천을 받거나 교육 구성 방식을 직접 선택하세요.</p>
                   </div>

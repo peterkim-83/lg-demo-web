@@ -91,6 +91,15 @@
           ]
         },
         {
+          "source": "/obsidian-theme.css",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
           "source": "/app.js",
           "headers": [
             {

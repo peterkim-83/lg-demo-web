@@ -6282,26 +6282,26 @@ body:has(#view-uc5.active) #main-content {
    UC6 - FetchDoc Dynamic Stage UI
    -------------------------------------------------------------------------- */
 #view-uc6 {
-  --uc6-bg: #f8f9fa;
-  --uc6-surface: #ffffff;
-  --uc6-surface-low: #f3f4f5;
-  --uc6-surface-high: #e7e8e9;
-  --uc6-text: #191c1d;
-  --uc6-text-muted: #434655;
-  --uc6-border: #e5e7eb;
-  --uc6-border-strong: #c3c6d7;
-  --uc6-primary: #004ac6;
-  --uc6-primary-bright: #2563eb;
-  --uc6-primary-soft: #dbe1ff;
-  --uc6-error: #ba1a1a;
-  --uc6-error-soft: #ffdad6;
-  --uc6-success: #26653d;
-  --uc6-success-soft: #e3f4e8;
-  --uc6-warning: #805600;
-  --uc6-warning-soft: #fff1cc;
+  --uc6-bg: #0B0D12;
+  --uc6-surface: #13161E;
+  --uc6-surface-low: #0F1219;
+  --uc6-surface-high: #1D2230;
+  --uc6-text: #F2F4F8;
+  --uc6-text-muted: #A0A8B8;
+  --uc6-border: #232836;
+  --uc6-border-strong: #32394C;
+  --uc6-primary: #E11D48;
+  --uc6-primary-bright: #F43F5E;
+  --uc6-primary-soft: rgba(165, 0, 52, 0.22);
+  --uc6-error: #F87171;
+  --uc6-error-soft: rgba(239, 68, 68, 0.16);
+  --uc6-success: #34D399;
+  --uc6-success-soft: rgba(16, 185, 129, 0.16);
+  --uc6-warning: #FBBF24;
+  --uc6-warning-soft: rgba(245, 158, 11, 0.16);
   background: var(--uc6-bg);
   color: var(--uc6-text);
-  font-family: Inter, Pretendard, "Noto Sans KR", system-ui, sans-serif;
+  font-family: "Pretendard Variable", Pretendard, "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
 }
 
 #view-uc6.active {
@@ -6311,7 +6311,7 @@ body:has(#view-uc5.active) #main-content {
 #view-uc6 .uc6-admin-shell {
   width: 100%;
   min-height: calc(100vh - 96px);
-  padding: 32px clamp(24px, 3vw, 40px) 40px;
+  padding: 4px 0 32px;
 }
 
 #view-uc6 .uc6-compact-header {
@@ -6423,19 +6423,19 @@ body:has(#view-uc5.active) #main-content {
 }
 
 #view-uc6 .uc6-admin-chip.is-ready {
-  border-color: #b6d6c0;
+  border-color: rgba(52, 211, 153, 0.4);
   background: var(--uc6-success-soft);
   color: var(--uc6-success);
 }
 
 #view-uc6 .uc6-admin-chip.is-warning {
-  border-color: #e7ca83;
+  border-color: rgba(251, 191, 36, 0.4);
   background: var(--uc6-warning-soft);
   color: var(--uc6-warning);
 }
 
 #view-uc6 .uc6-admin-chip.is-danger {
-  border-color: #efb8b3;
+  border-color: rgba(248, 113, 113, 0.4);
   background: var(--uc6-error-soft);
   color: var(--uc6-error);
 }
@@ -6469,7 +6469,7 @@ body:has(#view-uc5.active) #main-content {
   grid-template-rows: 30px auto;
   justify-items: center;
   gap: 6px;
-  color: #777b82;
+  color: #7C8598;
   min-width: 0;
   font-size: 13px;
   text-align: center;
@@ -6515,8 +6515,8 @@ body:has(#view-uc5.active) #main-content {
 }
 
 #view-uc6 .uc6-stepper li[data-state="current"] .uc6-step-marker {
-  border-color: var(--uc6-primary);
-  background: var(--uc6-primary);
+  border-color: #A50034;
+  background: #A50034;
   color: #fff;
 }
 
@@ -6682,7 +6682,7 @@ body:has(#view-uc5.active) #main-content {
 #view-uc6 .uc6-entry-card:hover,
 #view-uc6 .uc6-entry-card:focus-visible {
   border-color: var(--uc6-primary-bright);
-  background: #fbfdff;
+  background: #1A1E29;
 }
 
 #view-uc6 .uc6-entry-icon {
@@ -6889,7 +6889,7 @@ body:has(#view-uc5.active) #main-content {
 
 #view-uc6 .uc6-persona-card.is-selected {
   border: 2px solid var(--uc6-primary);
-  background: #f6f8ff;
+  background: rgba(165, 0, 52, 0.14);
   padding: 21px 23px;
 }
 
@@ -6987,8 +6987,8 @@ body:has(#view-uc5.active) #main-content {
 #view-uc6 .uc6-generation-object.is-output {
   min-height: 164px;
   align-content: center;
-  border-color: #aebde2;
-  background: #fbfdff;
+  border-color: rgba(225, 29, 72, 0.45);
+  background: rgba(165, 0, 52, 0.1);
 }
 
 #view-uc6 .uc6-generation-label {
@@ -7047,7 +7047,7 @@ body:has(#view-uc5.active) #main-content {
 #view-uc6 .uc6-viewer-column {
   min-width: 0;
   padding: 20px;
-  background: #2f3237;
+  background: #0F1219;
 }
 
 #view-uc6 .uc6-viewer-head {
@@ -7097,7 +7097,7 @@ body:has(#view-uc5.active) #main-content {
   height: clamp(560px, calc(100vh - 300px), 760px);
   overflow: hidden;
   border-radius: 7px;
-  background: #24272b;
+  background: #0B0D12;
 }
 
 #view-uc6 .uc6-pdf-frame {
@@ -7161,6 +7161,8 @@ body:has(#view-uc5.active) #main-content {
   resize: vertical;
   border: 1px solid var(--uc6-border-strong);
   border-radius: 7px;
+  background: var(--uc6-surface-low);
+  color: var(--uc6-text);
   font: inherit;
   font-size: 14px;
 }

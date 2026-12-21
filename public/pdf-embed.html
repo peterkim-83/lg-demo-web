@@ -5,18 +5,23 @@
   <meta charset="UTF-8" />
   <meta name="viewport" content="width=device-width, initial-scale=1.0, viewport-fit=cover" />
   <title>PDF Embed Viewer</title>
+  <link rel="stylesheet" href="https://cdn.jsdelivr.net/gh/orioncactus/pretendard@v1.3.9/dist/web/variable/pretendardvariable-dynamic-subset.min.css" />
+  <link href="https://fonts.googleapis.com/css2?family=IBM+Plex+Sans:wght@400;500;600;700&amp;display=swap" rel="stylesheet" />
 
   <style>
     :root {
-      --bg: #e2e8f0;
-      --page-bg: #ffffff;
-      --text: #0f172a;
-      --muted: #64748b;
-      --danger-bg: #fff1f2;
-      --danger-border: #fecdd3;
-      --danger-text: #be123c;
-      --shadow: 0 10px 30px rgba(15, 23, 42, 0.12);
-      --radius: 12px;
+      color-scheme: dark;
+      --bg: #0B0D12;
+      --surface: #13161E;
+      --border: #232836;
+      --page-bg: #FFFFFF;
+      --text: #F2F4F8;
+      --muted: #A0A8B8;
+      --danger-bg: rgba(165, 0, 52, 0.16);
+      --danger-border: rgba(225, 29, 72, 0.45);
+      --danger-text: #FDA4AF;
+      --shadow: 0 14px 36px rgba(0, 0, 0, 0.5);
+      --radius: 10px;
       --pad: 16px;
     }
 
@@ -31,7 +36,7 @@
       height: 100%;
       background: var(--bg);
       color: var(--text);
-      font-family: Arial, "Noto Sans KR", sans-serif;
+      font-family: "Pretendard Variable", Pretendard, "IBM Plex Sans", -apple-system, BlinkMacSystemFont, sans-serif;
       overflow: hidden;
     }
 
@@ -87,10 +92,11 @@
     }
 
     .panel {
-      max-width: 720px;
+      max-width: 680px;
       width: 100%;
-      background: rgba(255, 255, 255, 0.96);
-      border-radius: 16px;
+      background: rgba(19, 22, 30, 0.94);
+      border: 1px solid var(--border);
+      border-radius: 10px;
       box-shadow: var(--shadow);
       padding: 20px 22px;
     }
