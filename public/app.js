@@ -4,6 +4,7 @@ import { initLiamLauncher } from './liam-launcher.mjs';
 import { copyTimelineLog } from './uc3-call-modal-helpers.mjs';
 import { initUc6Studio } from './uc6-browser-admin.mjs';
 import { initUc7A2uiDemo } from './uc7-a2ui-demo.mjs';
+import { initDemoOverdrive } from './demo-overdrive.mjs';
 
 window.UltravoxSession = UltravoxSession;
 console.log('UltravoxSession loaded:', typeof window.UltravoxSession);
@@ -70,16 +71,25 @@ document.addEventListener('DOMContentLoaded', () => {
     const changed = targetId !== activeViewId;
     activeViewId = targetId;
 
-    sections.forEach(sec => sec.classList.remove('active'));
-    const target = document.getElementById(targetId);
-    if (target) target.classList.add('active');
+    const applyViewState = () => {
+      sections.forEach(sec => sec.classList.remove('active'));
+      const target = document.getElementById(targetId);
+      if (target) target.classList.add('active');
 
-    menuItems.forEach(item => {
-      if (item.dataset.target === targetId) item.classList.add('active');
-      else item.classList.remove('active');
-    });
+      menuItems.forEach(item => {
+        if (item.dataset.target === targetId) item.classList.add('active');
+        else item.classList.remove('active');
+      });
 
-    document.body.classList.toggle('uc7-active', targetId === 'view-uc7');
+      document.body.classList.toggle('uc7-active', targetId === 'view-uc7');
+    };
+
+    const reduceMotion = typeof window.matchMedia === 'function' && window.matchMedia('(prefers-reduced-motion: reduce)').matches;
+    if (!fromHistory && !replace && changed && typeof document.startViewTransition === 'function' && !reduceMotion) {
+      document.startViewTransition(applyViewState);
+    } else {
+      applyViewState();
+    }
 
     if (!fromHistory && typeof window.history?.pushState === 'function') {
       const existing = (window.history.state && typeof window.history.state === 'object' && !Array.isArray(window.history.state))
@@ -128,7 +138,17 @@ document.addEventListener('DOMContentLoaded', () => {
   });
 
   menuItems.forEach(item => item.addEventListener('click', () => switchView(item.dataset.target)));
-  demoCards.forEach(card => card.addEventListener('click', () => switchView(card.dataset.target)));
+  demoCards.forEach(card => {
+    card.addEventListener('click', () => switchView(card.dataset.target));
+    if (card.tagName === 'ARTICLE') {
+      card.addEventListener('keydown', (ev) => {
+        if (ev.key === 'Enter' || ev.key === ' ') {
+          ev.preventDefault();
+          switchView(card.dataset.target);
+        }
+      });
+    }
+  });
 
   // ==========================================
   // ◀️ 전역 왼쪽 사이드바 Fold/Collapse (64px 아이콘 레일)
@@ -5346,6 +5366,14 @@ Customer: Thank you. Goodbye.`
   if (document.getElementById('view-uc7')?.classList.contains('active')) {
     ensureUc7Mounted();
   }
+
+  initDemoOverdrive({
+    switchView,
+    selectUc3Agent: (agentId) => {
+      const card = document.querySelector(`#uc3-agentGrid .uc3-agent-card[data-agent-id="${agentId}"]`);
+      if (card) card.click();
+    }
+  });
 
 
   // Keyboard Left/Right Navigation Hook for UC5 V2.1

@@ -11,6 +11,7 @@
   <link href="style.css" rel="stylesheet" />
   <link href="uc3-call-modal.css" rel="stylesheet" />
   <link href="obsidian-theme.css" rel="stylesheet" />
+  <link href="demo-overdrive.css" rel="stylesheet" />
   <link href="uc7-studio-core.css" rel="stylesheet" />
   <link href="uc7-web-host.css" rel="stylesheet" />
 </head>
@@ -26,80 +27,169 @@
         <button class="menu-item active" data-target="view-home" title="대시보드 홈"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">home</span></span><span class="menu-label">대시보드 홈</span></button>
         <button class="menu-item" data-target="view-uc1" title="1. PDF 추출 자동화"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">description</span></span><span class="menu-label">1. PDF 추출 자동화</span></button>
         <button class="menu-item" data-target="view-uc2" title="2. 제안서 초안 생성"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">bar_chart</span></span><span class="menu-label">2. 제안서 초안 생성</span></button>
-        <button class="menu-item" data-target="view-uc3" title="3. Voice Agent Callbot"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">mic</span></span><span class="menu-label">3. Voice Agent Callbot</span></button>
-        <button class="menu-item" data-target="view-uc4" title="4. Text-to-SQL"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">database</span></span><span class="menu-label">4. Text-to-SQL</span></button>
+        <button class="menu-item" data-target="view-uc3" title="3. Voice Agent Callbot"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">mic</span></span><span class="menu-label">3. Voice Agent Callbot</span><span class="menu-flagship-dot" aria-hidden="true"></span></button>
+        <button class="menu-item" data-target="view-uc4" title="4. Text-to-SQL"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">database</span></span><span class="menu-label">4. Text-to-SQL</span><span class="menu-flagship-dot" aria-hidden="true"></span></button>
         <button class="menu-item" data-target="view-uc5" title="5. 임직원 교육 생성"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">school</span></span><span class="menu-label">5. 임직원 교육 생성</span></button>
-        <button class="menu-item" data-target="view-uc6" title="6. 문서 생성 운영 관리"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">article</span></span><span class="menu-label">6. 문서 생성 운영 관리</span></button>
-        <button class="menu-item" data-target="view-uc7" title="7. LG B2B A2UI Studio"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">auto_awesome</span></span><span class="menu-label">7. LG B2B A2UI Studio</span></button>
+        <button class="menu-item" data-target="view-uc6" title="6. 문서 생성 운영 관리"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">article</span></span><span class="menu-label">6. 문서 생성 운영 관리</span><span class="menu-flagship-dot" aria-hidden="true"></span></button>
+        <button class="menu-item" data-target="view-uc7" title="7. LG B2B A2UI Studio"><span class="menu-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">auto_awesome</span></span><span class="menu-label">7. LG B2B A2UI Studio</span><span class="menu-flagship-dot" aria-hidden="true"></span></button>
       </nav>
+      <div class="sidebar-footer">
+        <button type="button" id="obs-cmdTriggerBtn" class="sidebar-cmd-btn" title="빠른 이동 (Ctrl+K)" aria-label="빠른 이동 커맨드 팔레트 열기">
+          <span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">search</span>
+          <span class="sidebar-cmd-label">빠른 이동</span>
+          <span class="sidebar-cmd-kbd">Ctrl K</span>
+        </button>
+      </div>
     </aside>
     <main id="main-content">
 
       <section class="view-section active" id="view-home">
-        <div class="page-header text-center">
-          <div class="obs-arch-plate">
-            <img alt="Azure, n8n, Salesforce Integration" class="img-fluid header-banana-image" id="header-banana-image"
-              src="architecture.png" />
+        <div class="obs-home-hero">
+          <div class="obs-home-hero-copy">
+            <h1>LGE AI Demo Command Theater</h1>
+            <p>Azure 인프라·n8n 자동화·Salesforce 연계를 기반으로 실시간 음성/아바타 상담, CRM 자연어 SQL, 문서 생성 스튜디오, 북미 B2B A2UI 워크스페이스를 시연합니다.</p>
           </div>
-          <h1>Demo Use Cases</h1>
-          <p>Azure 인프라와 n8n 자동화를 통해 세일즈포스 사용자가 활용할 수 있는 데모입니다.</p>
+          <div class="obs-home-hero-actions">
+            <span class="obs-live-suite-pill"><span class="obs-live-dot" aria-hidden="true"></span>4 Flagship Suites</span>
+            <button type="button" class="obs-hero-cmd-btn" id="obs-homeCmdBtn">
+              <span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">search</span>
+              <span>빠른 시연 이동</span>
+              <span class="obs-kbd-chip">Ctrl K</span>
+            </button>
+            <button type="button" class="obs-hero-cmd-btn" id="obs-archZoomBtn">
+              <span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">zoom_in</span>
+              <span>아키텍처 확대</span>
+            </button>
+          </div>
         </div>
-        <div class="card-grid">
-          <div class="demo-card" data-target="view-uc1">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">description</span></div>
-              <span class="demo-card-index">UC 01</span>
+
+        <div class="obs-flagship-grid">
+          <article class="demo-card obs-flagship-card obs-spotlight" data-target="view-uc3" tabindex="0" role="button" aria-label="UC 3 음성 에이전트 Callbot 열기">
+            <div class="obs-flagship-top">
+              <div class="obs-flagship-badge-group">
+                <span class="obs-flagship-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">mic</span></span>
+                <span class="obs-flagship-code">UC 03 · VOICE &amp; AVATAR</span>
+              </div>
+              <span class="obs-flagship-state is-live">LIVE WEBRTC</span>
             </div>
-            <div class="card-title">지자체 PDF 추출 자동화</div>
-            <div class="card-desc">세출예산 사업명세서 추출 및 AI 기반 클러스터링을 통한 DB화 데모입니다.</div>
+            <div class="obs-flagship-body">
+              <h2>음성 에이전트 Callbot &amp; 실사 아바타</h2>
+              <p>자연스러운 실시간 WebRTC 대화와 Liam → Sarah 전문가 전환 핸드오프를 실사 립싱크 아바타로 시연하고 구조화 콜 로그를 생성합니다.</p>
+            </div>
+            <div class="obs-micro-preview" aria-hidden="true">
+              <span class="obs-mini-spectrum"><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i><i></i></span>
+              <span class="obs-mini-meta">Liam → Sarah · Talking Avatar</span>
+            </div>
+            <div class="obs-flagship-foot">
+              <div class="obs-flagship-tags"><span>WebRTC</span><span>Lip-Sync</span><span>Call Forensic</span></div>
+              <span class="obs-flagship-cta">워크스페이스 열기<span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article class="demo-card obs-flagship-card obs-spotlight" data-target="view-uc4" tabindex="0" role="button" aria-label="UC 4 Text-to-SQL 자연어 질의 열기">
+            <div class="obs-flagship-top">
+              <div class="obs-flagship-badge-group">
+                <span class="obs-flagship-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">database</span></span>
+                <span class="obs-flagship-code">UC 04 · NL2SQL ENGINE</span>
+              </div>
+              <span class="obs-flagship-state">5 WOW SCENARIOS</span>
+            </div>
+            <div class="obs-flagship-body">
+              <h2>CRM Text-to-SQL 자연어 질의</h2>
+              <p>런타임 세션 컨텍스트(Opportunity·Owner·Forecast)를 주입해 영업 데이터를 자연어로 분석하고 생성된 SQL 트레이스와 AI 브리핑을 제공합니다.</p>
+            </div>
+            <div class="obs-micro-preview" aria-hidden="true">
+              <span class="obs-mini-sql"><span class="kw">SELECT</span> stage, <span class="fn">SUM</span>(amount) <span class="kw">FROM</span> obt_opportunity_search <span class="kw">GROUP BY</span> 1</span>
+            </div>
+            <div class="obs-flagship-foot">
+              <div class="obs-flagship-tags"><span>Session Context</span><span>SQL Trace</span><span>AI Briefing</span></div>
+              <span class="obs-flagship-cta">워크스페이스 열기<span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article class="demo-card obs-flagship-card obs-spotlight" data-target="view-uc6" tabindex="0" role="button" aria-label="UC 6 FetchDoc 문서 생성 운영 관리 열기">
+            <div class="obs-flagship-top">
+              <div class="obs-flagship-badge-group">
+                <span class="obs-flagship-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">article</span></span>
+                <span class="obs-flagship-code">UC 06 · DOCUMENT OPS</span>
+              </div>
+              <span class="obs-flagship-state">6-STAGE STUDIO</span>
+            </div>
+            <div class="obs-flagship-body">
+              <h2>FetchDoc 문서 생성 운영 관리</h2>
+              <p>게시된 문서 템플릿과 실행 데이터를 선택해 Databag 준비 상태, 렌더링 아티팩트, 최종 PDF 리뷰·승인 워크플로를 관리합니다.</p>
+            </div>
+            <div class="obs-micro-preview" aria-hidden="true">
+              <div class="obs-mini-rail">
+                <span class="obs-mini-rail-step">Upload</span><span class="obs-mini-rail-line"></span>
+                <span class="obs-mini-rail-step">Persona</span><span class="obs-mini-rail-line"></span>
+                <span class="obs-mini-rail-step is-active">Render</span><span class="obs-mini-rail-line"></span>
+                <span class="obs-mini-rail-step">Review</span>
+              </div>
+            </div>
+            <div class="obs-flagship-foot">
+              <div class="obs-flagship-tags"><span>Firebase Auth</span><span>PDF Review</span><span>Template Ops</span></div>
+              <span class="obs-flagship-cta">워크스페이스 열기<span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+
+          <article class="demo-card obs-flagship-card obs-spotlight" data-target="view-uc7" tabindex="0" role="button" aria-label="UC 7 LG B2B A2UI Studio 열기">
+            <div class="obs-flagship-top">
+              <div class="obs-flagship-badge-group">
+                <span class="obs-flagship-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">auto_awesome</span></span>
+                <span class="obs-flagship-code">UC 07 · B2B A2UI STUDIO</span>
+              </div>
+              <span class="obs-flagship-state is-live">SF ZERO-FORK</span>
+            </div>
+            <div class="obs-flagship-body">
+              <h2>LG North America B2B A2UI Studio</h2>
+              <p>A2UI v1.0(@a2ui/lit)과 SQLite·Skulytics 연동으로 북미 상업용 가전 추천, 경쟁사 Crosswalk, Suite BOM, USD 견적 및 상담 예약을 지원합니다.</p>
+            </div>
+            <div class="obs-micro-preview" aria-hidden="true">
+              <div class="obs-mini-ledger">
+                <span>A2UI v1.0</span><span class="sep">·</span><span>Crosswalk</span><span class="sep">·</span><span>Suite BOM</span><span class="ok">USD Quote ✓</span>
+              </div>
+            </div>
+            <div class="obs-flagship-foot">
+              <div class="obs-flagship-tags"><span>16 Lit Components</span><span>Skulytics</span><span>Export Ready</span></div>
+              <span class="obs-flagship-cta">워크스페이스 열기<span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">arrow_forward</span></span>
+            </div>
+          </article>
+        </div>
+
+        <button type="button" class="obs-arch-plate-btn" id="obs-archPlateBtn" aria-label="시스템 아키텍처 다이어그램 확대 보기">
+          <img alt="Azure, n8n, Salesforce Integration" class="img-fluid header-banana-image" id="header-banana-image"
+            src="architecture.png" />
+          <span class="obs-arch-zoom-hint"><span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">open_in_full</span>클릭하여 확대</span>
+        </button>
+
+        <div class="obs-legacy-section">
+          <div class="obs-legacy-heading">
+            <span>보조 / 레거시 데모</span>
+            <span>사이드바에서도 바로 접근할 수 있습니다</span>
           </div>
-          <div class="demo-card" data-target="view-uc2">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">bar_chart</span></div>
-              <span class="demo-card-index">UC 02</span>
+          <div class="obs-legacy-grid">
+            <div class="demo-card obs-legacy-card" data-target="view-uc1">
+              <span class="obs-legacy-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">description</span></span>
+              <div class="obs-legacy-copy">
+                <div class="obs-legacy-title">UC 01 · 지자체 PDF 추출 자동화</div>
+                <div class="obs-legacy-desc">세출예산 사업명세서 추출 및 클러스터링</div>
+              </div>
             </div>
-            <div class="card-title">CRM 기반 제안서 초안 생성</div>
-            <div class="card-desc">CRM 데이터와 Web Search 결과를 활용하여 기업 템플릿 제안서를 생성합니다.</div>
-          </div>
-          <div class="demo-card" data-target="view-uc3">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">mic</span></div>
-              <span class="demo-card-index">UC 03</span>
+            <div class="demo-card obs-legacy-card" data-target="view-uc2">
+              <span class="obs-legacy-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">bar_chart</span></span>
+              <div class="obs-legacy-copy">
+                <div class="obs-legacy-title">UC 02 · CRM 제안서 초안 생성</div>
+                <div class="obs-legacy-desc">CRM/Web Search 기반 제안서 PDF/PPTX</div>
+              </div>
             </div>
-            <div class="card-title">음성 에이전트 Callbot</div>
-            <div class="card-desc">자연스러운 대화와 가벼운 지식 문서를 기반으로 음성 답변을 제공합니다.</div>
-          </div>
-          <div class="demo-card" data-target="view-uc4">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">database</span></div>
-              <span class="demo-card-index">UC 04</span>
+            <div class="demo-card obs-legacy-card" data-target="view-uc5">
+              <span class="obs-legacy-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon obs-icon--sm">school</span></span>
+              <div class="obs-legacy-copy">
+                <div class="obs-legacy-title">UC 05 · 임직원 교육 자료 생성</div>
+                <div class="obs-legacy-desc">교안 기반 교육 스크립트 및 퀴즈 미리보기</div>
+              </div>
             </div>
-            <div class="card-title">Text-to-SQL 자연어 질의</div>
-            <div class="card-desc">가상 세션 컨텍스트를 선택하고 CRM 데이터를 자연어로 질의하는 분석 데모입니다.</div>
-          </div>
-          <div class="demo-card" data-target="view-uc5">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">school</span></div>
-              <span class="demo-card-index">UC 05</span>
-            </div>
-            <div class="card-title">임직원 교육 자료 생성</div>
-            <div class="card-desc">교안 소스 문서와 템플릿을 기반으로 맞춤형 임직원 교육 스크립트 및 퀴즈를 생성합니다.</div>
-          </div>
-          <div class="demo-card" data-target="view-uc6">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">article</span></div>
-              <span class="demo-card-index">UC 06</span>
-            </div>
-            <div class="card-title">FetchDoc 문서 생성 운영 관리</div>
-            <div class="card-desc">게시된 문서 템플릿과 실행 데이터를 선택해 Databag 준비 상태, 생성 아티팩트, 다음 렌더링 단계를 확인하는 관리자용 데모입니다.</div>
-          </div>
-          <div class="demo-card" data-target="view-uc7">
-            <div class="demo-card-top">
-              <div class="card-icon" aria-hidden="true"><span class="material-symbols-outlined obs-icon">auto_awesome</span></div>
-              <span class="demo-card-index">UC 07</span>
-            </div>
-            <div class="card-title">LG B2B A2UI Studio</div>
-            <div class="card-desc">A2UI v1.0 프로토콜(@a2ui/lit)과 SQLite + Skulytics/Azure OpenAI 연계를 통한 북미 LG B2B 제품 추천·견적·상담예약 데모입니다.</div>
           </div>
         </div>
       </section>
@@ -182,6 +272,16 @@
             <div class="uc3-agent-grid" id="uc3-agentGrid"></div>
 
             <div class="call-controls">
+              <div class="uc3-console-deck">
+                <div class="uc3-console-top">
+                  <span class="uc3-console-pill" id="uc3-consolePill">STANDBY</span>
+                  <span class="uc3-console-agent" id="uc3-consoleAgentName">Voice Agent</span>
+                  <span class="uc3-console-channel" id="uc3-consoleChannelTag">WebRTC HD Voice</span>
+                </div>
+                <div class="uc3-wave-wrap" aria-hidden="true">
+                  <canvas id="uc3-waveCanvas" class="uc3-wave-canvas"></canvas>
+                </div>
+              </div>
               <p id="uc3-statusText" class="uc3-status-text">대기 중</p>
               <button class="btn btn-success flex-1" id="uc3-startBtn">통화 시작</button>
               <button class="btn btn-danger flex-1" id="uc3-endBtn" style="display: none;">통화 종료</button>
@@ -217,6 +317,12 @@
             <form id="uc3-leadForm" class="liam-form" hidden autocomplete="off">
               <h2>첫 발화 맥락 입력</h2>
               <p>문의 예시를 선택하고 수정하세요. Liam은 고객의 문의로 인사를 시작하고, 관련 질문에는 상담 참고 답변을 활용합니다.</p>
+              <div class="uc3-handoff-banner" aria-label="실사 아바타 전환 흐름">
+                <span class="uc3-handoff-node"><span class="uc3-handoff-dot" aria-hidden="true"></span>Liam · Lead Assistant</span>
+                <span class="uc3-handoff-arrow" aria-hidden="true">-&gt;</span>
+                <span class="uc3-handoff-node"><span class="uc3-handoff-dot is-sarah" aria-hidden="true"></span>Sarah · Display Specialist</span>
+                <span class="uc3-handoff-badge">WebRTC Lip-Sync</span>
+              </div>
               <label>문의 예시<select name="preset"></select></label>
               <label>고객 문의 원문<textarea name="enquiry" maxlength="8000" rows="5" required lang="en"></textarea></label>
               <label>상담 참고 답변 (선택)<textarea name="advisorNotes" maxlength="4000" rows="4" lang="en" placeholder="고객의 후속 질문에 답할 때 사용할 제품 정보"></textarea></label>
@@ -780,6 +886,31 @@
       <section class="view-section" id="view-uc7" lang="en-US"></section>
     </main>
   </div>
+  <dialog id="obs-cmdPalette" class="obs-cmd-dialog" aria-label="빠른 시연 이동 커맨드 팔레트">
+    <div class="obs-cmd-search-row">
+      <span class="material-symbols-outlined obs-icon" aria-hidden="true">search</span>
+      <input id="obs-cmdInput" type="text" placeholder="워크스페이스 또는 시연 시나리오 검색 (예: Liam, SQL, UC7)..." autocomplete="off" />
+      <span class="obs-kbd-chip">ESC</span>
+    </div>
+    <div id="obs-cmdList" class="obs-cmd-list" role="listbox" aria-label="명령 목록"></div>
+    <div class="obs-cmd-footer">
+      <span>↑↓ 이동 · Enter 실행 · ESC 닫기</span>
+      <span>Executive Command Theater</span>
+    </div>
+  </dialog>
+
+  <dialog id="obs-archLightbox" class="obs-arch-dialog" aria-label="시스템 아키텍처 다이어그램 확대">
+    <div class="obs-arch-dialog-head">
+      <h2>System Architecture · Azure · n8n · Salesforce Integration</h2>
+      <button type="button" id="obs-archCloseBtn" class="obs-arch-close-btn" aria-label="닫기">
+        <span class="material-symbols-outlined obs-icon obs-icon--sm" aria-hidden="true">close</span>
+      </button>
+    </div>
+    <div class="obs-arch-dialog-body">
+      <img src="architecture.png" alt="Azure, n8n, Salesforce Integration Full View" />
+    </div>
+  </dialog>
+
   <script src="app.js" type="module"></script>
 </body>
 

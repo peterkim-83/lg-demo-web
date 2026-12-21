@@ -100,6 +100,24 @@
           ]
         },
         {
+          "source": "/demo-overdrive.css",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
+          "source": "/demo-overdrive.mjs",
+          "headers": [
+            {
+              "key": "Cache-Control",
+              "value": "no-cache, no-store"
+            }
+          ]
+        },
+        {
           "source": "/app.js",
           "headers": [
             {
