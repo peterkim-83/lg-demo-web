@@ -27,7 +27,7 @@ Default local smoke test path: `~/.secrets/talking-avatar-test.json`
 
 ### Optional Fields
 - `"apiKey"`: top-level fallback API key if both slots share one account.
-- `"publicWsBase"`: defaults to `"wss://api.peter-n8n.duckdns.org"` (overridable via `UC3_TALKING_AVATAR_PUBLIC_WS_BASE`).
+- `"publicWsBase"`: defaults to `"wss://api.petersstack.com"` (overridable via `UC3_TALKING_AVATAR_PUBLIC_WS_BASE`).
 - `"ticketSecret"`: optional HMAC secret for stateless WS tickets (otherwise deterministically derived from configured slot API keys).
 
 ---
@@ -53,11 +53,11 @@ python scripts/smoke_talking_avatar_live.py --character liam
 
 1. Copy updated `server/liam_calls.py` into the FastAPI service directory on OCI.
 2. Create `/run/secrets/uc3/talking-avatar.json` on OCI (`chmod 600` inside `/run/secrets/uc3` `chmod 700`).
-3. Ensure `websockets` or `aiohttp` is installed in the FastAPI container, and verify **Nginx Proxy Manager** has **WebSockets Support** enabled for `api.peter-n8n.duckdns.org` (`WS /uc3/talking-avatar/ws/{character}`).
+3. Ensure `websockets` or `aiohttp` is installed in the FastAPI container, and verify **Nginx Proxy Manager** has **WebSockets Support** enabled for `api.petersstack.com` (`WS /uc3/talking-avatar/ws/{character}`).
 4. Restart the FastAPI service so `POST /uc3/talking-avatar/sessions/start` and `WS /uc3/talking-avatar/ws/{character}` are loaded.
 5. Smoke test with a valid Firebase ID token from an allowed email:
    ```bash
-   curl -sS -X POST https://api.peter-n8n.duckdns.org/uc3/talking-avatar/sessions/start \
+   curl -sS -X POST https://api.petersstack.com/uc3/talking-avatar/sessions/start \
      -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"characters":["liam"]}'

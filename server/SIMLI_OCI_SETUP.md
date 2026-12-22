@@ -76,13 +76,13 @@ python scripts/smoke_simli_live.py --character liam
 4. Smoke test with a valid Firebase ID token from an allowed email:
    ```bash
    # Start Liam only (UC3 call start behavior)
-   curl -sS -X POST https://api.peter-n8n.duckdns.org/uc3/simli/sessions/start \
+   curl -sS -X POST https://api.petersstack.com/uc3/simli/sessions/start \
      -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"characters":["liam"]}'
 
    # Start Sarah on-demand (UC3 handoff behavior)
-   curl -sS -X POST https://api.peter-n8n.duckdns.org/uc3/simli/sessions/start \
+   curl -sS -X POST https://api.petersstack.com/uc3/simli/sessions/start \
      -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"characters":["sarah"]}'

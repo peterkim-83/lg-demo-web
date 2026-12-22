@@ -1,4 +1,4 @@
-export const AGENT_RUNTIME_BASE_URL = 'https://api.peter-n8n.duckdns.org';
+export const AGENT_RUNTIME_BASE_URL = 'https://api.petersstack.com';
 export const AGENT_RUNTIME_TIMEOUT_MS = 90_000;
 
 export const AGENT_RUNTIME_ENDPOINTS = Object.freeze({

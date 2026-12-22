@@ -177,7 +177,7 @@ private class Uc7A2uiProxyRestTest {
     static void testPostStreamTokenSuccess() {
         MockHttp mock = new MockHttp(
             200,
-            '{"token":"uc7sf.abc.sig","expiresAt":1899999999,"ttlSeconds":600,"scope":"uc7:turn:stream","ociBaseUrl":"https://api.peter-n8n.duckdns.org"}'
+            '{"token":"uc7sf.abc.sig","expiresAt":1899999999,"ttlSeconds":600,"scope":"uc7:turn:stream","ociBaseUrl":"https://api.petersstack.com"}'
         );
         Test.setMock(HttpCalloutMock.class, mock);
         setupRestContext('POST', '/services/apexrest/uc7/a2ui/stream-token', '{}');

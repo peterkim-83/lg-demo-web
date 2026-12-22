@@ -69,7 +69,7 @@ if ($RunLocalMigrate) {
 }
 
 Write-Host "[deploy-uc7-oci] Restarting fastapi-app and running generous health check..."
-$restartCmd = "cd '$RemoteRoot' && docker compose restart fastapi-app && sleep 10 && curl --retry 10 --retry-delay 2 --retry-all-errors -fsS https://api.peter-n8n.duckdns.org/uc7/a2ui/health && echo ' HEALTH_OK' || { docker logs --tail 40 fastapi-app; exit 1; }"
+$restartCmd = "cd '$RemoteRoot' && docker compose restart fastapi-app && sleep 10 && curl --retry 10 --retry-delay 2 --retry-all-errors -fsS https://api.petersstack.com/uc7/a2ui/health && echo ' HEALTH_OK' || { docker logs --tail 40 fastapi-app; exit 1; }"
 $restartB64 = [Convert]::ToBase64String([System.Text.Encoding]::UTF8.GetBytes($restartCmd))
 $restartB64 | ssh -o BatchMode=yes -o ConnectTimeout=15 $SshHost "tr -d '\r\n' | base64 -d | bash"
 if ($LASTEXITCODE -ne 0) { throw "OCI fastapi-app health check failed after restart" }

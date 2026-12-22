@@ -2828,7 +2828,7 @@ def test_stream_token_mint_verify_origin_scope_and_rate_limit(tmp_path, monkeypa
         assert token.startswith("uc7sf.")
         assert minted["scope"] == "uc7:turn:stream"
         assert minted["ttlSeconds"] == 600
-        assert minted["ociBaseUrl"] == "https://api.peter-n8n.duckdns.org"
+        assert minted["ociBaseUrl"] == "https://api.petersstack.com"
         assert "sf-master-secret-999" not in token
 
         # 2. Mint rejects missing/wrong service key AND rejects using minted Bearer token to re-mint

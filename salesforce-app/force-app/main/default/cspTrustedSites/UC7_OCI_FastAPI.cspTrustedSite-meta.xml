@@ -2,7 +2,7 @@
 <CspTrustedSite xmlns="http://soap.sforce.com/2006/04/metadata">
     <context>All</context>
     <description>Allow OCI FastAPI A2UI v1.0 backend calls for UC7 B2B Studio</description>
-    <endpointUrl>https://api.peter-n8n.duckdns.org</endpointUrl>
+    <endpointUrl>https://api.petersstack.com</endpointUrl>
     <isActive>true</isActive>
     <isApplicableToConnectSrc>true</isApplicableToConnectSrc>
     <isApplicableToFontSrc>false</isApplicableToFontSrc>

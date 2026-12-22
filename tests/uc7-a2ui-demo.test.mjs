@@ -191,7 +191,7 @@ test('UC7 SSE buffer parser handles partial chunks and multiple events', () => {
 test('UC7 live client enforces allow_live_skulytics=false by default and sends Bearer token', async () => {
   const captured = [];
   const client = createUc7LiveClient({
-    apiBaseUrl: 'https://api.peter-n8n.duckdns.org/',
+    apiBaseUrl: 'https://api.petersstack.com/',
     getIdToken: async () => 'firebase-token-123',
     fetchImpl: async (url, init) => {
       captured.push({ url, init, body: JSON.parse(init.body) });
@@ -206,7 +206,7 @@ test('UC7 live client enforces allow_live_skulytics=false by default and sends B
   await client.sendTurn({ message: 'Show refrigerators' });
   await client.sendTurn({ message: 'Lookup GE XYZ999', allowLiveSkulytics: true });
 
-  assert.equal(captured[0].url, 'https://api.peter-n8n.duckdns.org/uc7/a2ui/turn');
+  assert.equal(captured[0].url, 'https://api.petersstack.com/uc7/a2ui/turn');
   assert.equal(captured[0].init.headers.Authorization, 'Bearer firebase-token-123');
   assert.equal(captured[0].body.allow_live_skulytics, false);
   assert.equal(captured[1].body.allow_live_skulytics, true);

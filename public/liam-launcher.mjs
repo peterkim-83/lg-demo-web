@@ -3,11 +3,11 @@ import { extractTavusSessionList } from './uc3-tavus-helpers.mjs';
 import { normalizeAvatarProvider } from './uc3-simli-helpers.mjs';
 import { createUc3CallModalController } from './uc3-call-modal.mjs';
 
-const endpoint = 'https://api.peter-n8n.duckdns.org/uc3/liam/calls';
-const tavusStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/start';
-const tavusEndEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/end';
-const simliStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/simli/sessions/start';
-const talkingAvatarStartEndpoint = 'https://api.peter-n8n.duckdns.org/uc3/talking-avatar/sessions/start';
+const endpoint = 'https://api.petersstack.com/uc3/liam/calls';
+const tavusStartEndpoint = 'https://api.petersstack.com/uc3/tavus/sessions/start';
+const tavusEndEndpoint = 'https://api.petersstack.com/uc3/tavus/sessions/end';
+const simliStartEndpoint = 'https://api.petersstack.com/uc3/simli/sessions/start';
+const talkingAvatarStartEndpoint = 'https://api.petersstack.com/uc3/talking-avatar/sessions/start';
 const TAVUS_START_TIMEOUT_MS = 8000;
 const SIMLI_START_TIMEOUT_MS = 10000;
 const TALKING_AVATAR_START_TIMEOUT_MS = 10000;

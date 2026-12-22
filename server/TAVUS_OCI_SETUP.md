@@ -82,11 +82,11 @@ curl --request POST \
 4. Smoke test with a valid Firebase ID token from an allowed email:
    ```bash
    # Start sessions (note: consumes Tavus minutes until ended!)
-   curl -sS -X POST https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/start \
+   curl -sS -X POST https://api.petersstack.com/uc3/tavus/sessions/start \
      -H "Authorization: Bearer $FIREBASE_ID_TOKEN"
 
    # End sessions immediately after smoke test
-   curl -sS -X POST https://api.peter-n8n.duckdns.org/uc3/tavus/sessions/end \
+   curl -sS -X POST https://api.petersstack.com/uc3/tavus/sessions/end \
      -H "Authorization: Bearer $FIREBASE_ID_TOKEN" \
      -H "Content-Type: application/json" \
      -d '{"sessions":[{"character":"liam","conversationId":"<ID>"}]}'

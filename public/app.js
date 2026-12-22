@@ -5,6 +5,7 @@ import { copyTimelineLog } from './uc3-call-modal-helpers.mjs';
 import { initUc6Studio } from './uc6-browser-admin.mjs';
 import { initUc7A2uiDemo } from './uc7-a2ui-demo.mjs';
 import { initDemoOverdrive } from './demo-overdrive.mjs';
+import { getFirebaseBrowserAuthClient, signInWithGoogle } from './firebase-auth-client.mjs';
 
 window.UltravoxSession = UltravoxSession;
 console.log('UltravoxSession loaded:', typeof window.UltravoxSession);
@@ -13,19 +14,59 @@ console.log('UltravoxSession loaded:', typeof window.UltravoxSession);
 // ⚙️ n8n Webhook URL 설정
 // ==========================================
 const CONFIG = {
-  UC1_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/upload-pdf',
-  UC1_STATUS_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/check-status',
-  UC2_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/generate-proposal',
-  UC3_START_CALL: 'https://peter-n8n.duckdns.org/webhook/ultravox-start',
-  UC3_END_CALL: 'https://peter-n8n.duckdns.org/webhook/get-call-log',
-  UC4_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/text-to-sql-webapp',
-  UC5_W00_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/uc5-source-ingest-responses',
-  UC5_W01_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/uc5-ai-narrative-plan-responses',
-  UC5_W02_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/uc5-template-blueprint-plan-responses',
-  UC5_W03_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/uc5-slot-fill-render-responses',
-  UC5_W99_WEBHOOK: 'https://peter-n8n.duckdns.org/webhook/uc5-source-cleanup-responses',
-  UC6_BROWSER_ADMIN_API_BASE: 'https://api.peter-n8n.duckdns.org'
+  UC1_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/upload-pdf',
+  UC1_STATUS_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/check-status',
+  UC2_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/generate-proposal',
+  UC3_START_CALL: 'https://api.petersstack.com/uc3/ultravox/start',
+  UC3_END_CALL: 'https://api.petersstack.com/uc3/ultravox/call-log',
+  UC4_WEBHOOK: 'https://api.petersstack.com/uc4/text-to-sql',
+  UC5_W00_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/uc5-source-ingest-responses',
+  UC5_W01_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/uc5-ai-narrative-plan-responses',
+  UC5_W02_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/uc5-template-blueprint-plan-responses',
+  UC5_W03_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/uc5-slot-fill-render-responses',
+  UC5_W99_WEBHOOK: 'https://api.petersstack.com/n8n-webhook/uc5-source-cleanup-responses',
+  UC6_BROWSER_ADMIN_API_BASE: 'https://api.petersstack.com'
 };
+
+async function getBffFirebaseUser({ allowInteractiveSignIn = false } = {}) {
+  const client = await getFirebaseBrowserAuthClient();
+  if (typeof client.auth?.authStateReady === 'function') {
+    await client.auth.authStateReady();
+  }
+  let user = client.auth.currentUser;
+  if (!user && allowInteractiveSignIn) {
+    await signInWithGoogle(client);
+    user = client.auth.currentUser;
+  }
+  if (!user) {
+    throw new Error('Google 로그인이 필요합니다. 로그인 후 다시 시도하세요.');
+  }
+  return user;
+}
+
+async function fetchBffWithFirebaseAuth(url, options = {}, { allowInteractiveSignIn = false } = {}) {
+  const user = await getBffFirebaseUser({ allowInteractiveSignIn });
+  const runOnce = async (forceRefresh) => {
+    const token = await user.getIdToken(forceRefresh);
+    if (!String(token || '').trim()) {
+      throw new Error('Google 로그인 인증 토큰을 가져오지 못했습니다. 다시 로그인하세요.');
+    }
+    const headers = {
+      ...(options.headers || {}),
+      Authorization: `Bearer ${token}`
+    };
+    return fetch(url, {
+      ...options,
+      credentials: 'omit',
+      headers
+    });
+  };
+  let res = await runOnce(false);
+  if (res.status === 401) {
+    res = await runOnce(true);
+  }
+  return res;
+}
 
 // ==========================================
 // 🏷️ 앱 버전 표시 (배포/캐시 확인용)
@@ -973,7 +1014,7 @@ Customer: Thank you. Goodbye.`
       // 1) 현재 선택된 에이전트의 이름을 가져옵니다.
       const currentAgentName = UC3_AGENTS[currentUc3AgentId]?.name || 'Unknown Agent';
 
-      const res = await fetch(CONFIG.UC3_END_CALL, {
+      const res = await fetchBffWithFirebaseAuth(CONFIG.UC3_END_CALL, {
         method: 'POST',
         cache: 'no-store',
         headers: {
@@ -987,9 +1028,9 @@ Customer: Thank you. Goodbye.`
           callId: targetCallId,
           name: currentAgentName
         })
-      });
+      }, { allowInteractiveSignIn: !autoTriggered });
 
-      if (!res.ok) throw new Error(`로그 데이터 수신 실패 (${res.status})`);
+      if (!res.ok) throw new Error(res.status === 401 ? 'Google 로그인 인증이 필요합니다 (401)' : res.status === 403 ? '이 계정에는 콜 로그 조회 권한이 없습니다 (403)' : `로그 데이터 수신 실패 (${res.status})`);
       const logData = await res.json();
 
       if (sessionSeq !== activeUc3SessionSeq) return;
@@ -1110,14 +1151,14 @@ Customer: Thank you. Goodbye.`
         agentId: currentUc3AgentId
       };
 
-      const res = await fetch(CONFIG.UC3_START_CALL, {
+      const res = await fetchBffWithFirebaseAuth(CONFIG.UC3_START_CALL, {
         method: 'POST',
         cache: 'no-store',
         headers: { 'Accept': 'application/json', 'Content-Type': 'application/json', 'Cache-Control': 'no-cache, no-store, must-revalidate', 'Pragma': 'no-cache' },
         body: JSON.stringify(payload)
-      });
+      }, { allowInteractiveSignIn: true });
 
-      if (!res.ok) throw new Error(`웹훅 호출 실패 (${res.status})`);
+      if (!res.ok) throw new Error(res.status === 401 ? 'Google 로그인 인증이 필요합니다 (401)' : res.status === 403 ? '이 계정에는 통화 시작 권한이 없습니다 (403)' : `통화 생성 호출 실패 (${res.status})`);
       const data = await res.json();
 
       if (nextSessionSeq !== activeUc3SessionSeq) return;
@@ -1366,12 +1407,12 @@ Customer: Thank you. Goodbye.`
     uc4RunBtn.disabled = true; uc4RunBtn.classList.add('uc4-run-pulse'); uc4RenderLoadingState(question);
 
     try {
-      const res = await fetch(CONFIG.UC4_WEBHOOK, {
+      const res = await fetchBffWithFirebaseAuth(CONFIG.UC4_WEBHOOK, {
         method: 'POST', cache: 'no-store', signal: uc4AbortController.signal,
         headers: { 'Accept': 'application/json', 'Content-Type': 'application/json' },
         body: JSON.stringify({ request_id: requestId, question, session_context: scenario.session_context, candidate_models: scenario.candidate_models })
-      });
-      if (!res.ok) throw new Error(`서버 에러 (${res.status})`);
+      }, { allowInteractiveSignIn: true });
+      if (!res.ok) throw new Error(res.status === 401 ? 'Google 로그인 인증이 필요합니다 (401)' : res.status === 403 ? '이 계정에는 Text-to-SQL 권한이 없습니다 (403)' : `서버 에러 (${res.status})`);
       const rawText = await res.text();
       let parsed; try { parsed = JSON.parse(rawText); } catch (e) { throw new Error('응답 파싱 실패'); }
       const data = Array.isArray(parsed) ? (parsed[0] ?? {}) : parsed;

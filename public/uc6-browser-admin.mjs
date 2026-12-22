@@ -1,6 +1,6 @@
 import { getFirebaseBrowserAuthClient, signInWithGoogle } from './firebase-auth-client.mjs';
 
-export const UC6_PRODUCTION_API_BASE = 'https://api.peter-n8n.duckdns.org/';
+export const UC6_PRODUCTION_API_BASE = 'https://api.petersstack.com/';
 
 export const UC6_BROWSER_ADMIN_ENDPOINTS = Object.freeze({
   session: '/fetchdoc/browser-admin/session',
@@ -173,7 +173,7 @@ export function normalizeUc6ApiBaseUrl(value, options = {}) {
   let parsed;
   try { parsed = new URL(String(value || '').trim()); } catch (_) { throw new TypeError('invalid_api_base'); }
   if (parsed.username || parsed.password || parsed.search || parsed.hash || (parsed.pathname !== '/' && parsed.pathname !== '')) throw new TypeError('invalid_api_base');
-  if (parsed.origin === 'https://api.peter-n8n.duckdns.org') return `${parsed.origin}/`;
+  if (parsed.origin === 'https://api.petersstack.com') return `${parsed.origin}/`;
   const loopback = LOOPBACK_HOSTS.has(parsed.hostname) || parsed.hostname === '0.0.0.0';
   if (parsed.protocol === 'http:' && loopback && options.allowLoopbackHttp === true) return `${parsed.origin}/`;
   throw new TypeError('invalid_api_base_origin');

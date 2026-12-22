@@ -13,7 +13,7 @@
 - **Firebase Hosting Target**: `peter-demo-web` (`peter-demo-3a387`)
   - **Deploy Command**: `firebase deploy --only hosting:peter-demo-web --non-interactive` *(NEVER touch `voice-poc`)*
   - **Live URL**: `https://peter-demo-3a387.web.app` (HTTP 200 verified across `/`, `/uc7-a2ui.css`, `/uc7-a2ui-catalog.mjs`, `/uc7-a2ui-demo.mjs`, `/uc7-a2ui-presets.mjs`, `/uc7-a2ui-export.mjs`, `/vendor/a2ui-v1.mjs`)
-- **OCI Backend Live URL**: `https://api.peter-n8n.duckdns.org`
+- **OCI Backend Live URL**: `https://api.petersstack.com`
   - Endpoints: `GET /uc7/a2ui/health`, `GET /uc7/a2ui/catalog`, `POST /uc7/a2ui/turn`, `DELETE /uc7/a2ui/sessions/{session_id}`
   - Verified live state as of `2026-12-08`:
     - `protocol`: `"a2ui-1.0"`

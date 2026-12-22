@@ -4,7 +4,7 @@
 > **기준 커밋 (`lg-demo-web` `main`)**: `738a930` (`uc7-studio-app.mjs` 단일 코어, CSS 3분할, 5-Gate 드리프트 감사, 0ms Shimmer + 55ms SSE 블록 조립, `A2UI_PATCH---` 제거, `LgNumericSlider`, 슬림 Salesforce 호스트 + 동적 `--uc7-top-offset`, 압축 `scp -C` OCI 배포)  
 > **Web Studio 호스팅**: Firebase Hosting `peter-demo-web` ([https://peter-demo-3a387.web.app](https://peter-demo-3a387.web.app))  
 > **Salesforce 연동**: UI Bundle + Apex REST Proxy (`Uc7A2uiProxyRest` / Named Credential `UC7_OCI_FastAPI`)  
-> **백엔드 API 엔드포인트**: OCI OpenResty(NPM) + Docker `fastapi-app` (Gunicorn 4-워커) — [https://api.peter-n8n.duckdns.org/uc7/a2ui/health](https://api.peter-n8n.duckdns.org/uc7/a2ui/health)
+> **백엔드 API 엔드포인트**: OCI OpenResty(NPM) + Docker `fastapi-app` (Gunicorn 4-워커) — [https://api.petersstack.com/uc7/a2ui/health](https://api.petersstack.com/uc7/a2ui/health)
 
 ---
 
@@ -201,4 +201,4 @@ SQLite DB([sync_skulytics_sqlite.py](../scripts/sync_skulytics_sqlite.py))는 WA
 - **프론트엔드 (Node Test Runner)**: `node --test tests/uc7-a2ui-demo.test.mjs tests/uc7-partner-transport.test.mjs` — **36 / 36 PASS**
 - **Salesforce UI Bundle (`salesforceapp`)**: `npm run build` (`sync:uc7` 8파일 + `audit:uc7` 5/5 PASS + `tsc -b` + `vite build`), `npm run lint` (`0 errors`), `npx vitest run -c vitest.config.ts` — **2 / 2 PASS**
 - **Salesforce Apex (`asset3-dev`)**: `Uc7A2uiProxyRestTest` — **14 / 14 PASS** (UIBundle `Deploy ID: 0AfdJ000002TZCXSA4`)
-- **실서버 라이브 헬스 & 카탈로그**: `GET https://api.peter-n8n.duckdns.org/uc7/a2ui/health` — `status: "ok"`, `protocol: "a2ui-1.0"`, `decisionModel: "Decision-1"`, `slotModel: "gpt-5.4-mini"`, `uiComposerModel: "gpt-5.4-mini"`, `streamTokenSupported: true`, `lg_products: 444` (`lg_active: 312`, `CORE` `397` / `STUDIO` `18` / `SIGNATURE` `29`; `APPLIANCE` `382` / `ACCESSORY` `62`), `competitor_refs: 781` (14개 브랜드), `cumulative_api_hits_tracked: 1,690` 확인
+- **실서버 라이브 헬스 & 카탈로그**: `GET https://api.petersstack.com/uc7/a2ui/health` — `status: "ok"`, `protocol: "a2ui-1.0"`, `decisionModel: "Decision-1"`, `slotModel: "gpt-5.4-mini"`, `uiComposerModel: "gpt-5.4-mini"`, `streamTokenSupported: true`, `lg_products: 444` (`lg_active: 312`, `CORE` `397` / `STUDIO` `18` / `SIGNATURE` `29`; `APPLIANCE` `382` / `ACCESSORY` `62`), `competitor_refs: 781` (14개 브랜드), `cumulative_api_hits_tracked: 1,690` 확인

@@ -140,7 +140,7 @@ function connectedReviewShell() {
 }
 
 test('API base accepts production HTTPS and explicit loopback HTTP only', () => {
-  assert.equal(normalizeUc6ApiBaseUrl('https://api.peter-n8n.duckdns.org'), 'https://api.peter-n8n.duckdns.org/');
+  assert.equal(normalizeUc6ApiBaseUrl('https://api.petersstack.com'), 'https://api.petersstack.com/');
   assert.equal(normalizeUc6ApiBaseUrl(API, { allowLoopbackHttp: true }), API);
   assert.throws(() => normalizeUc6ApiBaseUrl('http://example.com/'));
 });
